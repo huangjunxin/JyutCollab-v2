@@ -27,6 +27,8 @@ export interface FaanJyutLexemeDetail {
     definitionRaw: string | null
     publicationStatus: string | null
     matrixOrder: number | null
+    mergedInto?: string | null
+    splitRevertedInto?: string | null
   }
   /** 去重義項（sense 記錄：label + definition；真實數據無 examples） */
   senses: Array<{
@@ -236,4 +238,3 @@ export interface FaanJyutExportBatchSummary {
   createdAt: string | null
   downloadable: boolean
 }
-

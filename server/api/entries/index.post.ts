@@ -5,6 +5,8 @@ import { canContributeToDialect } from '../../utils/auth'
 import { formatZodErrorToMessage } from '../../utils/validation'
 import { connectDB } from '../../utils/db'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { Lexeme } from '../../utils/Lexeme'
+import { assertNotFaanJyutLexeme } from '../../utils/faanjyut/intercept'
 
 function formatMongoDuplicateMessage(error: any) {
   const key = error.keyValue || {}
@@ -242,6 +244,7 @@ export default defineEventHandler(async (event) => {
 
     // 決定本詞條所屬的 lexemeId（若前端已有，沿用；否則新建一個）
     const lexemeId = data.lexemeId || nanoid(10)
+    if (data.lexemeId) assertNotFaanJyutLexeme(await Lexeme.findOne({ id: lexemeId }).select('meta.sourceBook').lean())
 
     const requestedStatus = data.status || 'draft'
     if (!isReviewerOrAdmin && (requestedStatus === 'approved' || requestedStatus === 'rejected')) {
@@ -284,7 +287,7 @@ export default defineEventHandler(async (event) => {
       entryId: entry._id.toString(),
       userId,
       beforeSnapshot: {},
-      afterSnapshot: entry.toObject(),
+      afterSnapshot: entry.toObject() as unknown as Record<string, unknown>,
       changedFields: Object.keys(entryData),
       action: 'create'
     })

@@ -128,4 +128,4 @@ FaanJyutCellStateSchema.index({ 'projection.entryId': 1 })
 FaanJyutCellStateSchema.index({ editedAfterImport: 1 })
 FaanJyutCellStateSchema.index({ 'source.importBatchId': 1 })
 
-export const FaanJyutCellState = mongoose.models.FaanJyutCellState || mongoose.model<IFaanJyutCellState>('FaanJyutCellState', FaanJyutCellStateSchema)
+export const FaanJyutCellState: mongoose.Model<IFaanJyutCellState> = mongoose.models.FaanJyutCellState as mongoose.Model<IFaanJyutCellState> || mongoose.model<IFaanJyutCellState>('FaanJyutCellState', FaanJyutCellStateSchema)

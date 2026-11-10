@@ -242,7 +242,7 @@ describe('faanjyut/lexeme-create 建立成功', () => {
       sourceColumnIndex: null,
       sourceCell: null
     })
-    expect(lexeme.meta.compositePronunciation).toEqual({ raw: 'keoi5', display: 'keoi5' })
+    expect(lexeme.meta.compositePronunciation).toEqual({ raw: 'keoi5', display: 'kai5', markers: { hasQuestion: false, hasBang: false } })
     expect(lexeme.meta.representativeChar).toEqual({ raw: '佢', display: '佢' })
     expect(lexeme.status).toEqual({ publicationStatus: 'draft' })
     expect(lexeme.notes).toBe('備註')

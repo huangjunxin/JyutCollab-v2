@@ -147,8 +147,8 @@ const PhoneticSchema = new mongoose.Schema<IPhonetic>({
 }, { _id: false })
 
 const HeadwordSchema = new mongoose.Schema<IHeadword>({
-  display: { type: String, required: true },
-  normalized: { type: String, required: true },
+  display: { type: String, required: function (this: IHeadword) { return !this.isPlaceholder } },
+  normalized: { type: String, required: function (this: IHeadword) { return !this.isPlaceholder } },
   isPlaceholder: { type: Boolean, default: false },
   // 異形／其他詞形列表
   variants: [{ type: String }]
@@ -273,4 +273,4 @@ EntrySchema.pre('save', function() {
   }
 })
 
-export const Entry = mongoose.models.Entry || mongoose.model<IEntry>('Entry', EntrySchema)
+export const Entry: mongoose.Model<IEntry> = mongoose.models.Entry as mongoose.Model<IEntry> || mongoose.model<IEntry>('Entry', EntrySchema)

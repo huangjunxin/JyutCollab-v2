@@ -18,7 +18,7 @@ export interface IFaanJyutLink {
   targetKey?: string
   targetRaw?: string
   type: 'related' | 'twin_potential' | 'redirect_hint' | 'merge_hint' | 'manual' | 'unknown'
-  rawSource: 'DR' | 'DQ' | 'representativeChar' | 'comment' | 'manual'
+  rawSource: 'DR' | 'DS' | 'representativeChar' | 'comment' | 'manual'
   rawLabel?: string
   rawValue?: string
   status: 'active' | 'unresolved' | 'broken' | 'archived'
@@ -43,7 +43,7 @@ const FaanJyutLinkSchema = new mongoose.Schema<IFaanJyutLink>({
   targetKey: { type: String },
   targetRaw: { type: String },
   type: { type: String, enum: ['related', 'twin_potential', 'redirect_hint', 'merge_hint', 'manual', 'unknown'], required: true },
-  rawSource: { type: String, enum: ['DR', 'DQ', 'representativeChar', 'comment', 'manual'], required: true },
+  rawSource: { type: String, enum: ['DR', 'DS', 'representativeChar', 'comment', 'manual'], required: true },
   rawLabel: { type: String },
   rawValue: { type: String },
   status: { type: String, enum: ['active', 'unresolved', 'broken', 'archived'], required: true },
@@ -65,4 +65,4 @@ FaanJyutLinkSchema.index({ status: 1 })
 FaanJyutLinkSchema.index({ rawSource: 1 })
 FaanJyutLinkSchema.index({ 'source.importBatchId': 1 })
 
-export const FaanJyutLink = mongoose.models.FaanJyutLink || mongoose.model<IFaanJyutLink>('FaanJyutLink', FaanJyutLinkSchema)
+export const FaanJyutLink: mongoose.Model<IFaanJyutLink> = mongoose.models.FaanJyutLink as mongoose.Model<IFaanJyutLink> || mongoose.model<IFaanJyutLink>('FaanJyutLink', FaanJyutLinkSchema)

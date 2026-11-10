@@ -19,7 +19,7 @@ import { buildSearchRegex } from '../../utils/faanjyut/search'
  * 全集 − 有值集合，故返回有值集合供 $nin）。0 列時無格可匹配 → match=[]（與原內存 filter
  * 空列全 false 行為一致）。
  */
-async function cellFilterLexemeSelector(
+export async function cellFilterLexemeSelector(
   cellFilter: MatrixCellStateName,
   selectedColumns: MatrixSelectedColumn[]
 ): Promise<{ match: string[] | null; exclude: string[] | null }> {
@@ -74,7 +74,7 @@ const QuerySchema = z.object({
   q: z.string().trim().min(1).max(100).optional()
 })
 
-async function searchLexemeIds(q: string): Promise<string[]> {
+export async function searchLexemeIds(q: string): Promise<string[]> {
   const regex = buildSearchRegex(q)
   const [lexemeIds, entryLexemeIds, cellLexemeIds] = await Promise.all([
     Lexeme.distinct('id', {

@@ -183,6 +183,7 @@ export function computeCellState(cell: MatrixCellDoc | null | undefined): Matrix
     editedAfterImport: cell.editedAfterImport,
     version: cell.version
   }
+  if (flags.restoredNull) return { ...base, state: 'null' }
   if (flags.explicitlyAbsent) return { ...base, state: 'absent', raw: cell.raw }
   if (flags.explicitlyCleared) return { ...base, state: 'cleared', raw: cell.raw }
   return { ...base, state: 'normal', raw: cell.raw }

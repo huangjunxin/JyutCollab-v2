@@ -118,4 +118,4 @@ LexemeSchema.index({ 'meta.sourceBook': 1, 'status.publicationStatus': 1, 'meta.
 LexemeSchema.index({ 'meta.importBatchId': 1 })
 LexemeSchema.index({ 'status.publicationStatus': 1, 'status.qualityStatus': 1 })
 
-export const Lexeme = mongoose.models.Lexeme || mongoose.model<ILexeme>('Lexeme', LexemeSchema)
+export const Lexeme: mongoose.Model<ILexeme> = mongoose.models.Lexeme as mongoose.Model<ILexeme> || mongoose.model<ILexeme>('Lexeme', LexemeSchema)

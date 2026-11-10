@@ -62,4 +62,4 @@ const EditHistorySchema = new mongoose.Schema<IEditHistory>({
 EditHistorySchema.index({ entryId: 1, createdAt: -1 })
 EditHistorySchema.index({ userId: 1 })
 
-export const EditHistory = mongoose.models.EditHistory || mongoose.model<IEditHistory>('EditHistory', EditHistorySchema)
+export const EditHistory: mongoose.Model<IEditHistory> = mongoose.models.EditHistory as mongoose.Model<IEditHistory> || mongoose.model<IEditHistory>('EditHistory', EditHistorySchema)

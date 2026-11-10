@@ -3,8 +3,8 @@
     <div class="flex min-w-0 flex-1 flex-col">
       <LayoutAppHeader />
       <main
-        class="flex-1 overflow-y-auto p-3 sm:p-4 md:p-6"
-        :class="isFaanjyutMatrix ? 'overflow-x-auto' : 'overflow-x-hidden'"
+        class="flex-1 min-h-0 p-3 sm:p-4 md:p-6"
+        :class="isFaanjyutMatrix ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'"
         :style="isFaanjyutMatrix ? { containerType: 'inline-size' } : undefined"
       >
         <slot />

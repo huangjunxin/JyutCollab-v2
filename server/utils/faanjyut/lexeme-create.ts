@@ -1,3 +1,4 @@
+import { buildCompositePronunciation } from './composite'
 /**
  * 泛粵字表新建詞條純邏輯（FaanjyutV1Design §8、§12 `POST /api/faanjyut/lexemes`、§13 P5）。
  *
@@ -147,7 +148,7 @@ export function buildLexemeDoc(args: {
     updatedBy: userId
   }
   if (compositePronunciation) {
-    meta.compositePronunciation = { raw: compositePronunciation, display: compositePronunciation }
+    meta.compositePronunciation = buildCompositePronunciation(compositePronunciation)
   }
   if (representativeChar) {
     meta.representativeChar = { raw: representativeChar, display: representativeChar }

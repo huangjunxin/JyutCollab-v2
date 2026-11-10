@@ -4,7 +4,7 @@
  * groupFindings 按 code 分組並保留跳轉字段。handler 層（登錄/權限/DB）不測。
  */
 import { describe, expect, it } from 'vitest'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import type { Finding } from '../import-contract'
 import {
   groupFindings,
@@ -66,7 +66,7 @@ describe('faanjyut/import-batches summarizeBatch', () => {
 })
 
 describe('faanjyut/import-batches resolveReportFile', () => {
-  const ROOT = '/repo/.artifacts/faanjyut'
+  const ROOT = resolve('/repo/.artifacts/faanjyut')
 
   it('相對 reportDir 解析到 root 內：返回 root 內絕對路徑', () => {
     const p = resolveReportFile({ artifactsRoot: ROOT, reportDir: 'write/fjb_abc', fileName: 'index-plan.json' })

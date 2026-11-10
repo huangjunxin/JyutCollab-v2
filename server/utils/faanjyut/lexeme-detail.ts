@@ -174,6 +174,8 @@ export interface LexemeDetailData {
     commonCharCandidates: string | null
     definitionRaw: string | null
     publicationStatus: string | null
+    mergedInto: string | null
+    splitRevertedInto: string | null
     matrixOrder: number | null
   }
   senses: Array<Record<string, unknown>>
@@ -277,6 +279,8 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
     commonCharCandidates: meta.commonCharCandidates ?? null,
     definitionRaw: meta.definitionRaw ?? null,
     publicationStatus: lexeme.status?.publicationStatus ?? null,
+    mergedInto: meta.mergedInto ?? null,
+    splitRevertedInto: meta.splitRevertedInto ?? null,
     matrixOrder: typeof meta.matrixOrder === 'number' ? meta.matrixOrder : (meta.matrixOrder ?? null)
   }
 

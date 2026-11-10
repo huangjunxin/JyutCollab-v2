@@ -38,6 +38,7 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    if (history.entryId.startsWith('faanjyut:')) throw createError({ statusCode: 409, message: '請從泛粵字表恢復格歷史' })
     const entry = await Entry.findById(history.entryId)
     // 泛粵字表數據一律拒絕普通寫入口（FaanjyutV1Design.md §9）
     assertNotFaanJyutEntry(entry)

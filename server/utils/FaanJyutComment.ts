@@ -96,4 +96,4 @@ FaanJyutCommentSchema.index({ isResolved: 1 })
 FaanJyutCommentSchema.index({ source: 1 })
 FaanJyutCommentSchema.index({ 'legacyMeta.importBatchId': 1 })
 
-export const FaanJyutComment = mongoose.models.FaanJyutComment || mongoose.model<IFaanJyutComment>('FaanJyutComment', FaanJyutCommentSchema)
+export const FaanJyutComment: mongoose.Model<IFaanJyutComment> = mongoose.models.FaanJyutComment as mongoose.Model<IFaanJyutComment> || mongoose.model<IFaanJyutComment>('FaanJyutComment', FaanJyutCommentSchema)

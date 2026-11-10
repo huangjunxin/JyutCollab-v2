@@ -23,3 +23,7 @@ export function assertNotFaanJyutExternalEtymon(row: { meta?: { sourceBook?: str
     throw createError({ statusCode: 409, message: '泛粵字表數據請前往泛粵模組編輯' })
   }
 }
+
+export function assertNotFaanJyutLexeme(row: { meta?: { sourceBook?: string | null } } | null | undefined): void {
+  if (row?.meta?.sourceBook === FAANJYUT_SOURCE_BOOK) throw createError({ statusCode: 409, message: '泛粵字表數據請前往泛粵模組編輯' })
+}

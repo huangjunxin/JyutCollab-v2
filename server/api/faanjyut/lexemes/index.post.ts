@@ -13,6 +13,7 @@ import {
   httpErrorForCreateLexeme
 } from '../../../utils/faanjyut/lexeme-create'
 import { adaptMongooseLexemeCreateDb } from '../../../utils/faanjyut/mongo-db'
+import { normalizeDefinition } from '../../../utils/faanjyut/workspace'
 
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
@@ -39,7 +40,7 @@ export default defineEventHandler(async (event) => {
 
   const db = adaptMongooseLexemeCreateDb(mongoose.connection)
   try {
-    const data = await createLexeme(db, validated.data, user)
+    const data = await createLexeme(db, { ...validated.data, definitionRaw: normalizeDefinition(validated.data.definitionRaw) }, user)
     return { success: true, data }
   } catch (error: any) {
     const mapped = httpErrorForCreateLexeme(error)

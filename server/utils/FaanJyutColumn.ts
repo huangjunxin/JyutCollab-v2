@@ -130,4 +130,4 @@ FaanJyutColumnSchema.index(
   { unique: true, partialFilterExpression: { sourceRole: 'external', status: 'active' } }
 )
 
-export const FaanJyutColumn = mongoose.models.FaanJyutColumn || mongoose.model<IFaanJyutColumn>('FaanJyutColumn', FaanJyutColumnSchema)
+export const FaanJyutColumn: mongoose.Model<IFaanJyutColumn> = mongoose.models.FaanJyutColumn as mongoose.Model<IFaanJyutColumn> || mongoose.model<IFaanJyutColumn>('FaanJyutColumn', FaanJyutColumnSchema)

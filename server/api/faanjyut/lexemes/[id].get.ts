@@ -105,9 +105,9 @@ export default defineEventHandler(async (event) => {
 
     const data = assembleLexemeDetail({
       lexeme,
-      columns,
+      columns: columns.map(column => ({ ...column, style: column.style ? { ...column.style } : null })),
       cells,
-      entries,
+      entries: entries.map(entry => ({ ...entry, headword: entry.headword ? { ...entry.headword } : null, phonetic: entry.phonetic ? { ...entry.phonetic } : null, senses: entry.senses?.map(sense => ({ ...sense })) })),
       etymons,
       links: enrichedLinks,
       comments,

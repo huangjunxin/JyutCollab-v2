@@ -3,7 +3,7 @@ import { nanoid } from 'nanoid'
 import { Entry } from '../../../utils/Entry'
 import { Lexeme } from '../../../utils/Lexeme'
 import { EditHistory } from '../../../utils/EditHistory'
-import { assertNotFaanJyutEntry } from '../../../utils/faanjyut/intercept'
+import { assertNotFaanJyutEntry, assertNotFaanJyutLexeme } from '../../../utils/faanjyut/intercept'
 
 const BodySchema = z.object({
   action: z.enum(['new', 'set']),
@@ -55,6 +55,8 @@ export default defineEventHandler(async (event) => {
     nextLexemeId = lexemeId
   }
 
+  assertNotFaanJyutLexeme(await Lexeme.findOne({ id: nextLexemeId }).select('meta.sourceBook').lean())
+
   const beforeSnapshot = existingEntry.toObject()
   existingEntry.lexemeId = nextLexemeId
   await existingEntry.save()
@@ -63,8 +65,8 @@ export default defineEventHandler(async (event) => {
   await EditHistory.create({
     entryId: existingEntry._id.toString(),
     userId: event.context.auth.id,
-    beforeSnapshot,
-    afterSnapshot: existingEntry.toObject(),
+    beforeSnapshot: beforeSnapshot as unknown as Record<string, unknown>,
+    afterSnapshot: existingEntry.toObject() as unknown as Record<string, unknown>,
     changedFields: ['lexemeId'],
     action: 'update',
     comment: action === 'new' ? '建立新詞語組' : `重新關聯至詞語組 ${nextLexemeId}`
@@ -81,4 +83,3 @@ export default defineEventHandler(async (event) => {
     }
   }
 })
-

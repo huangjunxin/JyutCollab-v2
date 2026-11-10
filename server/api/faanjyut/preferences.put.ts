@@ -1,32 +1,35 @@
-/**
- * PUT /api/faanjyut/preferences（審計 M52，2026-08-07）
- * 保存泛粵矩陣頁列選擇偏好（§6.2）：body { matrixColumns: string[]（逐項校驗非空）}。
- * 普通 user preference，非 SavedView 命名空間；越界/超長 400。
- */
 import { z } from 'zod'
 import { User } from '../../utils/User'
-import { connectDB } from '../../utils/db'
-
-const BodySchema = z.object({
-  matrixColumns: z.array(z.string().trim().min(1))
+const Preferences = z.object({
+  matrixColumns: z.array(z.string()).default([]),
+  frozenColumnIds: z.array(z.string()).default([]),
+  widths: z.record(z.string(), z.number().min(40).max(1000)).default({}),
+  presets: z
+    .array(
+      z.object({
+        id: z.string(),
+        name: z.string().max(100),
+        columnIds: z.array(z.string()),
+        frozenColumnIds: z.array(z.string()).default([]),
+      }),
+    )
+    .max(100)
+    .default([]),
+  currentPresetId: z.string().nullable().optional(),
 })
-
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
-  if (!user) {
-    throw createError({ statusCode: 401, message: '請先登錄' })
-  }
-
-  const body = await readBody(event)
-  const validated = BodySchema.safeParse(body ?? {})
-  if (!validated.success) {
-    throw createError({ statusCode: 400, message: validated.error.issues[0]?.message ?? '參數不合法' })
-  }
-
+  if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
+  const data = Preferences.parse(await readBody(event))
   await connectDB()
   await User.updateOne(
     { _id: user.id },
-    { $set: { faanjyutMatrixColumns: [...new Set(validated.data.matrixColumns)] } }
+    {
+      $set: {
+        faanjyutWorkspacePreferences: data,
+        faanjyutMatrixColumns: data.matrixColumns,
+      },
+    },
   )
-  return { success: true, data: { matrixColumns: [...new Set(validated.data.matrixColumns)] } }
+  return { success: true, data }
 })

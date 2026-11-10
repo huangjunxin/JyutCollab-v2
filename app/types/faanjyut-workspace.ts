@@ -1,0 +1,69 @@
+export interface WorkspaceColumn {
+  id: string
+  label: string
+  shortLabel?: string
+  fullName?: string
+  sourceColumnLetter?: string
+  sourceRole: string
+  dialectId?: string
+  languageCode?: string
+  canEdit: boolean
+  style?: {
+    color?: string
+    defaultTextColor?: string
+    backgroundColor?: string
+    foregroundColor?: string
+  } | null
+  sourceMeta?: { note?: string }
+}
+
+export interface WorkspaceCell {
+  raw?: string
+  state?: string
+  version?: number
+  commentCount?: number
+  updatedBy?: string
+  updatedAt?: string
+}
+
+export interface WorkspaceRow {
+  id: string
+  sourceKey?: string
+  definitionRaw?: string
+  representativeChar?: { raw?: string; display?: string }
+  cells: Record<string, WorkspaceCell>
+}
+
+export interface CellAddress {
+  lexemeId: string
+  columnId: string
+}
+export interface WorkspacePreset {
+  id: string
+  name: string
+  columnIds: string[]
+  frozenColumnIds: string[]
+}
+export interface WorkspacePreferences {
+  matrixColumns: string[]
+  widths: Record<string, number>
+  presets: WorkspacePreset[]
+  frozenColumnIds: string[]
+  currentPresetId: string | null
+}
+export interface WorkspacePresence {
+  userId: string
+  sessionId: string
+  name?: string
+  displayName?: string
+  selected?: CellAddress | null
+  editing?: CellAddress | null
+}
+export interface CellDraft extends CellAddress {
+  value: string
+  baseValue: string
+  baseVersion: number
+  updatedAt: number
+  error?: string
+  mutationId?: string
+}

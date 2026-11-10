@@ -106,4 +106,4 @@ ExternalEtymonSchema.index({ 'meta.importBatchId': 1 })
 ExternalEtymonSchema.index({ 'meta.sourceRow': 1, 'meta.sourceColumn': 1 })
 ExternalEtymonSchema.index({ 'meta.softDeleted': 1 })
 
-export const ExternalEtymon = mongoose.models.ExternalEtymon || mongoose.model<IExternalEtymon>('ExternalEtymon', ExternalEtymonSchema)
+export const ExternalEtymon: mongoose.Model<IExternalEtymon> = mongoose.models.ExternalEtymon as mongoose.Model<IExternalEtymon> || mongoose.model<IExternalEtymon>('ExternalEtymon', ExternalEtymonSchema)

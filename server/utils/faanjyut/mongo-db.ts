@@ -148,14 +148,14 @@ export async function withMongoTransaction<T>(
   }
 }
 
-function adaptMongooseCellsTx(
+export function adaptMongooseCellsTx(
   session: mongoose.ClientSession,
   db: mongoose.mongo.Db
 ): CellsTx & LexemeCreateTx {
   return {
     async findEntry(lexemeId, dialectId) {
       return Entry.findOne({ lexemeId, 'dialect.name': dialectId, sourceBook: FAANJYUT_SOURCE_BOOK })
-        .session(session)
+        .session(session) as any
     },
     async createEntry(doc) {
       const created = new Entry(doc as any)
@@ -180,6 +180,7 @@ function adaptMongooseCellsTx(
         updatedBy: args.userId,
         'status.flags.modifiedPendingReview': args.flags.modifiedPendingReview ?? false,
         'status.flags.explicitlyAbsent': args.flags.explicitlyAbsent ?? false,
+        'status.flags.restoredNull': false,
         'status.flags.explicitlyCleared': args.flags.explicitlyCleared ?? false
       }
       const $unset: Record<string, unknown> = {}
@@ -250,6 +251,21 @@ function adaptMongooseCellsTx(
     async createLexeme(doc) {
       const created = new Lexeme(doc as any)
       await created.save({ session })
+      const meta = (doc.meta ?? {}) as Record<string, any>
+      const values: Record<string, string | undefined> = {
+        CZ: meta.definitionRaw,
+        K: meta.representativeChar?.raw,
+        A: meta.compositePronunciation?.raw
+      }
+      const columns = await FaanJyutColumn.find({ sourceBook: FAANJYUT_SOURCE_BOOK, status: 'active', sourceColumnLetter: { $in: Object.keys(values) } }).session(session).lean()
+      const now = new Date()
+      for (const column of columns) {
+        const value = values[column.sourceColumnLetter ?? '']
+        if (!value) continue
+        await FaanJyutCellState.create([{ id: cellStateId(created.id, column.id), lexemeId: created.id, columnId: column.id, raw: value, status: { workflow: 'unreviewed', flags: { modifiedPendingReview: true } }, editedAfterImport: true, version: 1, createdBy: meta.createdBy, updatedBy: meta.createdBy }], { session })
+        await db.collection('faanjyut_cell_history').insertOne({ lexemeId: created.id, columnId: column.id, value, previousValue: '', version: 1, userId: meta.createdBy, createdAt: now }, { session })
+      }
+      await db.collection('faanjyut_events').insertOne({ type: 'rows.changed', payload: { lexemeIds: [created.id] }, createdAt: now, expiresAt: new Date(now.getTime() + 86400000) }, { session })
       return { id: created.id }
     },
     async nextSourceKeySeq() {
@@ -365,9 +381,9 @@ export function adaptMongooseExportDb(connection: mongoose.Connection): ExportSo
       // 審計 H1：共用集合只取泛粵文檔（純邏輯層另有同規則過濾，雙保險 + 減少掃描）
       const filter = SOURCE_BOOK_DB_FILTER[name]
       // 原生 driver 游標分批（batchSize 2000），8 萬條 entries 流式讀取，不整表 load 進內存
-      const cursor = db.collection(collection).find(filter).batchSize(2000)
+      const cursor = db.collection(collection).find(filter ?? {}).batchSize(2000)
       for await (const doc of cursor) {
-        yield doc as Record<string, unknown>
+        yield doc as unknown as Record<string, unknown>
       }
     },
     async *iterateFaanjyutEntryIds() {
@@ -384,7 +400,7 @@ export function adaptMongooseExportDb(connection: mongoose.Connection): ExportSo
         .lean()
         .cursor({ batchSize: 2000 })
       for await (const doc of cursor) {
-        yield doc as Record<string, unknown>
+        yield doc as unknown as Record<string, unknown>
       }
     }
   }

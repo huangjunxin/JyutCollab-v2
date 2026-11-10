@@ -20,6 +20,7 @@ export interface IUser {
   dialectPermissions: IUserDialectPermission[]
   /** 審計 M52：泛粵矩陣頁列選擇偏好（§6.2 服務端記住該用戶上次列選擇） */
   faanjyutMatrixColumns?: string[]
+  faanjyutWorkspacePreferences?: Record<string, unknown>
   contributionCount: number
   reviewCount: number
   isActive: boolean
@@ -85,6 +86,7 @@ const UserSchema = new mongoose.Schema<IUser>({
     type: [String],
     default: undefined
   },
+  faanjyutWorkspacePreferences: { type: mongoose.Schema.Types.Mixed },
   contributionCount: {
     type: Number,
     default: 0
@@ -104,4 +106,4 @@ const UserSchema = new mongoose.Schema<IUser>({
 
 // email/username already have unique: true on schema, which creates indexes — no extra index() needed
 
-export const User = mongoose.models.User || mongoose.model<IUser>('User', UserSchema)
+export const User: mongoose.Model<IUser> = mongoose.models.User as mongoose.Model<IUser> || mongoose.model<IUser>('User', UserSchema)

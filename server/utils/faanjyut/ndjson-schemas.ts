@@ -74,6 +74,7 @@ export const FaanJyutColumnDtoSchema = rejectInjectedKeys(z.strictObject({
   sourceMeta: z.strictObject({
     mark: z.string().optional(),
     rawMark: z.unknown().optional(),
+    metadataKey: z.string().optional(),
     headerRows: z.record(z.string(), z.unknown()).optional(),
     note: z.string().optional(),
     skippedReason: z.string().optional()
@@ -186,7 +187,7 @@ export const FaanJyutCommentDtoSchema = rejectInjectedKeys(z.strictObject({
 
 // ---- §6.4 Link ----
 const linkTypeSchema = z.enum(['related', 'twin_potential', 'redirect_hint', 'merge_hint', 'manual', 'unknown'])
-const linkRawSourceSchema = z.enum(['DR', 'DQ', 'representativeChar', 'comment', 'manual'])
+const linkRawSourceSchema = z.enum(['DR', 'DS', 'representativeChar', 'comment', 'manual'])
 const linkStatusSchema = z.enum(['active', 'unresolved', 'broken', 'archived'])
 
 export const FaanJyutLinkDtoSchema = rejectInjectedKeys(z.strictObject({
