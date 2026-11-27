@@ -20,6 +20,7 @@ const {
   loading,
   errorMessage,
   pendingExportId,
+  trackedBatch,
   createExport,
   fetchBatches,
   startPolling,
@@ -31,8 +32,9 @@ const includeDrafts = ref(false)
 const includeAudit = ref(false)
 const includeStyles = ref(false)
 const writeEnabled = ref(true)
+const starting = ref(false)
 
-const generating = computed(() => pendingExportId.value !== null)
+const generating = computed(() => starting.value || pendingExportId.value !== null)
 
 async function checkWriteEnabled() {
   try {
@@ -50,6 +52,7 @@ async function checkWriteEnabled() {
 
 async function onGenerate() {
   if (generating.value || !writeEnabled.value) return
+  starting.value = true
   const options: FaanJyutExportOptions = {
     includeDrafts: includeDrafts.value,
     includeAudit: includeAudit.value,
@@ -86,12 +89,14 @@ async function onGenerate() {
       color: 'error',
       icon: 'i-heroicons-exclamation-triangle',
     })
+  } finally {
+    starting.value = false
   }
 }
 
 watch(
-  batches,
-  (list) => {
+  [batches, trackedBatch],
+  ([list]) => {
     if (!pendingExportId.value) {
       const running = list.find((b) => b.status === 'running')
       if (running) {
@@ -101,14 +106,8 @@ watch(
       return
     }
     const id = pendingExportId.value
-    const target = list.find((b) => b.id === id)
-    if (!target) {
-      if (page.value === 1 && !list.some((b) => b.status === 'running')) {
-        pendingExportId.value = null
-        stopPolling()
-      }
-      return
-    }
+    const target = trackedBatch.value?.id === id ? trackedBatch.value : list.find((b) => b.id === id)
+    if (!target) return
     if (target.status === 'completed') {
       toast.add({
         title: 'backup 已生成',

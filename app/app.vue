@@ -1,7 +1,7 @@
 <template>
   <UApp>
     <NuxtLayout>
-      <NuxtPage :keepalive="{ include: cacheablePages }" />
+      <NuxtPage :key="user?.id ?? 'guest'" :keepalive="{ include: cacheablePages }" />
     </NuxtLayout>
   </UApp>
 </template>
@@ -9,7 +9,7 @@
 <script setup lang="ts">
 import { useAuth } from './composables/useAuth'
 
-const { initAuth } = useAuth()
+const { initAuth, user } = useAuth()
 
 const cacheablePages = [
   'index',

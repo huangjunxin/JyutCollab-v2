@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { User } from '../../../utils/User'
 import { connectDB } from '../../../utils/db'
 import { assertValidObjectId } from '../../../utils/validation'
+import { withAdminTransaction } from '../../../utils/admin-transaction'
 
 const BodySchema = z.object({
   isActive: z.boolean()
@@ -40,48 +41,37 @@ export default defineEventHandler(async (event) => {
 
     const { isActive: newIsActive } = validated.data
 
-    const targetUser = await User.findById(userId)
-    if (!targetUser) {
-      throw createError({
-        statusCode: 404,
-        message: '用戶不存在'
-      })
-    }
+    const targetUser = await withAdminTransaction(async (session) => {
+      const targetUser = await User.findById(userId).session(session)
+      if (!targetUser) {
+        throw createError({
+          statusCode: 404,
+          message: '用戶不存在'
+        })
+      }
 
-    if (targetUser._id.toString() === currentUser.id && !newIsActive) {
-      throw createError({
-        statusCode: 400,
-        message: '不能停用自己的賬戶'
-      })
-    }
-
-    const isDeactivatingActiveAdmin = targetUser.role === 'admin' && !newIsActive && targetUser.isActive
-    if (isDeactivatingActiveAdmin) {
-      const activeAdminCount = await User.countDocuments({ role: 'admin', isActive: true })
-      if (activeAdminCount <= 1) {
+      if (targetUser._id.toString() === currentUser.id && !newIsActive) {
         throw createError({
           statusCode: 400,
-          message: '不能停用最後一位活躍管理員'
+          message: '不能停用自己的賬戶'
         })
       }
-    }
 
-    const previousIsActive = targetUser.isActive
-    targetUser.isActive = newIsActive
-    await targetUser.save()
-
-    // 並發二次校驗：若同時停用導致活躍管理員歸零，立即回滾並返回 409
-    if (isDeactivatingActiveAdmin) {
-      const remainingAdmins = await User.countDocuments({ role: 'admin', isActive: true })
-      if (remainingAdmins < 1) {
-        targetUser.isActive = previousIsActive
-        await targetUser.save()
-        throw createError({
-          statusCode: 409,
-          message: '不能停用最後一位活躍管理員，請重新整理後再試'
-        })
+      const isDeactivatingActiveAdmin = targetUser.role === 'admin' && !newIsActive && targetUser.isActive
+      if (isDeactivatingActiveAdmin) {
+        const activeAdminCount = await User.countDocuments({ role: 'admin', isActive: true }).session(session)
+        if (activeAdminCount <= 1) {
+          throw createError({
+            statusCode: 400,
+            message: '不能停用最後一位活躍管理員'
+          })
+        }
       }
-    }
+
+      targetUser.isActive = newIsActive
+      await targetUser.save({ session })
+      return targetUser
+    })
 
     return {
       success: true,

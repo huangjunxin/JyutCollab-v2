@@ -17,7 +17,7 @@
           :style="{ width: columnWidth(col) + 'px' }"
         >
       </colgroup>
-      <thead class="sticky top-0 z-20">
+      <thead ref="tableHeaderRef" class="sticky top-0 z-20">
         <tr class="bg-[var(--jc-canvas-soft)] dark:bg-slate-950 border-b border-[var(--jc-border)] dark:border-[var(--jc-dark-border)]">
           <!-- First column header -->
           <th
@@ -43,10 +43,15 @@
         </tr>
       </thead>
       <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-        <template v-for="(row, rowIndex) in rows" :key="rowKey(row, rowIndex)">
+        <template v-for="{ row, rowIndex, key, gap } in rendered.rows" :key="key">
+          <tr v-if="gap > 0" aria-hidden="true">
+            <td :colspan="columns.length" :style="{ height: gap + 'px' }" />
+          </tr>
           <!-- Group row (aggregated/lexeme view) -->
           <tr
             v-if="row.type === 'group'"
+            :ref="measureRow"
+            :data-index="rowIndex"
             class="bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors cursor-pointer border-l-2 border-primary/40"
             @click="$emit('toggle-group', row.group.headwordNormalized)"
           >
@@ -107,6 +112,8 @@
           <!-- Entry row -->
           <tr
             v-else
+            :ref="measureRow"
+            :data-index="rowIndex"
             class="hover:bg-[var(--jc-accent-soft)] dark:hover:bg-red-950/10 active:bg-gray-100 dark:active:bg-gray-800 transition-colors cursor-pointer"
             :class="{
               'bg-amber-50/50 dark:bg-amber-900/5 border-l-2 border-l-amber-400 dark:border-l-amber-600': row.entry._isDirty && !(row.entry as any)._isNew,
@@ -186,6 +193,9 @@
             </td>
           </tr>
         </template>
+        <tr v-if="rendered.bottomGap > 0" aria-hidden="true">
+          <td :colspan="columns.length" :style="{ height: rendered.bottomGap + 'px' }" />
+        </tr>
       </tbody>
     </table>
   </div>
@@ -194,6 +204,7 @@
 <script setup lang="ts">
 import type { Entry } from '~/types'
 import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
+import { useEntriesVirtualRows } from '~/composables/useEntriesVirtualRows'
 import { getDialectLabel } from '~/utils/dialects'
 import { isFaanJyutEntry } from '~shared/faanjyut'
 import { STATUS_LABELS } from '~/utils/entriesTableConstants'
@@ -236,6 +247,14 @@ const emit = defineEmits<{
 }>()
 
 const scrollContainer = ref<HTMLElement | null>(null)
+const tableHeaderRef = ref<HTMLTableSectionElement | null>(null)
+const { rendered, measureRow } = useEntriesVirtualRows({
+  rows: () => props.rows,
+  scroller: scrollContainer,
+  header: tableHeaderRef,
+  rowKey,
+  estimateSize: () => props.density === 'compact' ? 40 : 54
+})
 
 // 組內全部詞條均為泛粵來源時，組行頭詞後才顯示「泛」小標
 function isGroupAllFaanjyut(group: MobileGroup): boolean {

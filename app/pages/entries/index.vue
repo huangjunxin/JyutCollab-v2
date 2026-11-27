@@ -746,6 +746,7 @@ definePageMeta({
 })
 
 const { isAuthenticated, user, refreshUser } = useAuth()
+const draftOwnerId = user.value?.id
 const profileUpdatedUser = useProfileUpdatedUser()
 
 const canEditExternalEtymons = computed(() => {
@@ -1372,7 +1373,7 @@ const {
   batchDeleteSelected,
   confirmBatchDelete,
   cancelBatchDelete
-} = useEntriesSelection(currentPageEntries, fetchEntries, invalidateCache)
+} = useEntriesSelection(currentPageEntries, () => hasActiveAdvancedFilters.value ? fetchAllEntries() : fetchEntries(), invalidateCache)
 
 const {
   aiSuggestion,
@@ -1538,7 +1539,7 @@ watch(
 
 function persistDirtyDrafts() {
   const dirtyOrNew = allLoadedPageEntries.value.filter(e => (e as any)._isNew || e._isDirty)
-  saveEntriesToLocalStorage(dirtyOrNew)
+  if (draftOwnerId) saveEntriesToLocalStorage(draftOwnerId, dirtyOrNew)
 }
 
 function dismissTopHintForEntry(entry: Entry, colIndex?: number): boolean {
@@ -2251,7 +2252,9 @@ const {
   setBaselineForEntry,
   restoreEntryFromBaseline,
   applyDraftOntoEntry,
-  removeEntryFromLocalStorage,
+  removeEntryFromLocalStorage: (id: string) => {
+    if (draftOwnerId) removeEntryFromLocalStorage(draftOwnerId, id)
+  },
   persistDirtyDrafts,
   markModifiedAISuggestionsForEntry,
   clearAcceptedAITrackersForEntry,

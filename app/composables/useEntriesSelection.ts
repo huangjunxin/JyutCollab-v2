@@ -5,7 +5,7 @@ import type { Entry } from '~/types'
 
 export function useEntriesSelection(
   currentPageEntries: ComputedRef<Entry[]>,
-  fetchEntries: () => Promise<void>,
+  reloadEntries: () => Promise<void>,
   invalidateCache: () => void
 ) {
   const selectedEntryIds = ref<Set<string>>(new Set())
@@ -112,7 +112,7 @@ export function useEntriesSelection(
     } finally {
       if (deletedCount > 0) {
         invalidateCache()
-        await fetchEntries()
+        await reloadEntries()
       }
       batchDeleting.value = false
     }

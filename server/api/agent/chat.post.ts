@@ -112,10 +112,14 @@ export default defineEventHandler(async (event) => {
         conversationId,
         requestId
       })
-      return persistResponse(
-        [buildMessage(resolved.message, 'assistant', resolved.toolCall ? { toolCall: resolved.toolCall } : {})],
-        { confirmationStatus: resolved.status }
-      )
+      const messages = [buildMessage(resolved.message, 'assistant', resolved.toolCall ? { toolCall: resolved.toolCall } : {})]
+      const extra = { confirmationStatus: resolved.status }
+      try {
+        return await persistResponse(messages, extra)
+      } catch (error) {
+        console.error('[agent/chat] 保存確認回應失敗:', error)
+        return { conversationId, messages, ...extra }
+      }
     }
 
     const history = await loadAgentHistory(conversationId, actor.id)

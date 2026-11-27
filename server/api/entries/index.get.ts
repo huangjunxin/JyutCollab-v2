@@ -3,6 +3,7 @@ import { getActiveAuthUserById, getReviewableDialects } from '../../utils/auth'
 import { optionalBooleanQuery } from '../../utils/validation'
 
 const ALL_MAX_LIMIT = 2000
+const PAGE_MAX_LIMIT = 100
 const MAX_ENTRIES_PER_GROUP = 100
 
 function escapeRegex(value: string) {
@@ -11,7 +12,7 @@ function escapeRegex(value: string) {
 
 const QuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
-  perPage: z.coerce.number().int().min(1).max(100).default(20),
+  perPage: z.coerce.number().int().min(1).max(ALL_MAX_LIMIT).optional(),
   all: optionalBooleanQuery,
   query: z.string().max(100, '搜尋關鍵字過長').optional(),
   dialectName: z.string().max(50).optional(),
@@ -151,11 +152,14 @@ export default defineEventHandler(async (event) => {
     } else {
       sort[sortBy] = sortOrder === 'asc' ? 1 : -1
     }
+    sort._id = sortOrder === 'asc' ? 1 : -1
 
-    // 僅對已認證用戶開放 all=true，避免未認證大頁拉取放大負載
     const effectiveFetchAll = Boolean(fetchAll && viewer)
-    const skip = effectiveFetchAll ? 0 : (page - 1) * perPage
-    const effectiveLimit = effectiveFetchAll ? ALL_MAX_LIMIT : perPage
+    if (!effectiveFetchAll && perPage !== undefined && perPage > PAGE_MAX_LIMIT) {
+      throw createError({ statusCode: 400, message: '每頁不能超過 100 條詞條' })
+    }
+    const effectiveLimit = perPage ?? (effectiveFetchAll ? ALL_MAX_LIMIT : 20)
+    const skip = (page - 1) * effectiveLimit
 
     const transformEntry = (entry: any) => {
       const canSeeInternal = isGlobalReviewerOrAdmin
@@ -266,9 +270,9 @@ export default defineEventHandler(async (event) => {
       return {
         data: groups,
         total,
-        page: effectiveFetchAll ? 1 : page,
-        perPage: effectiveFetchAll ? groups.length : perPage,
-        totalPages: effectiveFetchAll ? 1 : Math.ceil(total / perPage),
+        page,
+        perPage: effectiveLimit,
+        totalPages: Math.ceil(total / effectiveLimit),
         grouped: true
       }
     }
@@ -282,9 +286,9 @@ export default defineEventHandler(async (event) => {
     return {
       data,
       total,
-      page: effectiveFetchAll ? 1 : page,
-      perPage: effectiveFetchAll ? data.length : perPage,
-      totalPages: effectiveFetchAll ? 1 : Math.ceil(total / perPage),
+      page,
+      perPage: effectiveLimit,
+      totalPages: Math.ceil(total / effectiveLimit),
       all: effectiveFetchAll
     }
   } catch (error: any) {

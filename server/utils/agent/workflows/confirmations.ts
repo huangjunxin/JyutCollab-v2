@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid'
+import mongoose, { type ClientSession } from 'mongoose'
 import { z } from 'zod'
 import { DIALECT_IDS } from '../../../../shared/dialects'
 import { AgentConfirmation, type AgentConfirmationAction } from '../../AgentConfirmation'
@@ -68,10 +69,10 @@ function toSnapshot(doc: { toObject: () => unknown }): Record<string, unknown> {
   return doc.toObject() as Record<string, unknown>
 }
 
-export async function findEntryByAgentId(entryId: string) {
+export async function findEntryByAgentId(entryId: string, session?: ClientSession) {
   const conditions: Record<string, unknown>[] = [{ id: entryId }]
   if (/^[a-f\d]{24}$/i.test(entryId)) conditions.push({ _id: entryId })
-  return Entry.findOne({ $or: conditions })
+  return Entry.findOne({ $or: conditions }).session(session ?? null)
 }
 
 export async function createPendingConfirmation(input: CreatePendingConfirmationInput): Promise<ConfirmationRequest> {
@@ -123,15 +124,16 @@ export async function createPendingConfirmation(input: CreatePendingConfirmation
   return request
 }
 
-async function executeCreateDraft(rawDraft: unknown, actor: AgentActor): Promise<{ message: string }> {
+type ConfirmationOutcome = { message: string; notify?: () => Promise<unknown> }
+
+async function executeCreateDraft(rawDraft: unknown, actor: AgentActor, session: ClientSession): Promise<ConfirmationOutcome> {
   const parsed = DraftPayloadSchema.safeParse(rawDraft)
   if (!parsed.success) {
     throw createError({ statusCode: 400, message: '草稿參數格式無效' })
   }
   const draft = parsed.data
 
-  await connectDB()
-  const freshUser = await User.findById(actor.id).select('role isActive dialectPermissions').lean()
+  const freshUser = await User.findById(actor.id).session(session).select('role isActive dialectPermissions').lean()
   if (!freshUser || freshUser.isActive === false) {
     throw createError({ statusCode: 403, message: '無法確認用戶權限' })
   }
@@ -155,7 +157,7 @@ async function executeCreateDraft(rawDraft: unknown, actor: AgentActor): Promise
       { 'headword.display': { $in: headwordCandidates } },
       { 'headword.normalized': { $in: headwordCandidates } }
     ]
-  }).select('_id').lean()
+  }).session(session).select('_id').lean()
 
   if (existingDuplicate) {
     throw createError({ statusCode: 409, message: `草稿未建立：「${displayText}」在同方言已有重複詞條。` })
@@ -163,7 +165,7 @@ async function executeCreateDraft(rawDraft: unknown, actor: AgentActor): Promise
 
   const lexemeId = nanoid(10)
   const definitionText = convertToHongKongTraditional((draft.definition || '').trim())
-  const entry = await Entry.create({
+  const entry = await new Entry({
     id: nanoid(12),
     lexemeId,
     headword: {
@@ -185,9 +187,9 @@ async function executeCreateDraft(rawDraft: unknown, actor: AgentActor): Promise
     createdBy: actor.id,
     viewCount: 0,
     likeCount: 0
-  })
+  }).save({ session })
 
-  await EditHistory.create({
+  await new EditHistory({
     entryId: entry._id.toString(),
     userId: actor.id,
     beforeSnapshot: {},
@@ -195,19 +197,18 @@ async function executeCreateDraft(rawDraft: unknown, actor: AgentActor): Promise
     changedFields: ['id', 'lexemeId', 'headword', 'dialect', 'phonetic', 'entryType', 'senses', 'theme', 'meta', 'status'],
     action: 'create',
     comment: 'Created via JyutCollab AI Agent'
-  })
+  }).save({ session })
 
   return { message: `已建立草稿「${displayText}」，ID：${entry.id || entry._id.toString()}。` }
 }
 
-async function executeSubmitEntry(entryId: string, actor: AgentActor): Promise<{ message: string }> {
-  await connectDB()
-  const freshUser = await User.findById(actor.id).select('role isActive').lean()
+async function executeSubmitEntry(entryId: string, actor: AgentActor, session: ClientSession): Promise<ConfirmationOutcome> {
+  const freshUser = await User.findById(actor.id).session(session).select('role isActive').lean()
   if (!freshUser || freshUser.isActive === false) {
     throw createError({ statusCode: 403, message: '無法確認用戶權限' })
   }
 
-  const entry = await findEntryByAgentId(entryId)
+  const entry = await findEntryByAgentId(entryId, session)
   if (!entry) throw createError({ statusCode: 404, message: '詞條不存在' })
 
   assertNotFaanJyutEntry(entry)
@@ -233,13 +234,13 @@ async function executeSubmitEntry(entryId: string, actor: AgentActor): Promise<{
       $set: { status: 'pending_review', updatedBy: actor.id },
       $inc: { __v: 1 }
     } as Record<string, unknown>,
-    { returnDocument: 'after' }
+    { returnDocument: 'after', session }
   )
   if (!updated) {
     throw createError({ statusCode: 409, message: '詞條狀態已變更，請重新整理' })
   }
 
-  await EditHistory.create({
+  await new EditHistory({
     entryId: updated._id.toString(),
     userId: actor.id,
     beforeSnapshot,
@@ -247,19 +248,18 @@ async function executeSubmitEntry(entryId: string, actor: AgentActor): Promise<{
     changedFields: ['status', 'updatedBy'],
     action: 'status_change',
     comment: 'Submitted via JyutCollab AI Agent'
-  })
+  }).save({ session })
 
   return { message: `已將「${updated.headword?.display || entryId}」送交審核。` }
 }
 
-async function executeReviewEntry(entryId: string, actor: AgentActor, approved: boolean, reason?: string): Promise<{ message: string }> {
-  await connectDB()
-  const freshUser = await User.findById(actor.id).select('role isActive dialectPermissions').lean()
+async function executeReviewEntry(entryId: string, actor: AgentActor, session: ClientSession, approved: boolean, reason?: string): Promise<ConfirmationOutcome> {
+  const freshUser = await User.findById(actor.id).session(session).select('role isActive dialectPermissions').lean()
   if (!freshUser || freshUser.isActive === false) {
     throw createError({ statusCode: 403, message: '無權執行審核操作' })
   }
 
-  const entry = await findEntryByAgentId(entryId)
+  const entry = await findEntryByAgentId(entryId, session)
   if (!entry) throw createError({ statusCode: 404, message: '詞條不存在' })
 
   assertNotFaanJyutEntry(entry)
@@ -295,11 +295,11 @@ async function executeReviewEntry(entryId: string, actor: AgentActor, approved: 
       },
       $inc: { __v: 1 }
     } as Record<string, unknown>,
-    { returnDocument: 'after' }
+    { returnDocument: 'after', session }
   )
   if (!updatedEntry) throw createError({ statusCode: 409, message: '該詞條已被其他審核員處理' })
 
-  await EditHistory.create({
+  await new EditHistory({
     entryId: updatedEntry._id.toString(),
     userId: actor.id,
     beforeSnapshot,
@@ -307,43 +307,30 @@ async function executeReviewEntry(entryId: string, actor: AgentActor, approved: 
     changedFields: approved ? ['status', 'reviewedBy', 'reviewedAt'] : ['status', 'reviewedBy', 'reviewedAt', 'reviewNotes'],
     action: 'status_change',
     comment: approved ? 'Approved via JyutCollab AI Agent' : `Rejected via JyutCollab AI Agent: ${trimmedReason}`
-  })
+  }).save({ session })
 
   const recipients = getEntryNotificationRecipients(updatedEntry.toObject(), actor.id)
   const entryHeadword = updatedEntry.headword?.display || ''
   const entryDialect = updatedEntry.dialect?.name || ''
-  if (approved) {
-    await Promise.allSettled(
-      recipients.map(uid =>
-        createNotificationSafely({
-          userId: uid,
-          type: 'review_approved',
-          title: '詞條已通過審核',
-          message: `您的詞條「${entryHeadword}」已通過審核並發佈`,
-          actionUrl: `/entries?search=${updatedEntry.id}`,
-          metadata: { entryId: updatedEntry.id, headword: entryHeadword, dialect: entryDialect }
-        })
-      )
-    )
-  } else {
-    await Promise.allSettled(
-      recipients.map(uid =>
-        createNotificationSafely({
-          userId: uid,
-          type: 'review_rejected',
-          title: '詞條被拒絕',
-          message: `您的詞條「${entryHeadword}」被拒絕：${trimmedReason}`,
-          actionUrl: `/entries?search=${updatedEntry.id}`,
-          metadata: { entryId: updatedEntry.id, headword: entryHeadword, dialect: entryDialect, reviewNotes: trimmedReason, reviewedBy: actor.id }
-        })
-      )
-    )
-  }
-
   return {
     message: approved
       ? `已通過「${updatedEntry.headword?.display || entryId}」。`
-      : `已拒絕「${updatedEntry.headword?.display || entryId}」。`
+      : `已拒絕「${updatedEntry.headword?.display || entryId}」。`,
+    notify: () => Promise.allSettled(recipients.map(userId => createNotificationSafely({
+      userId,
+      type: approved ? 'review_approved' : 'review_rejected',
+      title: approved ? '詞條已通過審核' : '詞條被拒絕',
+      message: approved
+        ? `您的詞條「${entryHeadword}」已通過審核並發佈`
+        : `您的詞條「${entryHeadword}」被拒絕：${trimmedReason}`,
+      actionUrl: `/entries?search=${updatedEntry.id}`,
+      metadata: {
+        entryId: updatedEntry.id,
+        headword: entryHeadword,
+        dialect: entryDialect,
+        ...(!approved ? { reviewNotes: trimmedReason, reviewedBy: actor.id } : {})
+      }
+    })))
   }
 }
 
@@ -383,21 +370,30 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
     throw createError({ statusCode: 403, message: '無權操作其他用戶的確認請求' })
   }
 
-  if (pending.status !== 'pending') {
-    const resolvedStatus = pending.status === 'processing' ? 'accepted' : pending.status
+  function storedResolution(record: Pick<NonNullable<typeof pending>, 'status' | 'resolutionMessage'>): ResolveConfirmationResult {
+    const status = record.status === 'processing' ? 'pending' : record.status
     return {
-      ok: false,
-      status: resolvedStatus,
+      ok: status === 'accepted' || status === 'rejected',
+      status,
       conversationId: targetConversationId,
-      message: '此確認已處理，請勿重複提交。'
+      message: record.resolutionMessage || (status === 'pending' ? '此確認正在處理，請稍候。' : '此確認已處理，請勿重複提交。')
     }
   }
 
+  const pendingFilter = { confirmationId: input.confirmationId, actorId: input.actor.id, status: 'pending' }
+  async function readResolution() {
+    const current = await AgentConfirmation.findOne({ confirmationId: input.confirmationId, actorId: input.actor.id }).lean()
+    return storedResolution(current ?? { status: 'expired' })
+  }
+
+  if (pending.status !== 'pending') return storedResolution(pending)
+
   if (isConfirmationExpired(pending.expiresAt)) {
-    await AgentConfirmation.updateOne(
-      { confirmationId: input.confirmationId, status: 'pending' },
+    const expired = await AgentConfirmation.updateOne(
+      pendingFilter,
       { $set: { status: 'expired', resolvedAt: new Date() } }
     )
+    if (!expired.matchedCount) return readResolution()
     await updateAgentMessageConfirmationStatus({
       conversationId: targetConversationId,
       ownerId: input.actor.id,
@@ -421,18 +417,11 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
 
   if (!input.confirmed) {
     const cancelled = await AgentConfirmation.findOneAndUpdate(
-      { confirmationId: input.confirmationId, actorId: input.actor.id, status: 'pending' },
+      pendingFilter,
       { $set: { status: 'rejected', resolvedAt: new Date(), resolutionMessage: '已取消操作。' } },
       { returnDocument: 'after' }
     ).lean()
-    if (!cancelled) {
-      return {
-        ok: false,
-        status: 'rejected',
-        conversationId: targetConversationId,
-        message: '此確認已處理，請勿重複提交。'
-      }
-    }
+    if (!cancelled) return readResolution()
     await updateAgentMessageConfirmationStatus({
       conversationId: targetConversationId,
       ownerId: input.actor.id,
@@ -503,68 +492,60 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
     }
   }
 
-  // Atomically claim the pending confirmation to prevent concurrent replay
-  const claimed = await AgentConfirmation.findOneAndUpdate(
-    { confirmationId: input.confirmationId, actorId: input.actor.id, status: 'pending' },
-    { $set: { status: 'processing' } },
-    { returnDocument: 'after' }
-  ).lean()
-  if (!claimed) {
-    return {
-      ok: false,
-      status: 'accepted',
-      conversationId: targetConversationId,
-      message: '此確認正在處理或已完成，請勿重複提交。'
-    }
-  }
-
+  let outcome: ConfirmationOutcome | null
   try {
-    let outcome: { message: string }
-    if (pending.action === 'create_draft_entry') {
-      outcome = await executeCreateDraft(pending.payload?.draft, input.actor)
-    } else if (pending.action === 'submit_entry_for_review') {
-      outcome = await executeSubmitEntry(String(pending.payload?.entryId || ''), input.actor)
-    } else if (pending.action === 'approve_review_entry') {
-      outcome = await executeReviewEntry(String(pending.payload?.entryId || ''), input.actor, true)
-    } else {
-      outcome = await executeReviewEntry(String(pending.payload?.entryId || ''), input.actor, false, effectiveReason)
-    }
+    outcome = await mongoose.connection.transaction(async (session) => {
+      const claimed = await AgentConfirmation.updateOne(
+        pendingFilter,
+        { $set: { status: 'processing' } },
+        { session }
+      )
+      if (!claimed.matchedCount) return null
 
-    await AgentConfirmation.updateOne(
-      { confirmationId: input.confirmationId },
-      { $set: { status: 'accepted', resolvedAt: new Date(), resolutionMessage: outcome.message } }
-    )
-    await updateAgentMessageConfirmationStatus({
-      conversationId: targetConversationId,
-      ownerId: input.actor.id,
-      confirmationId: input.confirmationId,
-      status: 'accepted'
-    })
-    await recordAgentAuditEvent({
-      conversationId: targetConversationId,
-      requestId: input.requestId,
-      actorId: input.actor.id,
-      eventType: 'confirmation_accepted',
-      risk: pending.risk,
-      outputSummary: outcome.message,
-      metadata: { confirmationId: input.confirmationId, action: pending.action }
-    })
+      const entryId = String(pending.payload?.entryId || '')
+      let execution: ConfirmationOutcome
+      if (pending.action === 'create_draft_entry') {
+        execution = await executeCreateDraft(pending.payload?.draft, input.actor, session)
+      } else if (pending.action === 'submit_entry_for_review') {
+        execution = await executeSubmitEntry(entryId, input.actor, session)
+      } else {
+        execution = await executeReviewEntry(
+          entryId, input.actor, session, pending.action === 'approve_review_entry', effectiveReason
+        )
+      }
 
-    return {
-      ok: true,
-      status: 'accepted',
-      conversationId: targetConversationId,
-      message: outcome.message
-    }
+      await AgentConfirmation.updateOne(
+        { _id: pending._id },
+        { $set: { status: 'accepted', resolvedAt: new Date(), resolutionMessage: execution.message } },
+        { session }
+      )
+      await updateAgentMessageConfirmationStatus({
+        conversationId: targetConversationId,
+        ownerId: input.actor.id,
+        confirmationId: input.confirmationId,
+        status: 'accepted'
+      }, session)
+      await recordAgentAuditEvent({
+        conversationId: targetConversationId,
+        requestId: input.requestId,
+        actorId: input.actor.id,
+        eventType: 'confirmation_accepted',
+        risk: pending.risk,
+        outputSummary: execution.message,
+        metadata: { confirmationId: input.confirmationId, action: pending.action }
+      }, session)
+      return execution
+    })
   } catch (err: any) {
     const safeErrorMessage = (err?.statusCode && err.statusCode < 500 && typeof err.message === 'string')
       ? err.message
       : '執行確認操作時發生錯誤，請稍後重試。'
 
-    await AgentConfirmation.updateOne(
-      { confirmationId: input.confirmationId },
+    const failed = await AgentConfirmation.updateOne(
+      pendingFilter,
       { $set: { status: 'failed', resolvedAt: new Date(), resolutionMessage: safeErrorMessage } }
     )
+    if (!failed.matchedCount) return readResolution()
     await updateAgentMessageConfirmationStatus({
       conversationId: targetConversationId,
       ownerId: input.actor.id,
@@ -587,5 +568,14 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
       conversationId: targetConversationId,
       message: safeErrorMessage
     }
+  }
+
+  if (!outcome) return readResolution()
+  await outcome.notify?.()
+  return {
+    ok: true,
+    status: 'accepted',
+    conversationId: targetConversationId,
+    message: outcome.message
   }
 }

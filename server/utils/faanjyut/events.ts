@@ -7,9 +7,11 @@ emitter.setMaxListeners(0)
 const BASE_BACKOFF_MS = 1000
 const MAX_BACKOFF_MS = 30000
 
-let stream: any
+type FaanJyutEventStream = mongoose.mongo.ChangeStream<{ type: unknown; payload: unknown }>
+
+let stream: FaanJyutEventStream | undefined
 let reconnectTimer: ReturnType<typeof setTimeout> | undefined
-let lastResumeToken: unknown
+let resumeFrom: mongoose.mongo.ChangeStreamOptions | undefined
 let retryAttempt = 0
 let changeStreamUnsupported = false
 let needsReconnectNotice = false
@@ -32,10 +34,10 @@ function scheduleReconnect() {
   }, delay)
 }
 
-function handleDisconnect(current: any, err?: any) {
+function handleDisconnect(current: FaanJyutEventStream, err?: any) {
   if (stream !== current) return
   stream = undefined
-  void current?.close?.().catch(() => {})
+  void current.close().catch(() => {})
 
   if (err && isChangeStreamUnsupportedError(err)) {
     changeStreamUnsupported = true
@@ -44,7 +46,7 @@ function handleDisconnect(current: any, err?: any) {
   }
 
   if (err && isResumeTokenInvalidError(err)) {
-    lastResumeToken = undefined
+    resumeFrom = undefined
   }
 
   if (err) {
@@ -60,6 +62,32 @@ function handleDisconnect(current: any, err?: any) {
   scheduleReconnect()
 }
 
+async function consumeEvents(current: FaanJyutEventStream) {
+  try {
+    for await (const change of current) {
+      if (stream !== current) return
+      if (change.operationType === 'invalidate') {
+        resumeFrom = { startAfter: change._id }
+        break
+      }
+      if (change.operationType !== 'insert') continue
+      resumeFrom = { resumeAfter: change._id }
+      if (needsReconnectNotice) {
+        needsReconnectNotice = false
+        emitter.emit('event', { type: 'reconnect', payload: {} })
+      }
+      retryAttempt = 0
+      emitter.emit('event', {
+        type: change.fullDocument.type,
+        payload: change.fullDocument.payload,
+      })
+    }
+    handleDisconnect(current)
+  } catch (error) {
+    handleDisconnect(current, error)
+  }
+}
+
 function watchEvents() {
   if (stream || changeStreamUnsupported || !emitter.listenerCount('event')) return
   const db = mongoose.connection.db
@@ -67,37 +95,10 @@ function watchEvents() {
     scheduleReconnect()
     return
   }
-
-  const options = lastResumeToken ? { resumeAfter: lastResumeToken } : undefined
-  const current = db
-    .collection('faanjyut_events')
-    .watch([{ $match: { operationType: 'insert' } }], options)
-  stream = current
-
-  current.on('change', (change: any) => {
-    if (change?.operationType === 'invalidate') {
-      lastResumeToken = undefined
-      handleDisconnect(current)
-      return
-    }
-    if (change?.operationType !== 'insert' || !change.fullDocument) return
-    if (change._id !== undefined) {
-      lastResumeToken = change._id
-    }
-    if (needsReconnectNotice) {
-      needsReconnectNotice = false
-      emitter.emit('event', { type: 'reconnect', payload: {} })
-    }
-    retryAttempt = 0
-    emitter.emit('event', {
-      type: change.fullDocument.type,
-      payload: change.fullDocument.payload,
-    })
-  })
-
-  current.on('error', (err: any) => handleDisconnect(current, err))
-  current.on('close', () => handleDisconnect(current))
-  current.on('end', () => handleDisconnect(current))
+  stream = db
+    .collection<{ type: unknown; payload: unknown }>('faanjyut_events')
+    .watch([{ $match: { operationType: { $in: ['insert', 'invalidate'] } } }], resumeFrom)
+  void consumeEvents(stream)
 }
 
 export function subscribeFaanjyutEvents(listener: (event: unknown) => void) {
@@ -112,7 +113,7 @@ export function subscribeFaanjyutEvents(listener: (event: unknown) => void) {
       }
       const current = stream
       stream = undefined
-      void current?.close?.().catch(() => {})
+      void current?.close().catch(() => {})
     }
   }
 }

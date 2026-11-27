@@ -1,7 +1,7 @@
 import type { ComputedRef, Ref } from 'vue'
 import { computed, reactive, ref } from 'vue'
 import type { Entry } from '~/types'
-import type { AdvancedFilterFieldKey, AdvancedFilterError, FormulaNode, RowFilterContext } from '~/utils/entriesAdvancedFilter'
+import type { AdvancedFilterFieldKey, AdvancedFilterError, FormulaNode, RowFilterContext, RegexCompileResult } from '~/utils/entriesAdvancedFilter'
 import * as advancedFilterTools from '~/utils/entriesAdvancedFilter'
 import { ADVANCED_FILTER_FIELDS } from '~/utils/entriesTableConstants'
 import { getEntryKey } from '~/utils/entryKey'
@@ -13,7 +13,7 @@ const { buildSearchableRowText, compileAdvancedRegex, parseAdvancedFormula, eval
 interface RuleCompileCache {
   ruleId: string
   condition: EntriesRuleCondition
-  compiled?: RegExp
+  compiled?: Extract<RegexCompileResult, { ok: true }>['regex']
   ast?: FormulaNode
 }
 
@@ -216,8 +216,8 @@ export function useEntriesRuleOverlays(args: {
 }) {
   // Instance-scoped caches (avoids cross-request SSR sharing & provides O(1) lookup)
   const compileCache = new Map<string, RuleCompileCache>()
-  const rowOverlayMemo = new Map<string, { sig: string; meta: Map<AdvancedFilterFieldKey, EntryCellOverlayMeta> | null }>()
-  let lastRulesSignature = ''
+  type RowOverlay = Map<AdvancedFilterFieldKey, EntryCellOverlayMeta>
+  const rowOverlays = new WeakMap<Entry, ComputedRef<RowOverlay | undefined>>()
 
   const ruleOverlayExpanded = ref(false)
   const rules = ref<EntriesRuleOverlay[]>([])
@@ -285,77 +285,49 @@ export function useEntriesRuleOverlays(args: {
     return testAdvancedRegex(cached.compiled, value)
   }
 
-  function computeRulesSignature(list: EntriesRuleOverlay[]): string {
-    return list.map(r => `${r.id}:${r.name}:${r.kind}:${r.enabled ? 1 : 0}:${r.colorHex}:${r.stylePreset}:${r.targetFields.join(',')}:${r.condition.kind}:${r.condition.formula}:${r.condition.regex.field}:${r.condition.regex.pattern}:${r.condition.regex.flags}`).join('|')
+  const enabledRules = computed(() => rules.value.filter(rule => rule.enabled && rule.targetFields.length > 0))
+
+  function evaluateRowOverlay(entry: Entry): RowOverlay | undefined {
+    if (enabledRules.value.length === 0) return
+    const context = args.buildRowContext(entry)
+    const matchesByField = new Map<AdvancedFilterFieldKey, { formatting: CellRuleMatch[]; validation: CellRuleMatch[] }>()
+    for (const rule of enabledRules.value) {
+      if (!ruleMatchesContext(rule, context)) continue
+      const match = createCellRuleMatch(rule)
+      for (const field of rule.targetFields) {
+        if (!isAdvancedFilterField(field)) continue
+        const fieldMatches = matchesByField.get(field) ?? { formatting: [], validation: [] }
+        if (rule.kind === 'formatting') fieldMatches.formatting.push(match)
+        else fieldMatches.validation.push(match)
+        matchesByField.set(field, fieldMatches)
+      }
+    }
+    if (matchesByField.size === 0) return
+
+    const overlay: RowOverlay = new Map()
+    for (const [field, matches] of matchesByField) {
+      overlay.set(field, createCellOverlayMeta(matches.formatting, matches.validation))
+    }
+    return overlay
   }
 
-  function computeContextSignature(context: RowFilterContext): string {
-    return ADVANCED_FILTER_FIELDS.map(key => context[key] || '').join('\x1f')
+  function getRowOverlay(entry: Entry) {
+    let overlay = rowOverlays.get(entry)
+    if (!overlay) {
+      overlay = computed(() => evaluateRowOverlay(entry))
+      rowOverlays.set(entry, overlay)
+    }
+    return overlay.value
   }
 
   const cellOverlayMetaByEntryKey = computed(() => {
-    const metaByEntryKey = new Map<string, Map<AdvancedFilterFieldKey, EntryCellOverlayMeta>>()
-    const currentRules = rules.value
-    const enabledRules = currentRules.filter(r => r.enabled && r.targetFields.length > 0)
-    if (enabledRules.length === 0) {
-      rowOverlayMemo.clear()
-      lastRulesSignature = ''
-      return metaByEntryKey
-    }
-
-    const rulesSig = computeRulesSignature(enabledRules)
-    if (rulesSig !== lastRulesSignature) {
-      rowOverlayMemo.clear()
-      lastRulesSignature = rulesSig
-    }
-
-    const activeEntryKeys = new Set<string>()
+    const overlays = new Map<string, RowOverlay>()
+    if (enabledRules.value.length === 0) return overlays
     for (const entry of args.visibleEntries.value) {
-      const entryKey = String(getEntryKey(entry))
-      activeEntryKeys.add(entryKey)
-      const context = args.buildRowContext(entry)
-      const contextSig = computeContextSignature(context)
-
-      const memoHit = rowOverlayMemo.get(entryKey)
-      if (memoHit && memoHit.sig === contextSig) {
-        if (memoHit.meta) metaByEntryKey.set(entryKey, memoHit.meta)
-        continue
-      }
-
-      const matchesByField = new Map<AdvancedFilterFieldKey, { formatting: CellRuleMatch[]; validation: CellRuleMatch[] }>()
-      for (const rule of enabledRules) {
-        if (!ruleMatchesContext(rule, context)) continue
-        const match = createCellRuleMatch(rule)
-        for (const field of rule.targetFields) {
-          if (!isAdvancedFilterField(field)) continue
-          const fieldMatches = matchesByField.get(field) ?? { formatting: [], validation: [] }
-          if (rule.kind === 'formatting') fieldMatches.formatting.push(match)
-          else fieldMatches.validation.push(match)
-          matchesByField.set(field, fieldMatches)
-        }
-      }
-
-      if (matchesByField.size === 0) {
-        rowOverlayMemo.set(entryKey, { sig: contextSig, meta: null })
-        continue
-      }
-
-      const fieldMetaMap = new Map<AdvancedFilterFieldKey, EntryCellOverlayMeta>()
-      for (const [field, matches] of matchesByField) {
-        fieldMetaMap.set(field, createCellOverlayMeta(matches.formatting, matches.validation))
-      }
-      rowOverlayMemo.set(entryKey, { sig: contextSig, meta: fieldMetaMap })
-      metaByEntryKey.set(entryKey, fieldMetaMap)
+      const overlay = getRowOverlay(entry)
+      if (overlay) overlays.set(String(getEntryKey(entry)), overlay)
     }
-
-    // Prune memo entries no longer in visibleEntries
-    if (rowOverlayMemo.size > activeEntryKeys.size + 50) {
-      for (const key of rowOverlayMemo.keys()) {
-        if (!activeEntryKeys.has(key)) rowOverlayMemo.delete(key)
-      }
-    }
-
-    return metaByEntryKey
+    return overlays
   })
 
   function resetDraftRule() {
@@ -538,7 +510,6 @@ export function useEntriesRuleOverlays(args: {
     resetDraftRule()
     clearRuleOverlayErrors()
     compileCache.clear()
-    rowOverlayMemo.clear()
   }
 
   function exportRuleOverlayState(): SharedEntriesRuleOverlay[] {
@@ -584,12 +555,11 @@ export function useEntriesRuleOverlays(args: {
     resetDraftRule()
     clearRuleOverlayErrors()
     compileCache.clear()
-    rowOverlayMemo.clear()
   }
 
   function getCellOverlayMeta(entry: Entry, field: string): EntryCellOverlayMeta {
     if (!isAdvancedFilterField(field)) return SHARED_EMPTY_CELL_OVERLAY_META
-    return cellOverlayMetaByEntryKey.value.get(String(getEntryKey(entry)))?.get(field) ?? SHARED_EMPTY_CELL_OVERLAY_META
+    return getRowOverlay(entry)?.get(field) ?? SHARED_EMPTY_CELL_OVERLAY_META
   }
 
   return {

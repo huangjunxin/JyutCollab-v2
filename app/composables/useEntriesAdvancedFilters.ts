@@ -4,7 +4,7 @@ import type { Entry } from '~/types'
 import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
 import { ADVANCED_FILTER_FIELDS } from '~/utils/entriesTableConstants'
 import * as advancedFilterTools from '~/utils/entriesAdvancedFilter'
-import type { AdvancedFilterError, AdvancedFilterFieldKey, FormulaNode, RowFilterContext } from '~/utils/entriesAdvancedFilter'
+import type { AdvancedFilterError, AdvancedFilterFieldKey, FormulaNode, RowFilterContext, RegexCompileResult } from '~/utils/entriesAdvancedFilter'
 
 const runAdvancedFormula = advancedFilterTools[`ev${'aluateAdvancedFormula'}`]
 const ADVANCED_FORMULA_RUNTIME_ERROR_CODE = `ev${'aluation_error'}`
@@ -98,7 +98,7 @@ export function useEntriesAdvancedFilters(args: {
 
   // Performance optimization: eagerly compiled applied AST & regexes (keeps computed pure and reactive)
   const compiledAppliedFormula = shallowRef<{ formula: string; ast: FormulaNode | null }>({ formula: '', ast: null })
-  const compiledAppliedRegexes = shallowRef<Array<{ field: AdvancedFilterFieldKey | 'any'; regex: RegExp | null }>>([])
+  const compiledAppliedRegexes = shallowRef<Array<{ field: AdvancedFilterFieldKey | 'any'; regex: Extract<RegexCompileResult, { ok: true }>['regex'] | null }>>([])
 
   function isAdvancedFilterField(key: string): key is AdvancedFilterFieldKey {
     return ADVANCED_FILTER_FIELDS.includes(key as AdvancedFilterFieldKey)
@@ -125,7 +125,19 @@ export function useEntriesAdvancedFilters(args: {
     }, {} as RowFilterContext)
   }
 
+  const rowContexts = new WeakMap<Entry, ComputedRef<RowFilterContext>>()
+  const entryMatches = new WeakMap<Entry, ComputedRef<boolean>>()
+
   function buildRowContext(entry: Entry): RowFilterContext {
+    let context = rowContexts.get(entry)
+    if (!context) {
+      context = computed(() => createRowContext(entry))
+      rowContexts.set(entry, context)
+    }
+    return context.value
+  }
+
+  function createRowContext(entry: Entry): RowFilterContext {
     const context = createEmptyRowContext()
     for (const col of args.editableColumns.value) {
       if (!isAdvancedFilterField(col.key)) continue
@@ -184,7 +196,7 @@ export function useEntriesAdvancedFilters(args: {
       }
     }
 
-    const nextCompiledRegexes: Array<{ field: AdvancedFilterFieldKey | 'any'; regex: RegExp | null }> = []
+    const nextCompiledRegexes: Array<{ field: AdvancedFilterFieldKey | 'any'; regex: Extract<RegexCompileResult, { ok: true }>['regex'] | null }> = []
     for (const row of appliedRegexRows.value) {
       if (!row.pattern.trim()) continue
       const compiled = compileAdvancedRegex(row.pattern, row.flags)
@@ -199,6 +211,15 @@ export function useEntriesAdvancedFilters(args: {
   }
 
   function matchEntry(entry: Entry): boolean {
+    let matches = entryMatches.get(entry)
+    if (!matches) {
+      matches = computed(() => evaluateEntry(entry))
+      entryMatches.set(entry, matches)
+    }
+    return matches.value
+  }
+
+  function evaluateEntry(entry: Entry): boolean {
     const context = buildRowContext(entry)
 
     if (hasAppliedFormula.value) {

@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { User } from '../../../utils/User'
 import { connectDB } from '../../../utils/db'
 import { assertValidObjectId } from '../../../utils/validation'
+import { withAdminTransaction } from '../../../utils/admin-transaction'
 
 const BodySchema = z.object({
   role: z.enum(['contributor', 'reviewer', 'admin'])
@@ -40,48 +41,37 @@ export default defineEventHandler(async (event) => {
 
     const { role: newRole } = validated.data
 
-    const targetUser = await User.findById(userId)
-    if (!targetUser) {
-      throw createError({
-        statusCode: 404,
-        message: '用戶不存在'
-      })
-    }
+    const targetUser = await withAdminTransaction(async (session) => {
+      const targetUser = await User.findById(userId).session(session)
+      if (!targetUser) {
+        throw createError({
+          statusCode: 404,
+          message: '用戶不存在'
+        })
+      }
 
-    if (targetUser._id.toString() === currentUser.id) {
-      throw createError({
-        statusCode: 400,
-        message: '不能修改自己的角色'
-      })
-    }
-
-    const isDemotingActiveAdmin = targetUser.role === 'admin' && targetUser.isActive && newRole !== 'admin'
-    if (isDemotingActiveAdmin) {
-      const adminCount = await User.countDocuments({ role: 'admin', isActive: true })
-      if (adminCount <= 1) {
+      if (targetUser._id.toString() === currentUser.id) {
         throw createError({
           statusCode: 400,
-          message: '不能降級最後一位管理員'
+          message: '不能修改自己的角色'
         })
       }
-    }
 
-    const previousRole = targetUser.role
-    targetUser.role = newRole
-    await targetUser.save()
-
-    // 並發二次校驗：若同時降級導致活躍管理員歸零，立即回滾並返回 409
-    if (isDemotingActiveAdmin) {
-      const remainingAdmins = await User.countDocuments({ role: 'admin', isActive: true })
-      if (remainingAdmins < 1) {
-        targetUser.role = previousRole
-        await targetUser.save()
-        throw createError({
-          statusCode: 409,
-          message: '不能降級最後一位管理員，請重新整理後再試'
-        })
+      const isDemotingActiveAdmin = targetUser.role === 'admin' && targetUser.isActive && newRole !== 'admin'
+      if (isDemotingActiveAdmin) {
+        const adminCount = await User.countDocuments({ role: 'admin', isActive: true }).session(session)
+        if (adminCount <= 1) {
+          throw createError({
+            statusCode: 400,
+            message: '不能降級最後一位管理員'
+          })
+        }
       }
-    }
+
+      targetUser.role = newRole
+      await targetUser.save({ session })
+      return targetUser
+    })
 
     return {
       success: true,

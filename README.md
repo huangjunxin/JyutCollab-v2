@@ -188,7 +188,7 @@ NUXT_PUBLIC_SITE_NAME=JyutCollab v2
 ## 系統需求
 
 - Node.js 20.19 或以上版本（或 22.12 或以上版本）
-- MongoDB（本機或 Atlas）
+- MongoDB 副本集或 Atlas
 - OpenRouter API 金鑰（AI 功能所需）
 - Cloudinary 帳戶（圖片上傳所需）
 

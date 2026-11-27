@@ -58,22 +58,40 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 429, message: '今日圖片上傳次數已達上限，請明天再試' })
   }
 
-  const form = await readMultipartFormData(event)
-  if (!form?.length) {
-    throw createError({ statusCode: 400, message: '請選擇要上傳的圖片' })
+  const chunks: Buffer[] = []
+  let size = 0
+  for await (const chunk of event.node.req.iterator({ destroyOnReturn: false })) {
+    const data = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    size += data.length
+    if (size > MAX_CONTENT_LENGTH) {
+      event.node.req.resume()
+      throw createError({ statusCode: 413, message: '圖片大小不能超過 5MB' })
+    }
+    chunks.push(data)
   }
-
-  const file = form.find(f => f.name === 'file' || f.name === 'image')
-  if (!file?.data || file.data.length === 0) {
+  const contentType = getHeader(event, 'content-type') || ''
+  let form: FormData
+  try {
+    form = await new Request('http://localhost', {
+      method: 'POST',
+      headers: { 'content-type': contentType },
+      body: Buffer.concat(chunks)
+    }).formData()
+  } catch {
+    throw createError({ statusCode: 400, message: '上傳格式無效' })
+  }
+  const file = form.get('file') || form.get('image')
+  if (!file || typeof file === 'string' || file.size === 0) {
     throw createError({ statusCode: 400, message: '未找到上傳文件' })
   }
 
-  if (file.data.length > MAX_SIZE) {
+  if (file.size > MAX_SIZE) {
     throw createError({ statusCode: 400, message: '圖片大小不能超過 5MB' })
   }
+  const data = Buffer.from(await file.arrayBuffer())
 
   // 透過魔數字節校驗真實圖片格式，拒絕偽造 Content-Type
-  const detectedMime = detectImageMime(file.data)
+  const detectedMime = detectImageMime(data)
   if (!detectedMime || !ALLOWED_TYPES.has(detectedMime)) {
     throw createError({
       statusCode: 400,
@@ -82,7 +100,7 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    const { public_id, secure_url } = await uploadImageBuffer(file.data)
+    const { public_id, secure_url } = await uploadImageBuffer(data)
     const optimizedUrl = getOptimizedImageUrl(public_id, { width: 800, crop: 'limit' })
 
     return {

@@ -45,36 +45,6 @@ export default defineEventHandler(async (event) => {
       requestId
     })
 
-    const effectiveConversationId = result.conversationId || conversationId
-    const conversation = await ensureAgentConversation({
-      actorId: actor.id,
-      channel: 'web',
-      conversationId: effectiveConversationId,
-      route: parsed.data.route
-    })
-    const targetConvId = conversation._id.toString()
-
-    const userText = parsed.data.confirmed ? '確認執行操作' : '取消操作'
-    const savedUser = await saveAgentMessages({
-      conversationId: targetConvId,
-      ownerId: actor.id,
-      requestId,
-      messages: [{
-        id: crypto.randomUUID(),
-        role: 'user',
-        content: userText,
-        createdAt: new Date().toISOString()
-      }]
-    })
-    await recordAgentAuditEvent({
-      conversationId: targetConvId,
-      messageId: savedUser[0]?._id.toString(),
-      requestId,
-      actorId: actor.id,
-      eventType: 'user_message',
-      metadata: { route: parsed.data.route, confirmationId, confirmed: parsed.data.confirmed }
-    })
-
     const assistantMessage = {
       id: crypto.randomUUID(),
       role: 'assistant' as const,
@@ -82,12 +52,37 @@ export default defineEventHandler(async (event) => {
       createdAt: new Date().toISOString(),
       ...(result.toolCall ? { toolCall: result.toolCall } : {})
     }
-    await saveAgentMessages({
-      conversationId: targetConvId,
-      ownerId: actor.id,
-      requestId,
-      messages: [assistantMessage]
-    })
+    let targetConvId = result.conversationId || conversationId
+    try {
+      const conversation = await ensureAgentConversation({
+        actorId: actor.id,
+        channel: 'web',
+        conversationId: targetConvId,
+        route: parsed.data.route
+      })
+      targetConvId = conversation._id.toString()
+      const savedMessages = await saveAgentMessages({
+        conversationId: targetConvId,
+        ownerId: actor.id,
+        requestId,
+        messages: [{
+          id: crypto.randomUUID(),
+          role: 'user',
+          content: parsed.data.confirmed ? '確認執行操作' : '取消操作',
+          createdAt: new Date().toISOString()
+        }, assistantMessage]
+      })
+      await recordAgentAuditEvent({
+        conversationId: targetConvId,
+        messageId: savedMessages[0]?._id.toString(),
+        requestId,
+        actorId: actor.id,
+        eventType: 'user_message',
+        metadata: { route: parsed.data.route, confirmationId, confirmed: parsed.data.confirmed }
+      })
+    } catch (error) {
+      console.error('[agent/confirmations] 保存對話紀錄失敗:', error)
+    }
 
     return {
       ok: result.ok,

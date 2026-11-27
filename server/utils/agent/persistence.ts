@@ -205,14 +205,14 @@ export async function updateAgentMessageConfirmationStatus(input: {
   ownerId: string
   confirmationId: string
   status: 'accepted' | 'rejected' | 'expired' | 'failed'
-}) {
+}, session?: mongoose.ClientSession) {
   await connectDB()
   const filter: Record<string, unknown> = {
     ownerId: input.ownerId,
     'confirmation.id': input.confirmationId
   }
   if (input.conversationId) filter.conversationId = input.conversationId
-  await AgentMessage.updateMany(filter, { $set: { 'confirmation.status': input.status } })
+  await AgentMessage.updateMany(filter, { $set: { 'confirmation.status': input.status } }, { session })
 }
 
 export async function saveAgentMessages(input: {
@@ -268,9 +268,9 @@ export async function saveAgentMessages(input: {
   return saved
 }
 
-export async function recordAgentAuditEvent(input: AgentAuditInput) {
+export async function recordAgentAuditEvent(input: AgentAuditInput, session?: mongoose.ClientSession) {
   await connectDB()
-  return AgentAuditEvent.create({
+  return new AgentAuditEvent({
     conversationId: input.conversationId,
     messageId: input.messageId,
     requestId: input.requestId,
@@ -283,7 +283,7 @@ export async function recordAgentAuditEvent(input: AgentAuditInput) {
     outputRedacted: redactAgentPayload(input.output),
     blockedReason: input.blockedReason,
     metadata: redactAgentPayload(input.metadata)
-  })
+  }).save({ session })
 }
 
 export function createAgentRequestId() {

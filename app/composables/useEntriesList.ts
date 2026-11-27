@@ -1,5 +1,5 @@
 import type { Ref, Reactive } from 'vue'
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, onScopeDispose } from 'vue'
 import { restoreEntriesFromLocalStorage } from '~/composables/useEntriesLocalStorage'
 import { ALL_FILTER_VALUE, SORTABLE_COLUMN_KEYS } from '~/utils/entriesTableConstants'
 import type { Entry } from '~/types'
@@ -37,6 +37,7 @@ export function useEntriesList(
   makeBaselineSnapshot: (entry: Entry) => EntryBaselineSnapshot,
   applyDraftOntoEntry: (target: Entry, draft: Entry) => void
 ) {
+  const accountId = useAuth().user.value?.id
   const entries = ref<Entry[]>([])
   const aggregatedGroups = ref<Array<{ headwordDisplay: string; headwordNormalized: string; entries: Entry[] }>>([])
   const lexemeGroups = ref<Array<{ headwordDisplay: string; headwordNormalized: string; entries: Entry[] }>>([])
@@ -54,6 +55,10 @@ export function useEntriesList(
   // 競態保護：遞增序號 + AbortController
   let activeRequestId = 0
   let activeAbortController: AbortController | null = null
+  onScopeDispose(() => {
+    activeRequestId += 1
+    activeAbortController?.abort()
+  })
 
   // LRU 緩存鍵追蹤（控制 payload.data 體積）
   const listCacheOrder: string[] = []
@@ -62,6 +67,7 @@ export function useEntriesList(
   const cacheKey = computed(() => {
     const parts = [
       'entries-list',
+      `u:${accountId ?? 'anonymous'}`,
       `v:${viewMode.value}`,
       `q:${searchQuery.value || 'none'}`,
       `r:${filters.dialect || 'all'}`,
@@ -80,6 +86,7 @@ export function useEntriesList(
   const allFetchCacheKey = computed(() => {
     const parts = [
       'entries-all',
+      `u:${accountId ?? 'anonymous'}`,
       `v:${viewMode.value}`,
       `q:${searchQuery.value || 'none'}`,
       `r:${filters.dialect || 'all'}`,
@@ -159,11 +166,42 @@ export function useEntriesList(
       if (cached !== undefined && timestamp && Date.now() - timestamp < CACHE_TTL.entries) {
         response = cached
       } else {
-        const query = {
-          ...buildBaseQuery(requestViewMode),
-          all: true
+        const query = { ...buildBaseQuery('flat'), all: true }
+        const groupSortOrder = sortOrder.value
+        const fetchPage = (page: number) => $fetch<EntriesResponse>('/api/entries', {
+          query: { ...query, page },
+          signal,
+          retry: 1,
+          retryStatusCodes: [429],
+          retryDelay: ({ response }) => Number(response?.headers.get('Retry-After') ?? 1) * 1000
+        })
+        const firstPage = await fetchPage(1)
+        const data = [...firstPage.data]
+        for (let page = 2; page <= firstPage.totalPages; page++) {
+          const next = await fetchPage(page)
+          data.push(...next.data)
         }
-        response = await $fetch<EntriesResponse>('/api/entries', { query, signal })
+        if (requestViewMode === 'flat') {
+          response = { ...firstPage, data, page: 1, perPage: data.length, totalPages: 1 }
+        } else {
+          const groups = new Map<string, { headwordDisplay: string; headwordNormalized: string; entries: any[] }>()
+          for (const entry of data) {
+            const groupKey = requestViewMode === 'lexeme'
+              ? entry.lexemeId || `__unassigned__:${entry.id}`
+              : entry.headword?.normalized ?? entry.headword?.display ?? ''
+            let group = groups.get(groupKey)
+            if (!group) {
+              group = { headwordNormalized: groupKey, headwordDisplay: entry.headword?.display ?? '—', entries: [] }
+              groups.set(groupKey, group)
+            }
+            group.entries.push(entry)
+          }
+          const grouped = [...groups.values()].sort((a, b) => {
+            const comparison = a.headwordNormalized < b.headwordNormalized ? -1 : a.headwordNormalized > b.headwordNormalized ? 1 : 0
+            return groupSortOrder === 'asc' ? comparison : -comparison
+          })
+          response = { data: grouped, total: grouped.length, page: 1, perPage: grouped.length, totalPages: 1, grouped: true }
+        }
         if (reqId !== activeRequestId) return
         writeCachedResponse(key, response, allCacheOrder, MAX_ALL_CACHE_ENTRIES)
       }
@@ -213,7 +251,7 @@ export function useEntriesList(
       lexemeGroups.value = []
     }
 
-    const restoredEntries = restoreEntriesFromLocalStorage()
+    const restoredEntries = accountId ? restoreEntriesFromLocalStorage(accountId) : []
     const canInsertOrphans =
       currentPage.value === 1 &&
       !searchQuery.value &&

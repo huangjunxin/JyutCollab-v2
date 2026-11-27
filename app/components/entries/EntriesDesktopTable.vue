@@ -49,7 +49,7 @@
           />
           <col style="width: 128px" />
         </colgroup>
-        <thead class="sticky top-0 z-10">
+        <thead ref="tableHeaderRef" class="sticky top-0 z-10">
           <tr class="bg-[var(--jc-canvas-soft)] dark:bg-slate-950 border-b border-[var(--jc-border)] dark:border-[var(--jc-dark-border)]">
             <th class="w-10 px-2 py-2 text-center border-r border-gray-200 dark:border-gray-700">
               <input
@@ -87,8 +87,11 @@
             </th>
           </tr>
         </thead>
-        <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-          <template v-for="(row, rowIndex) in tableRows" :key="row.type === 'group' ? `group-${row.group.headwordNormalized}-${row.groupIndex}` : getEntryKey(row.entry) ?? `entry-${rowIndex}`">
+        <template v-for="{ row, rowIndex, key, gap } in rendered.rows" :key="key">
+          <tbody v-if="gap > 0" aria-hidden="true">
+            <tr><td :colspan="editableColumns.length + 2" :style="{ height: gap + 'px' }" /></tr>
+          </tbody>
+          <tbody :ref="measureRow" :data-index="rowIndex" class="divide-y divide-gray-200 border-b border-gray-200 dark:divide-gray-700 dark:border-gray-700">
           <!-- 聚合視圖：詞形組標題行 -->
           <tr
             v-if="row.type === 'group'"
@@ -533,7 +536,10 @@
               />
             </td>
           </tr>
-          </template>
+          </tbody>
+        </template>
+        <tbody v-if="rendered.bottomGap > 0" aria-hidden="true">
+          <tr><td :colspan="editableColumns.length + 2" :style="{ height: rendered.bottomGap + 'px' }" /></tr>
         </tbody>
       </table>
     </div>
@@ -580,6 +586,7 @@
 <script setup lang="ts">
 import type { Entry } from '~/types'
 import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
+import { useEntriesVirtualRows } from '~/composables/useEntriesVirtualRows'
 import { getEntryKey, getEntryIdString } from '~/utils/entryKey'
 import { isFaanJyutEntry } from '~shared/faanjyut'
 import { SORTABLE_COLUMN_KEYS } from '~/utils/entriesTableConstants'
@@ -820,6 +827,25 @@ const currentPageModel = computed({
 // ---- Refs ----
 const tableWrapperRef = ref<HTMLElement | null>(null)
 const tableRef = ref<HTMLTableElement | null>(null)
+const tableHeaderRef = ref<HTMLTableSectionElement | null>(null)
+const editingRowIndex = computed(() => {
+  const entryId = props.editingCell?.entryId
+  return entryId ? props.tableRows.findIndex(row => row.type === 'entry' && getEntryIdString(row.entry) === entryId) : -1
+})
+const { rendered, measureRow, revealRow } = useEntriesVirtualRows({
+  rows: () => props.tableRows,
+  scroller: tableWrapperRef,
+  header: tableHeaderRef,
+  rowKey: (row, index) => row.type === 'group'
+    ? `group-${row.group.headwordNormalized}-${row.groupIndex}`
+    : getEntryKey(row.entry) ?? `entry-${index}`,
+  estimateSize: () => 42,
+  retainedIndex: () => editingRowIndex.value
+})
+
+watch(() => props.focusedCell?.rowIndex, index => {
+  if (index !== undefined) revealRow(index)
+}, { flush: 'post' })
 const headerCheckboxEl = ref<HTMLInputElement | null>(null)
 const jumpToPageInput = ref('')
 

@@ -20,6 +20,7 @@ const STREAM_IDLE_TIMEOUT_MS = 30_000
 let activeAbortController: AbortController | null = null
 let activeAbortReason: 'user' | 'timeout' | 'switch' | null = null
 let activeRunId = 0
+let conversationListRequest = 0
 let authWatcherRegistered = false
 let storageWatcherRegistered = false
 
@@ -76,6 +77,7 @@ export function useAgentChat() {
 
   function abortActiveStream(reason: 'user' | 'switch') {
     activeRunId += 1
+    loadingMessages.value = false
     if (activeAbortController) {
       activeAbortReason = reason
       activeAbortController.abort()
@@ -109,7 +111,9 @@ export function useAgentChat() {
 
   function resetState(nextUserId?: string | null) {
     abortActiveStream('switch')
+    conversationListRequest += 1
     conversations.value = []
+    loadingConversations.value = false
     messages.value = welcomeMessages()
     error.value = null
     lastFailedMessage.value = null
@@ -174,19 +178,24 @@ export function useAgentChat() {
 
   async function refreshConversations() {
     if (!import.meta.client) return
+    const userId = user.value?.id
+    if (!userId) return
+    const request = ++conversationListRequest
+    const isCurrent = () => request === conversationListRequest && user.value?.id === userId
     loadingConversations.value = true
     try {
       const response = await $fetch<{ conversations: AgentConversationSummary[] }>('/api/agent/conversations')
-      conversations.value = response.conversations
+      if (isCurrent()) conversations.value = response.conversations
     } catch (err: any) {
-      error.value = err?.data?.message || err?.message || '無法載入對話列表。'
+      if (isCurrent()) error.value = err?.data?.message || err?.message || '無法載入對話列表。'
     } finally {
-      loadingConversations.value = false
+      if (isCurrent()) loadingConversations.value = false
     }
   }
 
   async function createConversation() {
     abortActiveStream('switch')
+    const runId = activeRunId
     error.value = null
     lastFailedMessage.value = null
     try {
@@ -194,10 +203,12 @@ export function useAgentChat() {
         method: 'POST',
         body: { route: route.fullPath }
       })
+      if (runId !== activeRunId) return
       currentConversationId.value = response.conversation.id
       messages.value = welcomeMessages()
       conversations.value = [response.conversation, ...conversations.value.filter(conversation => conversation.id !== response.conversation.id)]
     } catch (err: any) {
+      if (runId !== activeRunId) return
       error.value = err?.data?.message || err?.message || '無法建立新對話。'
     }
   }
@@ -228,16 +239,19 @@ export function useAgentChat() {
 
   async function archiveConversation(id: string) {
     abortActiveStream('switch')
+    const runId = activeRunId
     error.value = null
     lastFailedMessage.value = null
     try {
       await $fetch(`/api/agent/conversations/${id}/archive`, { method: 'POST' })
+      if (runId !== activeRunId) return
       conversations.value = conversations.value.filter(conversation => conversation.id !== id)
       if (currentConversationId.value === id) {
         currentConversationId.value = null
         messages.value = welcomeMessages()
       }
     } catch (err: any) {
+      if (runId !== activeRunId) return
       error.value = err?.data?.message || err?.message || '無法封存對話。'
     }
   }
@@ -518,21 +532,29 @@ export function useAgentChat() {
   }
 
   async function resolveConfirmation(id: string, confirmed: boolean, echo?: string, reason?: string) {
-    if (pending.value) return
+    const userId = user.value?.id
+    if (pending.value || !userId) return
+    const conversationId = currentConversationId.value
+    const runId = ++activeRunId
+    const isCurrent = () => runId === activeRunId && user.value?.id === userId
+    const controller = new AbortController()
+    activeAbortController = controller
     pending.value = true
     error.value = null
     try {
       const response = await $fetch<AgentConfirmationResponse>(`/api/agent/confirmations/${encodeURIComponent(id)}`, {
         method: 'POST',
+        signal: controller.signal,
         body: {
           confirmed,
           echo,
           reason,
           route: route.fullPath,
-          ...(currentConversationId.value ? { conversationId: currentConversationId.value } : {})
+          ...(conversationId ? { conversationId } : {})
         }
       })
 
+      if (!isCurrent() || currentConversationId.value !== conversationId) return
       if (response.conversationId) {
         currentConversationId.value = response.conversationId
       }
@@ -554,6 +576,7 @@ export function useAgentChat() {
       }
       await refreshConversations()
     } catch (err: any) {
+      if (!isCurrent() || currentConversationId.value !== conversationId) return
       const errorMessage: string = err?.data?.message || err?.message || '確認操作失敗。'
       error.value = errorMessage
       messages.value = [
@@ -566,7 +589,10 @@ export function useAgentChat() {
         }
       ]
     } finally {
-      pending.value = false
+      if (isCurrent()) {
+        activeAbortController = null
+        pending.value = false
+      }
     }
   }
 

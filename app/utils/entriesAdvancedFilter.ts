@@ -5,9 +5,9 @@ import {
   ADVANCED_FORMULA_MAX_PAREN_DEPTH,
   ADVANCED_FORMULA_MAX_TOKENS,
   getAdvancedFilterErrorMessage,
-  isSafeRegexPattern,
   checkFormulaComplexity,
   testAdvancedRegex,
+  compileAdvancedRegex as compileSharedAdvancedRegex,
   buildSearchableRowText,
   type AdvancedFilterFieldKey,
   type RowFilterContext,
@@ -30,7 +30,6 @@ export {
   ADVANCED_FORMULA_MAX_PAREN_DEPTH,
   ADVANCED_FORMULA_MAX_TOKENS,
   getAdvancedFilterErrorMessage,
-  isSafeRegexPattern,
   checkFormulaComplexity,
   testAdvancedRegex,
   buildSearchableRowText
@@ -89,21 +88,7 @@ function createAdvancedFilterError(code: AdvancedRegexErrorCode | AdvancedFormul
 }
 
 export function compileAdvancedRegex(pattern: string, flags = 'i'): RegexCompileResult {
-  const trimmed = String(pattern ?? '').trim()
-  if (!trimmed) return { ok: false, error: createAdvancedFilterError('empty_pattern') }
-  if (trimmed.length > ADVANCED_REGEX_MAX_PATTERN_LENGTH) return { ok: false, error: createAdvancedFilterError('pattern_too_long') }
-  if (!/^[imu]*$/.test(flags) || new Set(flags).size !== flags.length) return { ok: false, error: createAdvancedFilterError('invalid_flags') }
-
-  // 先驗證語法，確保無效括號/轉義回報 invalid_pattern 而非 unsafe_pattern
-  let regex: RegExp
-  try {
-    regex = new RegExp(trimmed, flags)
-  } catch {
-    return { ok: false, error: createAdvancedFilterError('invalid_pattern') }
-  }
-
-  if (!isSafeRegexPattern(trimmed)) return { ok: false, error: createAdvancedFilterError('unsafe_pattern') }
-  return { ok: true, regex }
+  return compileSharedAdvancedRegex(pattern, flags)
 }
 
 function getCachedRegexMatch(pattern: string, flags: string): RegexCompileResult {

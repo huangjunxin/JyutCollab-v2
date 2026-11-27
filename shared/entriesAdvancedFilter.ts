@@ -2,6 +2,7 @@
  * 詞條進階篩選公式解析、求值與安全正則編譯（前後端單一真源）
  */
 import { ADVANCED_FILTER_FIELDS } from './entriesTableConstants'
+import { RE2JS } from 're2js'
 
 export const ADVANCED_REGEX_MAX_PATTERN_LENGTH = 200
 export const ADVANCED_REGEX_MAX_INPUT_LENGTH = 2000
@@ -58,7 +59,7 @@ export interface AdvancedFilterError {
   detail?: string
 }
 
-export type RegexCompileResult = { ok: true; regex: RegExp } | { ok: false; error: AdvancedFilterError }
+export type RegexCompileResult = { ok: true; regex: RE2JS } | { ok: false; error: AdvancedFilterError }
 export type FormulaParseResult = { ok: true; ast: FormulaNode } | { ok: false; error: AdvancedFilterError }
 type FormulaValue = string | number | boolean
 export type FormulaEvaluationResult = { ok: true; value: boolean } | { ok: false; error: AdvancedFilterError }
@@ -97,7 +98,7 @@ export function getAdvancedFilterErrorMessage(
     pattern_too_long: '正則表達式太長，請縮短後再試。',
     invalid_flags: '正則表達式旗標只支援 i、m、u。',
     invalid_pattern: '正則表達式格式無效，請檢查括號、斜線或轉義符號。',
-    unsafe_pattern: '此正則表達式存在回溯風險，請簡化重複或分支條件。',
+    unsafe_pattern: '正則篩選使用 RE2 語法，請移除不支援的語法，例如前後查找或反向引用。',
     empty_formula: '請輸入公式。',
     unsupported_token: '公式包含未支援的符號。',
     unknown_field: detail ? `未知欄位：${detail}。請使用下方列出的欄位名稱。` : '未知欄位。請使用下方列出的欄位名稱。',
@@ -121,195 +122,6 @@ function createAdvancedFilterError(
   }
 }
 
-/**
- * 靜態檢測災難性回溯（ReDoS）風險：
- * - 禁止反向引用（\1..\9, \k<...>）
- * - 禁止重複量詞巢狀（如 (a+)+、(\d+)+、([a-z]+)+、(a{1,10})+、((a)+)+）
- * - 禁止含分支選擇或 lookaround 的重複群組（如 (a|a)+）
- * - 限制群組深度、量詞總數、過大量詞範圍及連續萬用字元重複
- */
-export function isSafeRegexPattern(pattern: string): boolean {
-  if (pattern.length > ADVANCED_REGEX_MAX_PATTERN_LENGTH) return false
-
-  interface GroupFrame {
-    hasQuantifier: boolean
-    hasAlternation: boolean
-    isLookaround: boolean
-  }
-
-  const stack: GroupFrame[] = [{ hasQuantifier: false, hasAlternation: false, isLookaround: false }]
-  let inCharClass = false
-  let totalQuantifiers = 0
-  let consecutiveUnboundedWildcards = 0
-
-  const readQuantifier = (startIdx: number): { endIdx: number; repeatsMultiple: boolean; unbounded: boolean } | null => {
-    const ch = pattern[startIdx]
-    if (ch === '+' || ch === '*') {
-      let endIdx = startIdx + 1
-      if (pattern[endIdx] === '?') endIdx++
-      return { endIdx, repeatsMultiple: true, unbounded: true }
-    }
-    if (ch === '?') {
-      let endIdx = startIdx + 1
-      if (pattern[endIdx] === '?') endIdx++
-      return { endIdx, repeatsMultiple: false, unbounded: false }
-    }
-    if (ch === '{') {
-      const m = pattern.slice(startIdx).match(/^\{(\d+)(?:,(\d*))?\}\??/)
-      if (!m) return null
-      const min = Number(m[1])
-      const maxStr = m[2]
-      if (min > 100) return { endIdx: -1, repeatsMultiple: true, unbounded: true }
-      if (maxStr === undefined) {
-        return { endIdx: startIdx + m[0].length, repeatsMultiple: min > 1, unbounded: false }
-      }
-      if (maxStr === '') {
-        return { endIdx: startIdx + m[0].length, repeatsMultiple: true, unbounded: true }
-      }
-      const max = Number(maxStr)
-      if (max > 100 || max < min) return { endIdx: -1, repeatsMultiple: true, unbounded: true }
-      return { endIdx: startIdx + m[0].length, repeatsMultiple: max > 1, unbounded: false }
-    }
-    return null
-  }
-
-  const consumeAtomQuantifier = (afterAtomIdx: number, isWildcard: boolean): number => {
-    const q = readQuantifier(afterAtomIdx)
-    if (!q) {
-      consecutiveUnboundedWildcards = 0
-      return afterAtomIdx
-    }
-    if (q.endIdx === -1) return -1
-    totalQuantifiers++
-    if (totalQuantifiers > 10) return -1
-    if (q.repeatsMultiple) {
-      stack[stack.length - 1]!.hasQuantifier = true
-    }
-    if (isWildcard && q.unbounded) {
-      consecutiveUnboundedWildcards++
-      if (consecutiveUnboundedWildcards > 1) return -1
-    } else {
-      consecutiveUnboundedWildcards = 0
-    }
-    return q.endIdx
-  }
-
-  let i = 0
-  while (i < pattern.length) {
-    const ch = pattern[i]!
-
-    if (ch === '\\') {
-      const next = pattern[i + 1]
-      if (!next) return false
-      if (inCharClass) {
-        i += 2
-        continue
-      }
-      if (/[1-9]/.test(next) || next === 'k') {
-        return false
-      }
-      let atomEnd = i + 2
-      if ((next === 'p' || next === 'P' || next === 'u') && pattern[atomEnd] === '{') {
-        const closeBrace = pattern.indexOf('}', atomEnd + 1)
-        if (closeBrace === -1) return false
-        atomEnd = closeBrace + 1
-      } else if (next === 'x') {
-        atomEnd = Math.min(pattern.length, i + 4)
-      } else if (next === 'u') {
-        atomEnd = Math.min(pattern.length, i + 6)
-      }
-      const nextIdx = consumeAtomQuantifier(atomEnd, false)
-      if (nextIdx === -1) return false
-      i = nextIdx
-      continue
-    }
-
-    if (inCharClass) {
-      if (ch === ']') {
-        inCharClass = false
-        const nextIdx = consumeAtomQuantifier(i + 1, false)
-        if (nextIdx === -1) return false
-        i = nextIdx
-        continue
-      }
-      i++
-      continue
-    }
-
-    if (ch === '[') {
-      inCharClass = true
-      consecutiveUnboundedWildcards = 0
-      i++
-      continue
-    }
-
-    if (ch === '(') {
-      if (stack.length > 8) return false
-      const rest = pattern.slice(i + 1)
-      let isLookaround = false
-      let advance = 1
-      if (rest.startsWith('?<=') || rest.startsWith('?<!')) {
-        isLookaround = true
-        advance = 4
-      } else if (rest.startsWith('?=') || rest.startsWith('?!')) {
-        isLookaround = true
-        advance = 3
-      } else if (rest.startsWith('?:')) {
-        advance = 3
-      } else if (rest.startsWith('?<')) {
-        const closeAngle = rest.indexOf('>', 2)
-        if (closeAngle === -1) return false
-        advance = closeAngle + 2
-      }
-      stack.push({ hasQuantifier: false, hasAlternation: false, isLookaround })
-      consecutiveUnboundedWildcards = 0
-      i += advance
-      continue
-    }
-
-    if (ch === ')') {
-      if (stack.length <= 1) return false
-      const closed = stack.pop()!
-      const parent = stack[stack.length - 1]!
-      const q = readQuantifier(i + 1)
-      if (q) {
-        if (q.endIdx === -1) return false
-        totalQuantifiers++
-        if (totalQuantifiers > 10) return false
-        if (q.repeatsMultiple) {
-          if (closed.hasQuantifier || closed.hasAlternation || closed.isLookaround) {
-            return false
-          }
-          parent.hasQuantifier = true
-        } else if (closed.hasQuantifier) {
-          parent.hasQuantifier = true
-        }
-        i = q.endIdx
-        continue
-      }
-      if (closed.hasQuantifier) parent.hasQuantifier = true
-      i++
-      continue
-    }
-
-    if (ch === '|') {
-      stack[stack.length - 1]!.hasAlternation = true
-      consecutiveUnboundedWildcards = 0
-      i++
-      continue
-    }
-
-    const nextIdx = consumeAtomQuantifier(i + 1, ch === '.')
-    if (nextIdx === -1) return false
-    i = nextIdx
-  }
-
-  return stack.length === 1 && !inCharClass
-}
-
-/**
- * 預檢公式括號深度與 Token 上限，防止深層括號遞迴造成堆疊溢位
- */
 export function checkFormulaComplexity(formula: string): string | null {
   if (formula.length > ADVANCED_FORMULA_MAX_LENGTH) return '公式過長'
   let depth = 0
@@ -365,17 +177,21 @@ export function compileAdvancedRegex(pattern: string, flags = 'i'): RegexCompile
   if (!/^[imu]*$/.test(flags) || new Set(flags).size !== flags.length) {
     return { ok: false, error: createAdvancedFilterError('invalid_flags') }
   }
-  if (!isSafeRegexPattern(trimmed)) return { ok: false, error: createAdvancedFilterError('unsafe_pattern') }
-
   try {
-    return { ok: true, regex: new RegExp(trimmed, flags) }
+    new RegExp(trimmed, flags)
   } catch {
     return { ok: false, error: createAdvancedFilterError('invalid_pattern') }
   }
+  try {
+    const options = (flags.includes('i') ? RE2JS.CASE_INSENSITIVE : 0)
+      | (flags.includes('m') ? RE2JS.MULTILINE : 0)
+    return { ok: true, regex: RE2JS.compile(RE2JS.translateRegExp(trimmed), options) }
+  } catch {
+    return { ok: false, error: createAdvancedFilterError('unsafe_pattern') }
+  }
 }
 
-export function testAdvancedRegex(regex: RegExp, value: string): boolean {
-  regex.lastIndex = 0
+export function testAdvancedRegex(regex: RE2JS, value: string): boolean {
   return regex.test(String(value ?? '').slice(0, ADVANCED_REGEX_MAX_INPUT_LENGTH))
 }
 

@@ -187,7 +187,7 @@ Once the dev server is running, access the main workspaces at:
 ## Prerequisites
 
 - Node.js 20.19+ (or 22.12+)
-- MongoDB (local or Atlas)
+- MongoDB replica set or Atlas
 - OpenRouter API key (for AI features)
 - Cloudinary account (for image uploads)
 
