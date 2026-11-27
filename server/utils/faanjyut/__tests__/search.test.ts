@@ -9,7 +9,8 @@ import {
   buildSearchRegex,
   escapeRegExp,
   mergeSearchHits,
-  truncateText
+  truncateText,
+  type SearchHit
 } from '../search'
 
 describe('faanjyut/search 正則工具', () => {
@@ -72,13 +73,13 @@ describe('faanjyut/search mergeSearchHits', () => {
     ], { limitPerDimension: 2 })
 
     expect(groups).toHaveLength(2)
-    expect(groups[0].dimension).toBe('key')
-    expect(groups[0].dimensionLabel).toBe(SEARCH_DIMENSION_LABELS.key)
+    expect(groups[0]!.dimension).toBe('key')
+    expect(groups[0]!.dimensionLabel).toBe(SEARCH_DIMENSION_LABELS.key)
     // L1 去重只保留一次；matrixOrder 升序：L2(1) → L1(2)；限量 2 裁掉 L3
-    expect(groups[0].hits.map((h) => h.lexemeId)).toEqual(['L2', 'L1'])
+    expect(groups[0]!.hits.map((h) => h.lexemeId)).toEqual(['L2', 'L1'])
     // entry 維度無 matrixOrder，按 lexemeId 字典序 + 限量
-    expect(groups[1].hits.map((h) => h.lexemeId)).toEqual(['L4', 'L5'])
-    expect(groups[1].dimensionLabel).toBe(SEARCH_DIMENSION_LABELS.entry)
+    expect(groups[1]!.hits.map((h) => h.lexemeId)).toEqual(['L4', 'L5'])
+    expect(groups[1]!.dimensionLabel).toBe(SEARCH_DIMENSION_LABELS.entry)
   })
 
   it('缺少 lexemeId 的命中被丟棄；空命中維度輸出空數組與正確標籤', () => {
@@ -87,15 +88,15 @@ describe('faanjyut/search mergeSearchHits', () => {
         dimension: 'definition',
         hits: [
           { lexemeId: '', snippet: '無 id' },
-          { snippet: '連 lexemeId 都沒有' }
+          { snippet: '連 lexemeId 都沒有' } as unknown as SearchHit
         ]
       },
       { dimension: 'representativeChar', hits: [] }
     ], { limitPerDimension: 10 })
 
-    expect(groups[0].hits).toEqual([])
-    expect(groups[1].hits).toEqual([])
-    expect(groups[1].dimensionLabel).toBe(SEARCH_DIMENSION_LABELS.representativeChar)
+    expect(groups[0]!.hits).toEqual([])
+    expect(groups[1]!.hits).toEqual([])
+    expect(groups[1]!.dimensionLabel).toBe(SEARCH_DIMENSION_LABELS.representativeChar)
   })
 
   it('無 matrixOrder（或非數值）的命中排在帶數值的之後，字典序兜底', () => {
@@ -110,7 +111,7 @@ describe('faanjyut/search mergeSearchHits', () => {
       }
     ], { limitPerDimension: 10 })
 
-    expect(groups[0].hits.map((h) => h.lexemeId)).toEqual(['B', 'A', 'C'])
+    expect(groups[0]!.hits.map((h) => h.lexemeId)).toEqual(['B', 'A', 'C'])
   })
 
   it('六維度標籤齊全且為繁體中文（設計 §6.4 顯示層標籤中文化）', () => {

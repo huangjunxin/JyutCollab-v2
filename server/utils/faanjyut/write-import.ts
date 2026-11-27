@@ -95,15 +95,23 @@ export interface WriteImportResult {
 /** 按 dot path 設置值（僅用於注入 importBatchId；path 均為固定常量） */
 function setPath(doc: Record<string, unknown>, path: string, value: unknown): void {
   const parts = path.split('.')
+  const lastIndex = parts.length - 1
+  const leaf = parts[lastIndex]
+  if (leaf === undefined) return
   let node = doc
-  for (let i = 0; i < parts.length - 1; i += 1) {
-    const next = node[parts[i]]
+  for (let i = 0; i < lastIndex; i += 1) {
+    const key = parts[i]
+    if (key === undefined) continue
+    const next = node[key]
     if (typeof next !== 'object' || next === null) {
-      node[parts[i]] = {}
+      const child: Record<string, unknown> = {}
+      node[key] = child
+      node = child
+    } else {
+      node = next as Record<string, unknown>
     }
-    node = node[parts[i]] as Record<string, unknown>
   }
-  node[parts[parts.length - 1]] = value
+  node[leaf] = value
 }
 
 /** 流式讀取 NDJSON，按 bulkSize 聚批回調 */

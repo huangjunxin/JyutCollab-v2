@@ -24,7 +24,8 @@ import {
   COLUMN_NOT_FOUND_MESSAGE,
   NO_PERMISSION_MESSAGE,
   type CellsColumnDoc,
-  type CellsUser
+  type CellsUser,
+  type EditHistoryInput
 } from '../cells'
 import { cellStateId, entryId } from '../stable-id'
 
@@ -80,7 +81,7 @@ class FakeLexemeCreateDb implements LexemeCreateDb {
   lexemes: Array<Record<string, unknown>> = []
   entries: Array<Record<string, unknown>> = []
   cellStates: Array<Record<string, unknown>> = []
-  histories: Array<Record<string, unknown>> = []
+  histories: EditHistoryInput[] = []
   /** createEditHistory 拋錯（事務回滾測試） */
   failHistoryCreate = false
   /** JC- 計數器起點（測試序號遞增 / 撞號） */
@@ -96,7 +97,7 @@ class FakeLexemeCreateDb implements LexemeCreateDb {
       createdLexemes: [] as Array<Record<string, unknown>>,
       createdEntries: [] as Array<Record<string, unknown>>,
       cellUpserts: [] as Array<{ kind: 'insert' | 'update'; doc: Record<string, unknown> }>,
-      histories: [] as Array<Record<string, unknown>>
+      histories: [] as EditHistoryInput[]
     }
 
     const tx: LexemeCreateTx = {
@@ -122,7 +123,8 @@ class FakeLexemeCreateDb implements LexemeCreateDb {
               editedAfterImport: false,
               createdBy: args.userId
             }
-        const flags = { ...(base.status?.flags ?? {}) }
+        const baseStatus = base.status as { flags?: Record<string, boolean> } | undefined
+        const flags: Record<string, boolean> = { ...(baseStatus?.flags ?? {}) }
         flags.modifiedPendingReview = args.flags.modifiedPendingReview ?? false
         flags.explicitlyAbsent = args.flags.explicitlyAbsent ?? false
         flags.explicitlyCleared = args.flags.explicitlyCleared ?? false
@@ -144,7 +146,7 @@ class FakeLexemeCreateDb implements LexemeCreateDb {
         buffer.histories.push(doc)
       },
       createLexeme: async (doc) => {
-        const lexeme = { ...this.clone(doc), _id: `fake_lex_${(this.seq += 1)}` }
+        const lexeme: Record<string, unknown> = { ...this.clone(doc), _id: `fake_lex_${(this.seq += 1)}` }
         buffer.createdLexemes.push(lexeme)
         return { id: lexeme.id as string }
       },
@@ -287,8 +289,8 @@ describe('faanjyut/lexeme-create 建立成功', () => {
       action: 'create',
       changedFields: ['headword', 'dialect', 'phonetic.original']
     })
-    expect(db.histories[0].beforeSnapshot).toEqual({})
-    expect((db.histories[0].afterSnapshot as any).id).toBe(entry.id)
+    expect(db.histories[0]!.beforeSnapshot).toEqual({})
+    expect((db.histories[0]!.afterSnapshot as any).id).toBe(entry.id)
   })
 
   it('JC- 序號遞增：連續兩次建立 → JC-00000001 / JC-00000002；matrixOrder = Date.now()（審計 M38，排在導入行之後且無並發同值問題）', async () => {
@@ -323,7 +325,7 @@ describe('faanjyut/lexeme-create 建立成功', () => {
     // 無代表字 → Entry headword 佔位
     const entry = db.entries[0] as any
     expect(entry.headword).toMatchObject({ display: '', isPlaceholder: true })
-    expect(result.entries[0].entryId).toBe(entryId('JC-00000001', 'guangzhou'))
+    expect(result.entries[0]!.entryId).toBe(entryId('JC-00000001', 'guangzhou'))
   })
 
   it('審計 M56 absent 路徑：op=absent（raw `_`）只寫 CellState（explicitlyAbsent，不寫 raw），不建 Entry/歷史', async () => {
@@ -401,7 +403,7 @@ describe('faanjyut/lexeme-create Zod 拒', () => {
     if (result.success) {
       expect(result.data.definitionRaw).toBe('釋義')
       expect(result.data.compositePronunciation).toBe('keoi5')
-      expect(result.data.initialCells[0].raw).toBe('keoi5')
+      expect(result.data.initialCells[0]!.raw).toBe('keoi5')
     }
   })
 })

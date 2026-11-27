@@ -171,7 +171,7 @@ describe('faanjyut/import-contract', () => {
     const dir = buildFixtureDir({
       mutate: (fileName, records) => {
         if (fileName === 'entries.ndjson') {
-          return [records[0], records[0], ...records.slice(1)]
+          return [records[0]!, records[0]!, ...records.slice(1)]
         }
         return records
       }
@@ -239,6 +239,7 @@ describe('faanjyut/import-contract', () => {
       mutate: (fileName, records) => {
         if (fileName === 'columns.ndjson') {
           const [a, b, c] = records as Array<Record<string, unknown>>
+          if (!a || !b || !c) throw new Error('Expected 3 column fixture records')
           return [{ ...a, id: columnId(SHEET, 99, '穗'), sourceColumnIndex: 99, dialectId: 'guangzhou' }, a, b, c]
         }
         return records
@@ -253,6 +254,7 @@ describe('faanjyut/import-contract', () => {
       mutate: (fileName, records) => {
         if (fileName === 'columns.ndjson') {
           const [a, b, c] = records as Array<Record<string, unknown>>
+          if (!a || !b || !c) throw new Error('Expected 3 column fixture records')
           return [
             { ...a, id: columnId(SHEET, 5, null), sourceColumn: null, sourceColumnIndex: 5, sourceRole: 'meta' },
             { ...a, id: columnId(SHEET, 6, '穗'), sourceColumn: '穗', sourceColumnIndex: 6, sourceRole: 'meta' },
@@ -370,7 +372,8 @@ describe('faanjyut/import-contract', () => {
     const dir = buildFixtureDir({
       mutate: (fileName, records) => {
         if (fileName === 'entries.ndjson') {
-          return [{ ...records[0], headword: { ...(records[0].headword as object), isPlaceholder: true, display: '__unknown_', normalized: '__unknown_' }, meta: { ...(records[0].meta as object), parseWarnings: ['missing_headword'] } }, ...records.slice(1)]
+          const first = records[0]!
+          return [{ ...first, headword: { ...(first.headword as object), isPlaceholder: true, display: '__unknown_', normalized: '__unknown_' }, meta: { ...(first.meta as object), parseWarnings: ['missing_headword'] } }, ...records.slice(1)]
         }
         return records
       }
@@ -390,7 +393,7 @@ describe('faanjyut/import-contract', () => {
       }
     })
     const result = await run(dir)
-    expect(result.counts['columns.ndjson'].invalid).toBe(0)
+    expect(result.counts['columns.ndjson']!.invalid).toBe(0)
     expect(codes(result.blockers)).not.toContain(FINDING_CODES.contractUnknownField)
   })
 })

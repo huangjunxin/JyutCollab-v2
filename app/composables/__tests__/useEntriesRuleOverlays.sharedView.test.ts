@@ -90,12 +90,12 @@ describe('useEntriesRuleOverlays shared view APIs', () => {
     expect(overlay.rules.value.map(rule => rule.id)).not.toContain('external-id-1')
     expect(new Set(overlay.rules.value.map(rule => rule.id)).size).toBe(2)
 
-    const firstId = overlay.rules.value[0].id
-    const secondId = overlay.rules.value[1].id
+    const firstId = overlay.rules.value[0]!.id
+    const secondId = overlay.rules.value[1]!.id
     overlay.toggleRule(firstId, false)
-    expect(overlay.rules.value[0].enabled).toBe(false)
+    expect(overlay.rules.value[0]!.enabled).toBe(false)
     overlay.moveRule(secondId, -1)
-    expect(overlay.rules.value[0].id).toBe(secondId)
+    expect(overlay.rules.value[0]!.id).toBe(secondId)
     overlay.removeRule(firstId)
     expect(overlay.rules.value.map(rule => rule.name)).toEqual(['詞頭警告'])
     overlay.clearRules()
@@ -110,11 +110,11 @@ describe('useEntriesRuleOverlays shared view APIs', () => {
     const incomingRules = createSharedRules()
     overlay.replaceRuleOverlayState(incomingRules)
 
-    incomingRules[0].targetFields.push('headword')
-    incomingRules[1].condition.regex.pattern = '已改變'
+    incomingRules[0]!.targetFields.push('headword')
+    incomingRules[1]!.condition.regex.pattern = '已改變'
 
-    expect(overlay.rules.value[0].targetFields).toEqual(['definition'])
-    expect(overlay.rules.value[1].condition.regex.pattern).toBe('測試')
+    expect(overlay.rules.value[0]!.targetFields).toEqual(['definition'])
+    expect(overlay.rules.value[1]!.condition.regex.pattern).toBe('測試')
   })
 
   it('keeps conditional formatting and validation metadata read-only', () => {
@@ -150,14 +150,14 @@ describe('useEntriesRuleOverlays shared view APIs', () => {
     })
     overlay.replaceRuleOverlayState(createSharedRules())
 
-    const firstRuleId = overlay.rules.value[0].id
-    const secondRuleId = overlay.rules.value[1].id
+    const firstRuleId = overlay.rules.value[0]!.id
+    const secondRuleId = overlay.rules.value[1]!.id
 
     overlay.toggleRule(firstRuleId, false)
-    expect(overlay.rules.value[0].enabled).toBe(false)
+    expect(overlay.rules.value[0]!.enabled).toBe(false)
 
     overlay.moveRule(secondRuleId, -1)
-    expect(overlay.rules.value[0].id).toBe(secondRuleId)
+    expect(overlay.rules.value[0]!.id).toBe(secondRuleId)
 
     overlay.removeRule(firstRuleId)
     expect(overlay.rules.value.length).toBe(1)

@@ -173,7 +173,7 @@ describe('faanjyut/dry-run DB 階段（零寫入證明）', () => {
     const dir = buildFixtureDir({
       mutate: (fileName, records) => {
         if (fileName === 'lexemes.ndjson') {
-          return [records[0], records[0], ...records.slice(1)]
+          return [records[0]!, records[0]!, ...records.slice(1)]
         }
         return records
       }

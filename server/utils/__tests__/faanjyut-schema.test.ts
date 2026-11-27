@@ -44,7 +44,10 @@ describe('server/utils Mongoose schema 泛粵擴展', () => {
     })
 
     it('meta.sourceBook+sourceKey 部分唯一索引已登記', () => {
-      const indexes = Lexeme.schema.indexes()
+      const indexes = Lexeme.schema.indexes() as Array<[
+        Record<string, unknown>,
+        { unique?: boolean; partialFilterExpression?: Record<string, unknown> } | undefined
+      ]>
       const target = indexes.find(([keys, options]) =>
         keys['meta.sourceBook'] === 1 && keys['meta.sourceKey'] === 1 &&
         options?.unique === true &&
@@ -81,7 +84,7 @@ describe('server/utils Mongoose schema 泛粵擴展', () => {
       const obj = doc.toObject()
       expect(obj.raw).toBe('測 tak')
       expect(obj.meta?.softDeleted).toBe(false)
-      expect((obj as Record<string, unknown>).softDelete).toBeUndefined()
+      expect((obj as unknown as Record<string, unknown>).softDelete).toBeUndefined()
     })
 
     it('舊式文件（無 raw/meta）仍合法', async () => {

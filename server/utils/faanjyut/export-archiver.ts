@@ -1,3 +1,4 @@
+/// <reference path="../../types/archiver.d.ts" />
 /**
  * archiver 流式 ZIP 輸出適配器（P5 backup 導出用；§10.2 流式 ZIP）。
  *

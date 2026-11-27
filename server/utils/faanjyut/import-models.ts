@@ -4,7 +4,7 @@
  * 索引一律由 scripts/migrate-faanjyut-indexes.ts 管理，importer 不調 syncIndexes()
  * （見 ImportDataContract.md §10、ImplementationPlan P1 任務 4）。
  */
-import mongoose from 'mongoose'
+import type { IndexKeySpec, IndexOptions } from './index-plan'
 import { Lexeme } from '../Lexeme'
 import { Entry } from '../Entry'
 import { ExternalEtymon } from '../ExternalEtymon'
@@ -15,9 +15,16 @@ import { FaanJyutLink } from '../FaanJyutLink'
 import { FaanJyutImportBatch } from '../FaanJyutImportBatch'
 import { FaanJyutExportBatch } from '../FaanJyutExportBatch'
 
+export interface FaanJyutImportModel {
+  new (doc?: Record<string, unknown>): unknown
+  schema: {
+    indexes(): Array<[IndexKeySpec, IndexOptions]>
+  }
+}
+
 export interface FaanJyutImportCollection {
   collection: string
-  model: mongoose.Model<unknown>
+  model: FaanJyutImportModel
   /** NDJSON 文件基名（無則為純 DB 集合，如 faanjyut_import_batches） */
   ndjsonFile?: string
 }
@@ -50,7 +57,7 @@ export const FAANJYUT_IMPORT_COLLECTIONS: FaanJyutImportCollection[] = [
   { collection: 'faanjyut_links', model: FaanJyutLink, ndjsonFile: 'links.ndjson' }
 ]
 
-export function modelForCollection(collection: string): mongoose.Model<unknown> | undefined {
+export function modelForCollection(collection: string): FaanJyutImportModel | undefined {
   return FAANJYUT_IMPORT_COLLECTIONS.find((c) => c.collection === collection)?.model
 }
 

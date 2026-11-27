@@ -21,7 +21,8 @@ import {
   type CellsDb,
   type CellsLexemeDoc,
   type CellsTx,
-  type CellsUser
+  type CellsUser,
+  type EditHistoryInput
 } from '../cells'
 import { cellStateId, entryId, externalEtymonId } from '../stable-id'
 
@@ -31,16 +32,18 @@ const COL_GZ = 'fjcol_gz'
 const COL_TS = 'fjcol_ts'
 const COL_OCH = 'fjcol_och'
 
+const lexemeMeta = {
+  sourceBook: 'faanjyut',
+  sourceWorkbook: '泛粵字表 21.202608051509.xlsx',
+  sourceSheet: '主表-睇真尐註解',
+  sourceRow: 7,
+  sourceKey: KEY,
+  representativeChar: { raw: '粵', display: '粵' }
+}
+
 const lexeme: CellsLexemeDoc = {
   id: LEXEME_ID,
-  meta: {
-    sourceBook: 'faanjyut',
-    sourceWorkbook: '泛粵字表 21.202608051509.xlsx',
-    sourceSheet: '主表-睇真尐註解',
-    sourceRow: 7,
-    sourceKey: KEY,
-    representativeChar: { raw: '粵', display: '粵' }
-  }
+  meta: lexemeMeta
 }
 
 const columnGz: CellsColumnDoc = {
@@ -97,7 +100,7 @@ function editAbsent(dialectId: string): CellEdit {
 class FakeCellsDb implements CellsDb {
   entries: Array<Record<string, unknown>> = []
   cellStates: Array<Record<string, unknown>> = []
-  histories: Array<Record<string, unknown>> = []
+  histories: EditHistoryInput[] = []
   columns: CellsColumnDoc[] = []
   lexemes: CellsLexemeDoc[] = []
   externalEtymons: Array<Record<string, unknown>> = []
@@ -125,7 +128,7 @@ class FakeCellsDb implements CellsDb {
       updatedEntries: [] as Array<{ _id: unknown; doc: Record<string, unknown> }>,
       deletedEntryIds: [] as unknown[],
       cellUpserts: [] as Array<{ kind: 'insert' | 'update'; doc: Record<string, unknown> }>,
-      histories: [] as Array<Record<string, unknown>>,
+      histories: [] as EditHistoryInput[],
       createdExternalEtymons: [] as Array<Record<string, unknown>>,
       updatedExternalEtymons: [] as Array<{ _id: unknown; doc: Record<string, unknown> }>,
       deletedExternalEtymonIds: [] as unknown[]
@@ -181,7 +184,8 @@ class FakeCellsDb implements CellsDb {
               createdAt: new Date(),
               updatedAt: new Date()
             }
-        const flags = { ...(base.status?.flags ?? {}) }
+        const baseStatus = base.status as { flags?: Record<string, boolean> } | undefined
+        const flags: Record<string, boolean> = { ...(baseStatus?.flags ?? {}) }
         flags.modifiedPendingReview = args.flags.modifiedPendingReview ?? false
         flags.explicitlyAbsent = args.flags.explicitlyAbsent ?? false
         flags.explicitlyCleared = args.flags.explicitlyCleared ?? false
@@ -341,9 +345,9 @@ describe('faanjyut/cells runCellBatch set', () => {
     expect(result.results[0]).toMatchObject({ lexemeId: LEXEME_ID, dialectId: 'guangzhou', ok: true, entryId: entryId(KEY, 'guangzhou') })
 
     expect(db.entries).toHaveLength(1)
-    expect((db.entries[0].phonetic as any).original).toBe('jyut6?') // trim 後寫入
+    expect((db.entries[0]!.phonetic as any).original).toBe('jyut6?') // trim 後寫入
 
-    const cell = db.cellStates[0]
+    const cell = db.cellStates[0]!
     expect(cell.raw).toBe('jyut6?')
     expect(cell.version).toBe(1)
     expect(cell.editedAfterImport).toBe(true)
@@ -360,8 +364,8 @@ describe('faanjyut/cells runCellBatch set', () => {
       action: 'update',
       changedFields: ['phonetic.original']
     })
-    expect((db.histories[0].beforeSnapshot as any).phonetic.original).toBe('jyut6')
-    expect((db.histories[0].afterSnapshot as any).phonetic.original).toBe('jyut6?')
+    expect((db.histories[0]!.beforeSnapshot as any).phonetic.original).toBe('jyut6')
+    expect((db.histories[0]!.afterSnapshot as any).phonetic.original).toBe('jyut6?')
   })
 
   it('set 新建（空格）：Entry（穩定 ID/代表字/draft/editedAfterImport）+ create 歷史 + 格 projection 三件套同事務提交', async () => {
@@ -373,7 +377,7 @@ describe('faanjyut/cells runCellBatch set', () => {
     expect(db.cellStates).toHaveLength(1)
     expect(db.histories).toHaveLength(1)
 
-    const entry = db.entries[0]
+    const entry = db.entries[0]!
     expect(entry.id).toBe(entryId(KEY, 'guangzhou'))
     expect(entry.lexemeId).toBe(LEXEME_ID)
     expect(entry.sourceBook).toBe('faanjyut')
@@ -395,7 +399,7 @@ describe('faanjyut/cells runCellBatch set', () => {
       editedAfterImport: true
     })
 
-    const cell = db.cellStates[0]
+    const cell = db.cellStates[0]!
     expect(cell.id).toBe(cellStateId(LEXEME_ID, COL_GZ))
     expect(cell.raw).toBe('jyut6')
     expect(cell.editedAfterImport).toBe(true)
@@ -403,7 +407,7 @@ describe('faanjyut/cells runCellBatch set', () => {
     expect((cell.projection as any).entryId).toBe(entry.id)
     expect((cell.status as any).flags.modifiedPendingReview).toBe(true)
 
-    const history = db.histories[0]
+    const history = db.histories[0]!
     expect(history).toMatchObject({
       entryId: String(entry._id),
       userId: 'user_1',
@@ -452,10 +456,10 @@ describe('faanjyut/cells runCellBatch clear/absent', () => {
       action: 'delete',
       changedFields: []
     })
-    expect(db.histories[0].afterSnapshot).toEqual({})
-    expect((db.histories[0].beforeSnapshot as any).id).toBe(entryId(KEY, 'guangzhou'))
+    expect(db.histories[0]!.afterSnapshot).toEqual({})
+    expect((db.histories[0]!.beforeSnapshot as any).id).toBe(entryId(KEY, 'guangzhou'))
 
-    const cell = db.cellStates[0]
+    const cell = db.cellStates[0]!
     expect(cell.raw).toBeUndefined()
     expect((cell.projection as any)?.entryId).toBeUndefined()
     expect(cell.status).toMatchObject({
@@ -470,22 +474,22 @@ describe('faanjyut/cells runCellBatch clear/absent', () => {
     const db = makeDb()
     const result = await runCellBatch(db, { edits: [editClear('guangzhou')], user: userGz })
 
-    expect(result.results[0].ok).toBe(true)
+    expect(result.results[0]!.ok).toBe(true)
     expect(db.entries).toHaveLength(0)
     expect(db.histories).toHaveLength(0)
     expect(db.cellStates).toHaveLength(1)
-    expect((db.cellStates[0].status as any).flags.explicitlyCleared).toBe(true)
+    expect((db.cellStates[0]!.status as any).flags.explicitlyCleared).toBe(true)
   })
 
   it('absent 空格：僅 upsert 格 explicitlyAbsent（explicitlyCleared 為 false）', async () => {
     const db = makeDb()
     const result = await runCellBatch(db, { edits: [editAbsent('guangzhou')], user: userGz })
 
-    expect(result.results[0].ok).toBe(true)
+    expect(result.results[0]!.ok).toBe(true)
     expect(db.entries).toHaveLength(0)
     expect(db.histories).toHaveLength(0)
     expect(db.cellStates).toHaveLength(1)
-    expect(db.cellStates[0].status).toMatchObject({
+    expect(db.cellStates[0]!.status).toMatchObject({
       workflow: 'unreviewed',
       flags: { explicitlyAbsent: true, explicitlyCleared: false }
     })
@@ -507,16 +511,16 @@ describe('faanjyut/cells runCellBatch clear/absent', () => {
 
     const result = await runCellBatch(db, { edits: [editAbsent('guangzhou')], user: userGz })
 
-    expect(result.results[0].ok).toBe(true)
+    expect(result.results[0]!.ok).toBe(true)
     expect(db.entries).toHaveLength(0)
     expect(db.histories).toHaveLength(1)
-    expect(db.histories[0].action).toBe('delete')
+    expect(db.histories[0]!.action).toBe('delete')
     expect(db.cellStates).toHaveLength(1)
-    expect(db.cellStates[0].status).toMatchObject({
+    expect(db.cellStates[0]!.status).toMatchObject({
       workflow: 'unreviewed',
       flags: { explicitlyAbsent: true, explicitlyCleared: false }
     })
-    expect((db.cellStates[0].projection as any)?.entryId).toBeUndefined()
+    expect((db.cellStates[0]!.projection as any)?.entryId).toBeUndefined()
   })
 })
 
@@ -532,9 +536,9 @@ describe('faanjyut/cells runCellBatch 權限與列解析', () => {
     expect(result.results[1]).toMatchObject({ dialectId: 'taishan', ok: true })
     // 僅 taishan Entry 落庫
     expect(db.entries).toHaveLength(1)
-    expect(db.entries[0].id).toBe(entryId(KEY, 'taishan'))
+    expect(db.entries[0]!.id).toBe(entryId(KEY, 'taishan'))
     expect(db.cellStates).toHaveLength(1)
-    expect(db.cellStates[0].columnId).toBe(COL_TS)
+    expect(db.cellStates[0]!.columnId).toBe(COL_TS)
   })
 
   it('admin set 域外列（新建）：ExternalEtymon + create 歷史 + 格 projection.externalEtymonIds', async () => {
@@ -599,8 +603,8 @@ describe('faanjyut/cells runCellBatch 權限與列解析', () => {
       action: 'update',
       changedFields: ['raw', 'scriptForm']
     })
-    expect((db.histories[0].beforeSnapshot as any).raw).toBe('oldProto')
-    expect((db.histories[0].afterSnapshot as any).raw).toBe('newProto')
+    expect((db.histories[0]!.beforeSnapshot as any).raw).toBe('oldProto')
+    expect((db.histories[0]!.afterSnapshot as any).raw).toBe('newProto')
   })
 
   it('admin clear 域外列：刪 ExternalEtymon + delete 歷史 + 清 projection.externalEtymonIds', async () => {
@@ -639,8 +643,8 @@ describe('faanjyut/cells runCellBatch 權限與列解析', () => {
       userId: 'admin_1',
       action: 'delete'
     })
-    expect((db.histories[0].beforeSnapshot as any).id).toBe(existingId)
-    expect(db.histories[0].afterSnapshot).toEqual({})
+    expect((db.histories[0]!.beforeSnapshot as any).id).toBe(existingId)
+    expect(db.histories[0]!.afterSnapshot).toEqual({})
 
     const cell = db.cellStates[0] as any
     expect(cell.raw).toBeUndefined()
@@ -667,12 +671,12 @@ describe('faanjyut/cells runCellBatch 權限與列解析', () => {
     expect(result.succeeded).toBe(1)
     expect(db.externalEtymons).toHaveLength(0)
     expect(db.histories).toHaveLength(1)
-    expect(db.histories[0].action).toBe('delete')
-    expect(db.cellStates[0].status).toMatchObject({
+    expect(db.histories[0]!.action).toBe('delete')
+    expect(db.cellStates[0]!.status).toMatchObject({
       workflow: 'unreviewed',
       flags: { explicitlyAbsent: true, explicitlyCleared: false }
     })
-    expect((db.cellStates[0].projection as any)?.externalEtymonIds).toBeUndefined()
+    expect((db.cellStates[0]!.projection as any)?.externalEtymonIds).toBeUndefined()
   })
 
   it('admin absent 域外列（空格）：僅 upsert 格 explicitlyAbsent', async () => {
@@ -684,7 +688,7 @@ describe('faanjyut/cells runCellBatch 權限與列解析', () => {
     expect(db.externalEtymons).toHaveLength(0)
     expect(db.histories).toHaveLength(0)
     expect(db.cellStates).toHaveLength(1)
-    expect(db.cellStates[0].status).toMatchObject({
+    expect(db.cellStates[0]!.status).toMatchObject({
       workflow: 'unreviewed',
       flags: { explicitlyAbsent: true }
     })
@@ -733,7 +737,7 @@ describe('faanjyut/cells 併發與事務', () => {
     release()
 
     const [batchA, batchB] = await pending
-    const outcomes = [batchA.results[0], batchB.results[0]]
+    const outcomes = [batchA.results[0]!, batchB.results[0]!]
     expect(outcomes.filter((r) => r.ok)).toHaveLength(1)
     expect(outcomes.filter((r) => !r.ok)).toHaveLength(1)
     const conflicted = outcomes.find((r) => !r.ok)!
@@ -775,9 +779,9 @@ describe('faanjyut/cells 併發與事務', () => {
       code: 'VERSION_CONFLICT',
       error: CELL_CONFLICT_MESSAGE
     })
-    expect((db.entries[0].phonetic as any).original).toBe('jyut6')
-    expect(db.cellStates[0].version).toBe(2)
-    expect(db.cellStates[0].raw).toBe('jyut6')
+    expect((db.entries[0]!.phonetic as any).original).toBe('jyut6')
+    expect(db.cellStates[0]!.version).toBe(2)
+    expect(db.cellStates[0]!.raw).toBe('jyut6')
     expect(db.histories).toHaveLength(0)
   })
 
@@ -786,8 +790,8 @@ describe('faanjyut/cells 併發與事務', () => {
     db.failHistoryCreate = true
     const result = await runCellBatch(db, { edits: [editSet('guangzhou', 'jyut6')], user: userGz })
 
-    expect(result.results[0].ok).toBe(false)
-    expect(result.results[0].error).toContain('模擬 EditHistory 寫入失敗')
+    expect(result.results[0]!.ok).toBe(false)
+    expect(result.results[0]!.error).toContain('模擬 EditHistory 寫入失敗')
     expect(db.entries).toHaveLength(0)
     expect(db.cellStates).toHaveLength(0)
     expect(db.histories).toHaveLength(0)

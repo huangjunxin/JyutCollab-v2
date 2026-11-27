@@ -131,17 +131,19 @@ describe('entries shared view utility', () => {
   })
 
   it('preserves Hong Kong Traditional Unicode content via UTF-8 base64url', () => {
+    const baseState = createState()
+    const baseRule = baseState.rules[0]!
     const state = createState({
       filters: {
-        ...createState().filters,
+        ...baseState.filters,
         formula: { input: '=CONTAINS(definition, "粵語詞條")', applied: '=CONTAINS(definition, "粵語詞條")' }
       },
       rules: [
         {
-          ...createState().rules[0],
+          ...baseRule,
           name: '香港繁體詞條',
           condition: {
-            ...createState().rules[0].condition,
+            ...baseRule.condition,
             formula: '=CONTAINS(definition, "香港繁體詞條")'
           }
         }
@@ -155,7 +157,7 @@ describe('entries shared view utility', () => {
     const decoded = decodeEntriesSharedView(encoded)
     expect(decoded.ok).toBe(true)
     if (!decoded.ok) return
-    expect(decoded.data.rules[0].name).toBe('香港繁體詞條')
+    expect(decoded.data.rules[0]!.name).toBe('香港繁體詞條')
     expect(decoded.data.filters.formula.applied).toContain('粵語詞條')
   })
 
@@ -224,7 +226,7 @@ describe('entries shared view utility', () => {
 
   it('rejects unsupported fields, rule kinds, and condition kinds with explicit copy', () => {
     const unsupportedField = createState()
-    unsupportedField.filters.regexRows[0].field = 'unknown' as any
+    unsupportedField.filters.regexRows[0]!.field = 'unknown' as any
     expect(decodeEntriesSharedView(encodeRaw(unsupportedField))).toMatchObject({
       ok: false,
       code: 'unsupported_field',
@@ -232,7 +234,7 @@ describe('entries shared view utility', () => {
     })
 
     const unsupportedRule = createState()
-    unsupportedRule.rules[0].kind = ['sa', 've'].join('') as any
+    unsupportedRule.rules[0]!.kind = ['sa', 've'].join('') as any
     expect(decodeEntriesSharedView(encodeRaw(unsupportedRule))).toMatchObject({
       ok: false,
       code: 'unsupported_rule_kind',
@@ -240,7 +242,7 @@ describe('entries shared view utility', () => {
     })
 
     const unsupportedCondition = createState()
-    unsupportedCondition.rules[0].condition.kind = 'script' as any
+    unsupportedCondition.rules[0]!.condition.kind = 'script' as any
     expect(decodeEntriesSharedView(encodeRaw(unsupportedCondition))).toMatchObject({
       ok: false,
       code: 'unsupported_condition_kind',
@@ -250,7 +252,7 @@ describe('entries shared view utility', () => {
 
   it('rejects untrusted non-hex rule colors before restore', () => {
     const invalidColor = createState()
-    invalidColor.rules[0].colorHex = 'red;box-shadow:0 0 0 9999px black' as any
+    invalidColor.rules[0]!.colorHex = 'red;box-shadow:0 0 0 9999px black' as any
 
     expect(decodeEntriesSharedView(encodeRaw(invalidColor))).toMatchObject({
       ok: false,
@@ -275,7 +277,7 @@ describe('entries shared view utility', () => {
       filters: {
         ...createState().filters,
         regexRows: [
-          { ...createState().filters.regexRows[0], pattern: '(', flags: 'i' }
+          { ...createState().filters.regexRows[0]!, pattern: '(', flags: 'i' }
         ]
       }
     })

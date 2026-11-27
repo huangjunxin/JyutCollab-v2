@@ -140,7 +140,9 @@ function sha256(text: string): string {
 }
 
 function recordsCount(fileName: string): number {
-  return FIXTURE_RECORDS[fileName].length
+  const records = FIXTURE_RECORDS[fileName]
+  if (!records) throw new Error(`Unknown fixture file: ${fileName}`)
+  return records.length
 }
 
 /** 生成一個合法的 ETL 導出包目錄，返回目錄路徑 */

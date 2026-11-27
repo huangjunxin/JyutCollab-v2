@@ -78,7 +78,9 @@ describe('faanjyut/write-import 寫入階段', () => {
     for (const [collection, docs] of Object.entries(db.inserted)) {
       expect(docs.length).toBeGreaterThan(0)
       for (const doc of docs) {
-        expect(getPath(doc, COLLECTION_BATCH_ID_PATH[collection])).toBe('fjb_test2')
+        const batchIdPath = COLLECTION_BATCH_ID_PATH[collection]
+        expect(batchIdPath).toBeDefined()
+        expect(getPath(doc, batchIdPath!)).toBe('fjb_test2')
         expect(doc.createdAt).toBeInstanceOf(Date)
         expect(doc.updatedAt).toBeInstanceOf(Date)
       }

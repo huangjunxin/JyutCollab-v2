@@ -235,10 +235,10 @@ describe('faanjyut/matrix pivotMatrix', () => {
       representativeChar: { raw: '粵', display: '粵' },
       compositePronunciation: { raw: 'Jyut6', display: 'Jyut6' }
     })
-    expect(rows[0].cells.c1?.state).toBe('normal')
-    expect(rows[0].cells.c2?.state).toBe('null')
-    expect(rows[1].cells.c1?.state).toBe('null')
-    expect(rows[1].cells.c2?.state).toBe('absent')
+    expect(rows[0]!.cells.c1?.state).toBe('normal')
+    expect(rows[0]!.cells.c2?.state).toBe('null')
+    expect(rows[1]!.cells.c1?.state).toBe('null')
+    expect(rows[1]!.cells.c2?.state).toBe('absent')
     // 不屬於所選列/頁內詞條的格不影響結果
     const withExtra = pivotMatrix({ lexemes, cells: [...cells, cell('lX', 'c1', { raw: 'x' })], columns })
     expect(withExtra).toEqual(rows)
@@ -308,7 +308,7 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
         meta: { sourceCell: '主表!AI7', editedAfterImport: false }
       })]
     })
-    expect(rows[0].cells.c1).toEqual({
+    expect(rows[0]!.cells.c1).toEqual({
       state: 'normal',
       raw: 'jyut6',
       sourceCell: '主表!AI7',
@@ -324,7 +324,7 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
       columns: [domesticCol],
       entries: [entry('l1', 'guangzhou', { phonetic: { original: 'import-raw' } })]
     })
-    expect(rows[0].cells.c1).toMatchObject({
+    expect(rows[0]!.cells.c1).toMatchObject({
       state: 'normal',
       raw: 'edited-raw',
       editedAfterImport: true
@@ -337,7 +337,7 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
       columns: [domesticCol],
       entries: [entry('l1', 'guangzhou')]
     })
-    expect(rows2[0].cells.c1?.state).toBe('absent')
+    expect(rows2[0]!.cells.c1?.state).toBe('absent')
   })
 
   it('審計 M26：normal 無 raw 的 cell_state（hasOldNote 批注格）→ domestic 回退 entry，與詳情頁一致', () => {
@@ -348,7 +348,7 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
       columns: [domesticCol],
       entries: [entry('l1', 'guangzhou', { phonetic: { original: 'jyut6' } })]
     })
-    expect(rows[0].cells.c1).toMatchObject({ state: 'normal', raw: 'jyut6' })
+    expect(rows[0]!.cells.c1).toMatchObject({ state: 'normal', raw: 'jyut6' })
 
     // 無 entry 值時保持原 view（normal 無 raw，不無中生有）
     const rowsNoEntry = pivotMatrix({
@@ -357,8 +357,8 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
       columns: [domesticCol],
       entries: []
     })
-    expect(rowsNoEntry[0].cells.c1).toMatchObject({ state: 'normal' })
-    expect(rowsNoEntry[0].cells.c1?.raw).toBeUndefined()
+    expect(rowsNoEntry[0]!.cells.c1).toMatchObject({ state: 'normal' })
+    expect(rowsNoEntry[0]!.cells.c1?.raw).toBeUndefined()
 
     // external 列不回退（域外值一律在 cell_state）
     const rowsExternal = pivotMatrix({
@@ -367,8 +367,8 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
       columns: [externalCol],
       entries: [entry('l1', 'guangzhou', { phonetic: { original: 'jyut6' } })]
     })
-    expect(rowsExternal[0].cells.ext1).toMatchObject({ state: 'normal' })
-    expect(rowsExternal[0].cells.ext1?.raw).toBeUndefined()
+    expect(rowsExternal[0]!.cells.ext1).toMatchObject({ state: 'normal' })
+    expect(rowsExternal[0]!.cells.ext1?.raw).toBeUndefined()
   })
 
   it('domestic 無 cell_state 無 entry → null；external 無 cell_state → null（同名 entry 也不匹配）', () => {
@@ -381,10 +381,10 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
         entry('l1', 'guangzhou', { phonetic: { original: 'jyut6' } })
       ]
     })
-    expect(rows[0].cells.c1?.state).toBe('normal')
-    expect(rows[0].cells.ext1?.state).toBe('null')
-    expect(rows[1].cells.c1?.state).toBe('null')
-    expect(rows[1].cells.ext1?.state).toBe('null')
+    expect(rows[0]!.cells.c1?.state).toBe('normal')
+    expect(rows[0]!.cells.ext1?.state).toBe('null')
+    expect(rows[1]!.cells.c1?.state).toBe('null')
+    expect(rows[1]!.cells.ext1?.state).toBe('null')
   })
 
   it('cellFilter=normal 能命中 join 出來的 normal 格', () => {

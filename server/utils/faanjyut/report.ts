@@ -180,7 +180,7 @@ export function renderMarkdown(report: SchemaDryRunReport): string {
 /** 寫入 dry-run 產物目錄（schema_dry_run_report.json / report.md / index-plan.json） */
 export function writeDryRunReports(reportDir: string, report: SchemaDryRunReport, indexPlan: IndexPlan): string[] {
   mkdirSync(reportDir, { recursive: true })
-  const paths = [
+  const paths: [string, string, string] = [
     join(reportDir, 'schema_dry_run_report.json'),
     join(reportDir, 'report.md'),
     join(reportDir, 'index-plan.json')
@@ -328,7 +328,7 @@ export function renderRollbackMarkdown(report: ImportRollbackReport): string {
 /** 寫入寫入模式產物（import_write_report.json / write-report.md） */
 export function writeImportWriteReports(reportDir: string, report: ImportWriteReport): string[] {
   mkdirSync(reportDir, { recursive: true })
-  const paths = [join(reportDir, 'import_write_report.json'), join(reportDir, 'write-report.md')]
+  const paths: [string, string] = [join(reportDir, 'import_write_report.json'), join(reportDir, 'write-report.md')]
   writeFileSync(paths[0], `${JSON.stringify(report, null, 2)}\n`, 'utf8')
   writeFileSync(paths[1], renderWriteMarkdown(report), 'utf8')
   return paths
@@ -337,7 +337,7 @@ export function writeImportWriteReports(reportDir: string, report: ImportWriteRe
 /** 寫入回滾產物（import_rollback_report.json / rollback-report.md） */
 export function writeImportRollbackReports(reportDir: string, report: ImportRollbackReport): string[] {
   mkdirSync(reportDir, { recursive: true })
-  const paths = [join(reportDir, 'import_rollback_report.json'), join(reportDir, 'rollback-report.md')]
+  const paths: [string, string] = [join(reportDir, 'import_rollback_report.json'), join(reportDir, 'rollback-report.md')]
   writeFileSync(paths[0], `${JSON.stringify(report, null, 2)}\n`, 'utf8')
   writeFileSync(paths[1], renderRollbackMarkdown(report), 'utf8')
   return paths

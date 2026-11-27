@@ -10,10 +10,19 @@ describe('useEntriesRuleOverlays performance hardening', () => {
   const mockEntry = (id: string, fields: Record<string, string>): Entry =>
     ({ id, ...fields } as Entry)
 
+  const createEditableCol = (key: string, label: string): EditableColumnDef => ({
+    key,
+    label,
+    width: '120px',
+    type: 'text',
+    get: entry => String((entry as unknown as Record<string, unknown>)[key] ?? ''),
+    set: () => {}
+  })
+
   const mockEditableColumns: EditableColumnDef[] = [
-    { key: 'headword', label: '詞條' },
-    { key: 'definition', label: '釋義' },
-    { key: 'status', label: '狀態' }
+    createEditableCol('headword', '詞條'),
+    createEditableCol('definition', '釋義'),
+    createEditableCol('status', '狀態')
   ]
 
   const createMockArgs = (entries: Entry[]) => {
@@ -102,7 +111,7 @@ describe('useEntriesRuleOverlays performance hardening', () => {
     expect(meta1.size).toBe(1)
 
     // Toggle rule and verify different result
-    const ruleId = ruleOverlays.rules.value[0].id
+    const ruleId = ruleOverlays.rules.value[0]!.id
     ruleOverlays.toggleRule(ruleId, false)
     const meta2 = ruleOverlays.cellOverlayMetaByEntryKey.value
     expect(meta2.size).toBe(0)
@@ -126,7 +135,7 @@ describe('useEntriesRuleOverlays performance hardening', () => {
     ruleOverlays.draftRule.targetFields = ['headword']
     ruleOverlays.addRuleFromDraft()
 
-    const ruleId = ruleOverlays.rules.value[0].id
+    const ruleId = ruleOverlays.rules.value[0]!.id
     const meta1 = ruleOverlays.cellOverlayMetaByEntryKey.value
     expect(meta1.size).toBe(1)
 
@@ -152,9 +161,9 @@ describe('useEntriesRuleOverlays performance hardening', () => {
     expect(ruleOverlays.rules.value.length).toBe(1)
 
     // Toggle should be synchronous
-    const ruleId = ruleOverlays.rules.value[0].id
+    const ruleId = ruleOverlays.rules.value[0]!.id
     ruleOverlays.toggleRule(ruleId)
-    expect(ruleOverlays.rules.value[0].enabled).toBe(false)
+    expect(ruleOverlays.rules.value[0]!.enabled).toBe(false)
 
     // Remove should be synchronous
     ruleOverlays.removeRule(ruleId)

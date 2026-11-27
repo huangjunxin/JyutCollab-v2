@@ -365,7 +365,7 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
   })
 
   // ---- 4. 域外材料：按 languageCode 分組（排除 meta.softDeleted），附語言 label ----
-  const codeRank = new Map(FAANJYUT_LANGUAGE_CODES.map((code, index) => [code, index]))
+  const codeRank = new Map<string, number>(FAANJYUT_LANGUAGE_CODES.map((code, index) => [code, index]))
   const etymonsByCode = new Map<string, DetailEtymonInput[]>()
   for (const etymon of etymons) {
     if (etymon.meta?.softDeleted === true) continue
@@ -414,7 +414,13 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
     status: link.status ?? null,
     broken: link.status === 'broken',
     unresolved: link.status === 'unresolved',
-    targetLexeme: link.targetLexeme ?? null
+    targetLexeme: link.targetLexeme
+      ? {
+          id: link.targetLexeme.id,
+          sourceKey: link.targetLexeme.sourceKey ?? null,
+          representativeChar: link.targetLexeme.representativeChar ?? null
+        }
+      : null
   }))
 
   // ---- 6. 批注：targetType ∈ lexeme/cell/externalEtymon 且屬於本詞條 ----

@@ -110,9 +110,9 @@ describe('faanjyut/import-batches groupFindings', () => {
   it('按 code 分組：count 正確，組序為 count 降序 → code 字典序', () => {
     const groups = groupFindings(findings)
     expect(groups.map((g) => g.code)).toEqual(['TARGET_ID_CONFLICT', 'MISSING_NDJSON', 'WEAK_DIALECT'])
-    expect(groups[0].count).toBe(2)
-    expect(groups[1].count).toBe(1)
-    expect(groups[2].count).toBe(1)
+    expect(groups[0]!.count).toBe(2)
+    expect(groups[1]!.count).toBe(1)
+    expect(groups[2]!.count).toBe(1)
   })
 
   it('組內保留跳轉字段（sourceKey/sourceCell/message/file/line/objectId）', () => {
@@ -146,9 +146,9 @@ describe('faanjyut/import-batches groupFindings', () => {
       },
     ]
     const groups = groupFindings(findingsWithExamples)
-    const items = groups[0].items
+    const items = groups[0]!.items
     expect(items).toHaveLength(1)
-    expect(items[0].examples).toEqual([
+    expect(items[0]!.examples).toEqual([
       { text: '>416461483360343', sourceKey: '>416461483360343' },
       { text: 'fjl_1|廣州' },
       { text: '>B', sourceKey: '>B' },
@@ -159,6 +159,6 @@ describe('faanjyut/import-batches groupFindings', () => {
     const groups = groupFindings([
       { code: 'X', severity: 'blocker', objectType: 'lexemes', message: 'm' }
     ])
-    expect(groups[0].items[0].examples).toBeUndefined()
+    expect(groups[0]!.items[0]!.examples).toBeUndefined()
   })
 })

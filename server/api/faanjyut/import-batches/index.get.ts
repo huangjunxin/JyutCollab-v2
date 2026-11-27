@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { formatZodErrorToMessage } from '../../../utils/validation'
 import { FaanJyutImportBatch } from '../../../utils/FaanJyutImportBatch'
 import { connectDB } from '../../../utils/db'
-import { summarizeBatch } from '../../../utils/faanjyut/import-batches'
+import { summarizeBatch, type BatchDocLike } from '../../../utils/faanjyut/import-batches'
 
 const QuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
@@ -41,7 +41,23 @@ export default defineEventHandler(async (event) => {
 
     return {
       success: true,
-      data: batches.map((batch) => summarizeBatch(batch)),
+      data: batches.map((batch) => {
+        const doc: BatchDocLike = {
+          batchId: batch.batchId,
+          mode: batch.mode,
+          environment: batch.environment,
+          status: batch.status,
+          baselineLevel: batch.baselineLevel,
+          createdBy: batch.createdBy,
+          source: batch.source,
+          counts: batch.counts,
+          error: batch.error,
+          rollbackCounts: batch.rollbackCounts ? { ...batch.rollbackCounts } : null,
+          startedAt: batch.startedAt,
+          completedAt: batch.completedAt
+        }
+        return summarizeBatch(doc)
+      }),
       total,
       page,
       perPage,

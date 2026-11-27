@@ -255,8 +255,10 @@ function expectManifestMatchesContent(manifest: ExportManifest, output: FakeExpo
     expect(content, `${name} 已寫入輸出`).toBeDefined()
     const records = content!.split('\n').filter((line) => line.length > 0).length
     const sha256 = createHash('sha256').update(content!, 'utf8').digest('hex')
-    expect(manifest.files[name].records).toBe(records)
-    expect(manifest.files[name].sha256).toBe(sha256)
+    const fileEntry = manifest.files[name]
+    expect(fileEntry).toBeDefined()
+    expect(fileEntry!.records).toBe(records)
+    expect(fileEntry!.sha256).toBe(sha256)
   }
   // manifest.json 自身在包內但不在 files 清單
   expect(output.files.has('manifest.json')).toBe(true)
@@ -339,7 +341,7 @@ describe('faanjyut/export-backup 默認（includeDrafts=false, includeAudit=fals
 
   it('DB 態值不丟：_id/createdAt/updatedAt 保留、editedAfterImport=true、version>0、真實 userId（不用導入 DTO 反向校驗）', async () => {
     const { output } = await run({})
-    const entry = JSON.parse(output.files.get('entries.ndjson')!.trim().split('\n')[0])
+    const entry = JSON.parse(output.files.get('entries.ndjson')!.trim().split('\n')[0]!)
     expect(entry._id).toBe('oid_entry_fj_e1')
     expect(entry.createdAt).toBe('2026-08-05T08:00:00.000Z')
     expect(entry.updatedAt).toBe('2026-08-05T09:00:00.000Z')
@@ -347,7 +349,7 @@ describe('faanjyut/export-backup 默認（includeDrafts=false, includeAudit=fals
     expect(entry.createdBy).toBe('user_1')
     expect(entry.status).toBe('draft')
 
-    const cell = JSON.parse(output.files.get('cell_states.ndjson')!.trim().split('\n')[0])
+    const cell = JSON.parse(output.files.get('cell_states.ndjson')!.trim().split('\n')[0]!)
     expect(cell.editedAfterImport).toBe(true)
     expect(cell.version).toBe(2)
     expect(cell.createdBy).toBe('user_1')
@@ -378,11 +380,11 @@ describe('faanjyut/export-backup 開關組合', () => {
 
   it('includeDrafts=true：draft 詞條及關聯全部包含', async () => {
     const { output, result } = await run({ includeDrafts: true })
-    expect(result.manifest.files['lexemes.ndjson'].records).toBe(2)
-    expect(result.manifest.files['entries.ndjson'].records).toBe(2)
-    expect(result.manifest.files['cell_states.ndjson'].records).toBe(2)
-    expect(result.manifest.files['comments.ndjson'].records).toBe(3)
-    expect(result.manifest.files['links.ndjson'].records).toBe(3)
+    expect(result.manifest.files['lexemes.ndjson']!.records).toBe(2)
+    expect(result.manifest.files['entries.ndjson']!.records).toBe(2)
+    expect(result.manifest.files['cell_states.ndjson']!.records).toBe(2)
+    expect(result.manifest.files['comments.ndjson']!.records).toBe(3)
+    expect(result.manifest.files['links.ndjson']!.records).toBe(3)
     expectManifestMatchesContent(result.manifest, output)
   })
 
@@ -390,7 +392,7 @@ describe('faanjyut/export-backup 開關組合', () => {
     const { output, result } = await run({ includeAudit: true })
     const { manifest } = result
     expect(manifest.files[EDIT_HISTORIES_FILE]).toBeDefined()
-    expect(manifest.files[EDIT_HISTORIES_FILE].records).toBe(1)
+    expect(manifest.files[EDIT_HISTORIES_FILE]!.records).toBe(1)
     expect(output.files.has(EDIT_HISTORIES_FILE)).toBe(true)
 
     const entryIds = output.files.get(EDIT_HISTORIES_FILE)!.trim().split('\n').map((l) => JSON.parse(l).entryId)
@@ -403,8 +405,8 @@ describe('faanjyut/export-backup 開關組合', () => {
 
   it('includeAudit=true + includeDrafts=false：兩者獨立生效（draft 過濾照常）', async () => {
     const { result } = await run({ includeAudit: true, includeDrafts: false })
-    expect(result.manifest.files['lexemes.ndjson'].records).toBe(1)
-    expect(result.manifest.files[EDIT_HISTORIES_FILE].records).toBe(1)
+    expect(result.manifest.files['lexemes.ndjson']!.records).toBe(1)
+    expect(result.manifest.files[EDIT_HISTORIES_FILE]!.records).toBe(1)
   })
 })
 

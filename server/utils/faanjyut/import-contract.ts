@@ -502,6 +502,7 @@ export function validateEtlReports(
     }
     const envelope = report as Record<string, unknown>
     const reportType = REPORT_TYPE_BY_FILE[fileName]
+    if (!reportType) continue
 
     if (envelope.schemaVersion !== 1) {
       blockers.push({ code: FINDING_CODES.invalidReportFile, severity: 'blocker', file: `reports/${fileName}`, message: `報告 schemaVersion 應為 1，實際 ${String(envelope.schemaVersion)}` })
@@ -526,7 +527,7 @@ export function validateEtlReports(
       blockers.push({ code: FINDING_CODES.invalidReportFile, severity: 'blocker', file: `reports/${fileName}`, message: '報告缺少 summary' })
       continue
     }
-    for (const field of REPORT_SUMMARY_REQUIRED[reportType]) {
+    for (const field of REPORT_SUMMARY_REQUIRED[reportType] ?? []) {
       if (!(field in summary)) {
         blockers.push({ code: FINDING_CODES.invalidReportFile, severity: 'blocker', file: `reports/${fileName}`, message: `summary 缺少必需字段 ${field}` })
       }
@@ -538,7 +539,7 @@ export function validateEtlReports(
       continue
     }
     for (const [i, record] of records.entries()) {
-      for (const field of REPORT_RECORD_REQUIRED[reportType]) {
+      for (const field of REPORT_RECORD_REQUIRED[reportType] ?? []) {
         if (!(field in record)) {
           blockers.push({ code: FINDING_CODES.invalidReportFile, severity: 'blocker', file: `reports/${fileName}`, message: `records[${i}] 缺少必需字段 ${field}` })
           break
@@ -550,10 +551,10 @@ export function validateEtlReports(
   // ---- summary 與 manifest/NDJSON 實數對賬 ----
   const numeric = (v: unknown): number | null => (typeof v === 'number' ? v : null)
 
-  const checkCount = (label: string, actual: unknown, expected: number, file: string) => {
+  const checkCount = (label: string, actual: unknown, expected: number | undefined, file: string) => {
     const a = numeric(actual)
-    if (a === null || a !== expected) {
-      blockers.push({ code: FINDING_CODES.manifestMismatch, severity: 'blocker', file, message: `${label} 不一致：報告=${String(actual)} manifest=${expected}` })
+    if (a === null || expected === undefined || a !== expected) {
+      blockers.push({ code: FINDING_CODES.manifestMismatch, severity: 'blocker', file, message: `${label} 不一致：報告=${String(actual)} manifest=${String(expected)}` })
     }
   }
 
@@ -744,6 +745,8 @@ async function mongooseCheckChunk(
   )
   for (let i = 0; i < records.length; i += 1) {
     const record = records[i]
+    const doc = docs[i]
+    if (!record || !doc) continue
     const result = results[i]
     if (result) {
       blockers.push({
@@ -755,7 +758,7 @@ async function mongooseCheckChunk(
         message: `Mongoose validate 失敗：${String(result instanceof Error ? result.message : result).slice(0, 300)}`
       })
     }
-    const dropped = missingPaths(record.raw, docToObject(docs[i]))
+    const dropped = missingPaths(record.raw, docToObject(doc))
     if (dropped.length > 0) {
       blockers.push({
         code: FINDING_CODES.mongooseDroppedField,

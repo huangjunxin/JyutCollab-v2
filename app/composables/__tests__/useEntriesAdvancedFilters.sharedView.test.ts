@@ -93,9 +93,9 @@ describe('useEntriesAdvancedFilters shared view APIs', () => {
       createEntry('entry-3', '需要檢查的釋義', '其他詞')
     ])
 
-    advancedFilters.updateRegexRow(advancedFilters.regexRows.value[0].id, { field: 'headword', pattern: '測試', flags: 'i' })
+    advancedFilters.updateRegexRow(advancedFilters.regexRows.value[0]!.id, { field: 'headword', pattern: '測試', flags: 'i' })
     advancedFilters.addRegexRow()
-    advancedFilters.updateRegexRow(advancedFilters.regexRows.value[1].id, { field: 'definition', pattern: '檢查', flags: 'i' })
+    advancedFilters.updateRegexRow(advancedFilters.regexRows.value[1]!.id, { field: 'definition', pattern: '檢查', flags: 'i' })
 
     expect(advancedFilters.applyAdvancedFilters()).toBe(true)
     expect(advancedFilters.filteredEntries.value.map(entry => entry.id)).toEqual(['entry-1'])
@@ -125,7 +125,7 @@ describe('useEntriesAdvancedFilters shared view APIs', () => {
   it('exports applied regex rows instead of unsaved drafts', () => {
     const advancedFilters = createComposable()
     advancedFilters.restoreAdvancedFilterState(createRestoredState())
-    advancedFilters.updateRegexRow(advancedFilters.regexRows.value[0].id, { field: 'definition', pattern: '未套用草稿', flags: 'u' })
+    advancedFilters.updateRegexRow(advancedFilters.regexRows.value[0]!.id, { field: 'definition', pattern: '未套用草稿', flags: 'u' })
 
     const exported = advancedFilters.exportAdvancedFilterState()
 
@@ -141,9 +141,9 @@ describe('useEntriesAdvancedFilters shared view APIs', () => {
     advancedFilters.restoreAdvancedFilterState(createRestoredState())
 
     const exported = advancedFilters.exportAdvancedFilterState()
-    exported.regexRows[0].field = 'definition'
-    exported.regexRows[0].pattern = '已改變'
-    exported.appliedRegexRows[0].pattern = '已改變'
+    exported.regexRows[0]!.field = 'definition'
+    exported.regexRows[0]!.pattern = '已改變'
+    exported.appliedRegexRows[0]!.pattern = '已改變'
 
     expect(advancedFilters.regexRows.value[0]).toMatchObject({ field: 'headword', pattern: '測試' })
     expect(advancedFilters.appliedRegexRows.value[0]).toEqual({ field: 'headword', pattern: '測試', flags: 'i' })

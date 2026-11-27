@@ -8,7 +8,8 @@ import { describe, expect, it } from 'vitest'
 import {
   assembleLexemeDetail,
   cellViewForCellState,
-  type AssembleLexemeDetailInput
+  type AssembleLexemeDetailInput,
+  type DetailCellInput
 } from '../lexeme-detail'
 
 const LEXEME_ID = 'fjl_20527ec801886102efff50bb'
@@ -34,6 +35,39 @@ const ENTRY_GZ_OID = 'mongo_oid_gz'
 const ENTRY_TS_OID = 'mongo_oid_ts'
 
 function buildInput(overrides: Partial<AssembleLexemeDetailInput> = {}): AssembleLexemeDetailInput {
+  type FixtureCell = DetailCellInput & {
+    status: { workflow: string; flags: Record<string, boolean> }
+    source: { importBatchId?: string; sourceRow: number; sourceColumn: string }
+    editedAfterImport: boolean
+  }
+  const defaultCells: FixtureCell[] = [
+    { id: CELL_TS, columnId: COL_TS, status: { workflow: 'unreviewed', flags: { explicitlyAbsent: true } }, projection: { entryId: ENTRY_TS }, source: { sourceRow: 7, sourceColumn: '台山' }, editedAfterImport: false },
+    { id: CELL_HK, columnId: COL_HK, status: { workflow: 'unreviewed', flags: { explicitlyCleared: true } }, source: { sourceRow: 7, sourceColumn: '香港' }, editedAfterImport: true },
+    { id: CELL_GZ, columnId: COL_GZ, raw: 'jyut6', status: { workflow: 'unreviewed', flags: {} }, projection: { entryId: ENTRY_GZ }, source: { sourceRow: 7, sourceColumn: '廣州' }, editedAfterImport: false },
+    { id: CELL_OCH, columnId: COL_OCH, raw: '[ɢ]ʷat', status: { workflow: 'unreviewed', flags: {} }, projection: { externalEtymonIds: [ETYMON_OCH_1] }, source: { sourceRow: 7, sourceColumn: '上古漢' }, editedAfterImport: false }
+  ]
+  const defaultEntries = [
+    {
+      _id: ENTRY_GZ_OID,
+      id: ENTRY_GZ,
+      dialect: { name: 'guangzhou', regionCode: 'GZ' },
+      headword: { display: '粵', normalized: '粵', isPlaceholder: false },
+      phonetic: { original: 'jyut6' },
+      senses: [
+        { definition: '不言自明$' },
+        { definition: '某義項二' }
+      ]
+    },
+    {
+      _id: ENTRY_TS_OID,
+      id: ENTRY_TS,
+      dialect: { name: 'taishan', regionCode: 'TS' },
+      headword: { display: '粵', normalized: '粵', isPlaceholder: false },
+      phonetic: { original: 'juot9' },
+      // 與廣州條首義項重複 → 應被去重
+      senses: [{ definition: '不言自明$' }]
+    }
+  ]
   const base: AssembleLexemeDetailInput = {
     lexeme: {
       id: LEXEME_ID,
@@ -58,34 +92,8 @@ function buildInput(overrides: Partial<AssembleLexemeDetailInput> = {}): Assembl
       { id: COL_OCH, label: '上古漢', shortLabel: '上古', sourceRole: 'external', languageCode: 'och', order: { originalOrder: 126 }, status: 'active' },
       { id: COL_INACTIVE, label: '廢列', sourceRole: 'domestic', dialectId: 'yizhang', order: { originalOrder: 99 }, status: 'inactive' }
     ],
-    cells: [
-      { id: CELL_TS, columnId: COL_TS, status: { workflow: 'unreviewed', flags: { explicitlyAbsent: true } }, projection: { entryId: ENTRY_TS }, source: { sourceRow: 7, sourceColumn: '台山' }, editedAfterImport: false },
-      { id: CELL_HK, columnId: COL_HK, status: { workflow: 'unreviewed', flags: { explicitlyCleared: true } }, source: { sourceRow: 7, sourceColumn: '香港' }, editedAfterImport: true },
-      { id: CELL_GZ, columnId: COL_GZ, raw: 'jyut6', status: { workflow: 'unreviewed', flags: {} }, projection: { entryId: ENTRY_GZ }, source: { sourceRow: 7, sourceColumn: '廣州' }, editedAfterImport: false },
-      { id: CELL_OCH, columnId: COL_OCH, raw: '[ɢ]ʷat', status: { workflow: 'unreviewed', flags: {} }, projection: { externalEtymonIds: [ETYMON_OCH_1] }, source: { sourceRow: 7, sourceColumn: '上古漢' }, editedAfterImport: false }
-    ],
-    entries: [
-      {
-        _id: ENTRY_GZ_OID,
-        id: ENTRY_GZ,
-        dialect: { name: 'guangzhou', regionCode: 'GZ' },
-        headword: { display: '粵', normalized: '粵', isPlaceholder: false },
-        phonetic: { original: 'jyut6' },
-        senses: [
-          { definition: '不言自明$' },
-          { definition: '某義項二' }
-        ]
-      },
-      {
-        _id: ENTRY_TS_OID,
-        id: ENTRY_TS,
-        dialect: { name: 'taishan', regionCode: 'TS' },
-        headword: { display: '粵', normalized: '粵', isPlaceholder: false },
-        phonetic: { original: 'juot9' },
-        // 與廣州條首義項重複 → 應被去重
-        senses: [{ definition: '不言自明$' }]
-      }
-    ],
+    cells: defaultCells,
+    entries: defaultEntries,
     etymons: [
       { id: ETYMON_OCH_1, languageCode: 'och', scriptForm: '[ɢ]ʷat', raw: '[ɢ]ʷat 戉鉞', sourceType: 'dictionary', meta: { softDeleted: false } },
       { id: ETYMON_OCH_2, languageCode: 'och', scriptForm: 'wat', raw: 'wat', sourceType: 'dictionary', meta: {} },
@@ -236,11 +244,11 @@ describe('faanjyut/lexeme-detail assembleLexemeDetail', () => {
   it('externalMaterials：排除 softDeleted、按語言代碼分組並附繁體標籤、組內保序', () => {
     const { externalMaterials } = assembleLexemeDetail(buildInput())
     expect(externalMaterials.map((g) => g.languageCode)).toEqual(['och', 'yizhang_liudu']) // hak 已軟刪
-    expect(externalMaterials[0].languageLabel).toBe('上古漢')
-    expect(externalMaterials[0].items.map((i) => i.id)).toEqual([ETYMON_OCH_1, ETYMON_OCH_2])
-    expect(externalMaterials[1].languageLabel).toBe('宜章一六')
-    expect(externalMaterials[1].items[0].scriptForm).toBe('jye6')
-    expect(externalMaterials[1].items[0].raw).toBe('jye6')
+    expect(externalMaterials[0]!.languageLabel).toBe('上古漢')
+    expect(externalMaterials[0]!.items.map((i) => i.id)).toEqual([ETYMON_OCH_1, ETYMON_OCH_2])
+    expect(externalMaterials[1]!.languageLabel).toBe('宜章一六')
+    expect(externalMaterials[1]!.items[0]!.scriptForm).toBe('jye6')
+    expect(externalMaterials[1]!.items[0]!.raw).toBe('jye6')
   })
 
   it('links：關係卡字段齊全；active 帶已解析目標；unresolved/broken 打標', () => {
@@ -259,20 +267,20 @@ describe('faanjyut/lexeme-detail assembleLexemeDetail', () => {
       targetLexeme: { id: 'fjl_target', sourceKey: '>target123', representativeChar: { display: '標' } }
     })
 
-    expect(links[1].unresolved).toBe(true)
-    expect(links[1].toLexemeId).toBeNull()
-    expect(links[1].targetLexeme).toBeNull()
+    expect(links[1]!.unresolved).toBe(true)
+    expect(links[1]!.toLexemeId).toBeNull()
+    expect(links[1]!.targetLexeme).toBeNull()
 
-    expect(links[2].broken).toBe(true)
-    expect(links[2].targetLexeme).toBeNull()
+    expect(links[2]!.broken).toBe(true)
+    expect(links[2]!.targetLexeme).toBeNull()
   })
 
   it('comments：僅 lexeme/cell/externalEtymon 且屬於本詞條；按原表時間升序；作者回退；線程佔位標記', () => {
     const { comments } = assembleLexemeDetail(buildInput())
     expect(comments.map((c) => c.id)).toEqual(['fjcom_placeholder', 'fjcom_cell', 'fjcom_lexeme', 'fjcom_etymon'])
 
-    expect(comments[0].threadedPlaceholder).toBe(true)
-    expect(comments[0].originalTimestamp).toBe('2019-12-31T00:00:00.000Z')
+    expect(comments[0]!.threadedPlaceholder).toBe(true)
+    expect(comments[0]!.originalTimestamp).toBe('2019-12-31T00:00:00.000Z')
 
     expect(comments[1]).toMatchObject({
       targetType: 'cell',
@@ -281,8 +289,8 @@ describe('faanjyut/lexeme-detail assembleLexemeDetail', () => {
       threadedPlaceholder: false
     })
 
-    expect(comments[2].author).toBe('張三') // authorDisplay 優先
-    expect(comments[3].targetType).toBe('externalEtymon')
+    expect(comments[2]!.author).toBe('張三') // authorDisplay 優先
+    expect(comments[3]!.targetType).toBe('externalEtymon')
   })
 
   it('editHistory：時間倒序；entryId 為 Mongo _id 字符串（讀側聚合約定）；userId 原樣返回（system:faanjyut_import 由前端顯示）', () => {
@@ -296,8 +304,8 @@ describe('faanjyut/lexeme-detail assembleLexemeDetail', () => {
       changedFields: ['phonetic.original'],
       createdAt: '2026-08-03T00:00:00.000Z'
     })
-    expect(editHistory[1].userId).toBe('system:faanjyut_import')
-    expect(editHistory[1].action).toBe('create')
+    expect(editHistory[1]!.userId).toBe('system:faanjyut_import')
+    expect(editHistory[1]!.action).toBe('create')
   })
 
   it('importTrace：sourceWorkbook/Sheet/Row、穩定 ID；importBatchId 優先 lexeme meta', () => {

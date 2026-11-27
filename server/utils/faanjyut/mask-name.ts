@@ -14,7 +14,7 @@ export function maskName(name: string | null | undefined): string | null {
   if (name === null || name === undefined) return null
   const chars = Array.from(name.trim())
   if (chars.length === 0) return ''
-  if (chars.length === 1) return chars[0]
+  if (chars.length === 1) return chars[0] ?? ''
   if (chars.length === 2) return `${chars[0]}*`
   return `${chars[0]}${'*'.repeat(chars.length - 2)}${chars[chars.length - 1]}`
 }

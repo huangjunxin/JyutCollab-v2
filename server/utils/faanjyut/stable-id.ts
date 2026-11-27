@@ -24,7 +24,7 @@ export type StableIdPrefix =
   | 'fjcom_'
   | 'fjlink_'
 
-export const STABLE_ID_PREFIXES: Record<string, StableIdPrefix> = {
+export const STABLE_ID_PREFIXES = {
   lexeme: 'fjl_',
   entry: 'fj_',
   externalEtymon: 'fje_',
@@ -32,7 +32,7 @@ export const STABLE_ID_PREFIXES: Record<string, StableIdPrefix> = {
   cellState: 'fjcell_',
   comment: 'fjcom_',
   link: 'fjlink_'
-}
+} as const satisfies Record<string, StableIdPrefix>
 
 /** 契約 §4 測試向量（與 ETL 共用，勿改） */
 export const STABLE_ID_TEST_VECTORS = [

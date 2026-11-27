@@ -52,9 +52,9 @@ describe('faanjyut/index-plan', () => {
       { lexemes: [expected('lexemes', { id: 1 }, { unique: true })] }
     )
     expect(plan.create).toHaveLength(1)
-    expect(plan.create[0].key).toEqual({ id: 1 })
+    expect(plan.create[0]!.key).toEqual({ id: 1 })
     expect(plan.drop).toHaveLength(1)
-    expect(plan.drop[0].name).toBe('old_1')
+    expect(plan.drop[0]!.name).toBe('old_1')
   })
 
   it('headword.search 殘留索引列入 drop 並標 plan_b_residue', () => {

@@ -59,7 +59,7 @@ describe('useEntriesRuleOverlays metadata', () => {
     const definitionMeta = overlay.getCellOverlayMeta(entry, 'definition')
     expect(definitionMeta.formattingMatches.map(match => match.ruleName)).toEqual(['缺少例句'])
     expect(definitionMeta.validationMatches).toHaveLength(0)
-    expect(definitionMeta.formattingMatches[0].colorHex).toBe('#f59e0b')
+    expect(definitionMeta.formattingMatches[0]!.colorHex).toBe('#f59e0b')
     expect(definitionMeta.style.backgroundColor).toBe('#f59e0b24')
     expect(definitionMeta.style.boxShadow).toContain('#f59e0b80')
     expect(definitionMeta.tooltipText).toContain('缺少例句')
@@ -83,7 +83,7 @@ describe('useEntriesRuleOverlays metadata', () => {
     overlay.draftRule.targetFields = ['definition']
     overlay.draftRule.condition.formula = '=TRUE'
     expect(overlay.addRuleFromDraft()).toBe(true)
-    overlay.toggleRule(overlay.rules.value[0].id, false)
+    overlay.toggleRule(overlay.rules.value[0]!.id, false)
 
     expect(overlay.getCellOverlayMeta(entry, 'definition')).toEqual(createEmptyCellOverlayMeta())
     expect(overlay.getCellOverlayMeta(entry, 'status')).toEqual(createEmptyCellOverlayMeta())
@@ -135,8 +135,8 @@ describe('useEntriesRuleOverlays validation', () => {
     overlay.draftRule.condition.regex.field = 'headword'
     overlay.draftRule.condition.regex.pattern = '測試'
     expect(overlay.addRuleFromDraft()).toBe(true)
-    expect(overlay.rules.value[0].targetFields).toEqual(['definition'])
-    expect(overlay.rules.value[0].condition.regex.field).toBe('headword')
+    expect(overlay.rules.value[0]!.targetFields).toEqual(['definition'])
+    expect(overlay.rules.value[0]!.condition.regex.field).toBe('headword')
   })
 })
 
@@ -165,8 +165,8 @@ describe('useEntriesRuleOverlays local draft state', () => {
       targetFields: ['definition']
     })
     expect(overlay.activeRuleCount.value).toBe(1)
-    overlay.updateRuleColor(overlay.rules.value[0].id, '#ef4444')
-    expect(overlay.rules.value[0].colorHex).toBe('#ef4444')
+    overlay.updateRuleColor(overlay.rules.value[0]!.id, '#ef4444')
+    expect(overlay.rules.value[0]!.colorHex).toBe('#ef4444')
     expect(Object.keys(overlay).some(key => /save|delete|bulk|fetch/i.test(key))).toBe(false)
   })
 
@@ -183,12 +183,12 @@ describe('useEntriesRuleOverlays local draft state', () => {
     overlay.draftRule.condition.formula = '=TRUE'
     expect(overlay.addRuleFromDraft()).toBe(true)
 
-    const firstId = overlay.rules.value[0].id
-    const secondId = overlay.rules.value[1].id
+    const firstId = overlay.rules.value[0]!.id
+    const secondId = overlay.rules.value[1]!.id
     overlay.toggleRule(firstId, false)
-    expect(overlay.rules.value[0].enabled).toBe(false)
+    expect(overlay.rules.value[0]!.enabled).toBe(false)
     overlay.moveRule(secondId, -1)
-    expect(overlay.rules.value[0].id).toBe(secondId)
+    expect(overlay.rules.value[0]!.id).toBe(secondId)
     overlay.removeRule(firstId)
     expect(overlay.rules.value.map(rule => rule.id)).toEqual([secondId])
     overlay.clearRules()

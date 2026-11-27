@@ -23,7 +23,8 @@ function expectBlocked(fn: () => void): void {
 
 describe('assertNotFaanJyutEntry', () => {
   it('泛粵 Entry（頂層 sourceBook === faanjyut）拋出 409 攔截錯誤', () => {
-    expectBlocked(() => assertNotFaanJyutEntry({ id: 'fjb_1', sourceBook: 'faanjyut', headword: { display: '劘' } }))
+    const entry = { id: 'fjb_1', sourceBook: 'faanjyut', headword: { display: '劘' } }
+    expectBlocked(() => assertNotFaanJyutEntry(entry))
   })
 
   it('兼容 .lean() plain object（無 Mongoose 方法）', () => {
@@ -32,11 +33,13 @@ describe('assertNotFaanJyutEntry', () => {
   })
 
   it('普通 Entry（無 sourceBook）直接通過', () => {
-    expect(() => assertNotFaanJyutEntry({ id: 'e1', headword: { display: '你好' } })).not.toThrow()
+    const entry: { sourceBook?: string | null; id: string; headword: { display: string } } = { id: 'e1', headword: { display: '你好' } }
+    expect(() => assertNotFaanJyutEntry(entry)).not.toThrow()
   })
 
   it('普通 Entry（非泛粵 sourceBook）直接通過', () => {
-    expect(() => assertNotFaanJyutEntry({ id: 'e2', sourceBook: 'user_generated' })).not.toThrow()
+    const entry = { id: 'e2', sourceBook: 'user_generated' }
+    expect(() => assertNotFaanJyutEntry(entry)).not.toThrow()
   })
 
   it('null / undefined 直接通過', () => {
@@ -47,18 +50,15 @@ describe('assertNotFaanJyutEntry', () => {
 
 describe('assertNotFaanJyutExternalEtymon', () => {
   it('泛粵 ExternalEtymon（meta.sourceBook === faanjyut）拋出 409 攔截錯誤', () => {
-    expectBlocked(() =>
-      assertNotFaanJyutExternalEtymon({ id: 'fjb_ext_1', lexemeId: 'fjl_1', meta: { sourceBook: 'faanjyut', sourceRow: 3 } })
-    )
+    const etymon = { id: 'fjb_ext_1', lexemeId: 'fjl_1', meta: { sourceBook: 'faanjyut', sourceRow: 3 } }
+    expectBlocked(() => assertNotFaanJyutExternalEtymon(etymon))
   })
 
   it('無 meta 的普通 ExternalEtymon 直接通過', () => {
-    expect(() =>
-      assertNotFaanJyutExternalEtymon({ id: 'ext_1', lexemeId: 'l1', meta: {} })
-    ).not.toThrow()
-    expect(() =>
-      assertNotFaanJyutExternalEtymon({ id: 'ext_2', lexemeId: 'l2' })
-    ).not.toThrow()
+    const ext1 = { id: 'ext_1', lexemeId: 'l1', meta: {} }
+    const ext2: { meta?: { sourceBook?: string | null }; id: string; lexemeId: string } = { id: 'ext_2', lexemeId: 'l2' }
+    expect(() => assertNotFaanJyutExternalEtymon(ext1)).not.toThrow()
+    expect(() => assertNotFaanJyutExternalEtymon(ext2)).not.toThrow()
   })
 
   it('null / undefined 直接通過', () => {
