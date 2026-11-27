@@ -21,6 +21,7 @@ const Query = z.object({
   cellFilter: z.enum(['null', 'normal', 'absent', 'cleared']).optional(),
   match: z.enum(['any', 'all']).default('any'),
   trash: z.union([z.literal('true'), z.literal('false')]).optional(),
+  view: z.enum(['workspace', 'rows', 'status']).default('workspace'),
 })
 
 async function boundedDistinct(
@@ -42,12 +43,23 @@ export default defineEventHandler(async (event) => {
   const user = event.context.auth
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
   const query = parseFaanjyutInput(Query, getQuery(event))
+  const writeEnabled = useRuntimeConfig(event).faanjyutWriteEnabled === true
+  if (query.view === 'status') return { success: true, data: { writeEnabled } }
+
   await connectDB()
+  const includeWorkspace = query.view === 'workspace'
+  const needsPreferences = includeWorkspace || (!!query.cellFilter && query.columns === undefined)
+  const needsColumns = includeWorkspace || !!query.cellFilter ||
+    (!!query.q && (query.scope === 'headword' || query.scope === 'phonetic'))
   const [docs, profile] = await Promise.all([
-    FaanJyutColumn.find({ sourceBook: FAANJYUT_SOURCE_BOOK, status: 'active' })
-      .sort({ 'order.originalOrder': 1 })
-      .lean(),
-    User.findById(user.id).lean(),
+    needsColumns
+      ? FaanJyutColumn.find({ sourceBook: FAANJYUT_SOURCE_BOOK, status: 'active' })
+          .sort({ 'order.originalOrder': 1 })
+          .lean()
+      : [],
+    needsPreferences
+      ? User.findById(user.id).select('faanjyutWorkspacePreferences faanjyutMatrixColumns').lean()
+      : null,
   ])
   const columns = workspaceColumns(docs, user)
   const leading = ['CZ', 'K', 'A', 'I'].flatMap((letter) =>
@@ -300,11 +312,10 @@ export default defineEventHandler(async (event) => {
   return {
     success: true,
     data: {
-      columns,
+      ...(includeWorkspace ? { columns, preferences: prefs } : {}),
       orderedIds: rows.map((row) => row.id),
       total: rows.length,
-      writeEnabled: useRuntimeConfig(event).faanjyutWriteEnabled === true,
-      preferences: prefs,
+      writeEnabled,
     },
   }
 })

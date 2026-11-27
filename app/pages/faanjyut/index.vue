@@ -176,7 +176,7 @@
           :write-enabled="writeEnabled"
           :loading="loading || loadingWindow"
           :theme-options="themeOptions"
-          @viewport="loadWindow"
+          @viewport="loadViewport"
           @select="select"
           @begin="beginCell"
           @input="updateValue"
@@ -246,7 +246,7 @@
         :columns="columns"
         :comment-event="commentEvent"
         @navigate="locate"
-        @changed="reloadWindow"
+        @changed="syncRowCommentCount"
         @restore="restoreHistory"
         @restore-row="restoreRow"
         @undo-split="undoSplit"
@@ -276,7 +276,8 @@
       :lexeme-id="themeRow"
       :columns="columns"
       :session-id="sessionId"
-      @saved="reloadWindow"
+      :load-options="loadThemeOptions"
+      @saved="applyConfirmedChanges"
     />
     <UModal v-model:open="rowMenuOpen" title="詞條操作">
       <template #content>
@@ -419,6 +420,7 @@ import type {
   CellAddress,
   CellDraft,
   WorkspaceColumn,
+  WorkspaceThemeOption,
 } from '~/types/faanjyut-workspace'
 import { parseFaanjyutSenses } from '~~/shared/faanjyut-senses'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
@@ -465,6 +467,9 @@ const {
   getCell,
   refresh,
   loadWindow,
+  loadViewport,
+  syncRowCommentCount,
+  applyConfirmedChanges,
   changeColumns,
   queuePreferences,
   begin,
@@ -524,9 +529,8 @@ const themeRestore = ref<{
   value: string
   expectedVersion: number
 } | null>(null)
-const themeOptions = ref<
-  Array<{ value: string; label: string; level: number; parentValue?: string }>
->([])
+const themeOptions = shallowRef<WorkspaceThemeOption[]>([])
+let themeOptionsRequest: Promise<WorkspaceThemeOption[]> | undefined
 const lastCreatedLexemeId = ref<string | null>(null)
 
 const isAdmin = computed(() => user.value?.role === 'admin')
@@ -603,7 +607,6 @@ function resetLocalState() {
   themeOpen.value = false
   themeRow.value = ''
   themeRestore.value = null
-  themeOptions.value = []
   lastCreatedLexemeId.value = null
 }
 
@@ -615,15 +618,11 @@ function reconcileSelection() {
 
 async function refreshAtAnchor() {
   const anchor = grid.value?.getAnchor() || selected.value?.lexemeId
-  await refresh(anchor)
+  await refresh(anchor, true)
   reconcileSelection()
   grid.value?.scrollToRow(
     anchor ? Math.max(0, orderedIds.value.indexOf(anchor)) : 0,
   )
-}
-
-async function reloadWindow() {
-  await loadWindow(windowStart.value + 60, true)
 }
 
 async function applySearch() {
@@ -1158,27 +1157,37 @@ async function start() {
     activeUserId = currentUid
   }
   const routeQ = typeof route.query.q === 'string' ? route.query.q : ''
+  const activation = activate()
   if (!initialized) {
     initialized = true
     query.q = routeQ
     searchText.value = routeQ
     await refresh()
-    try {
-      themeOptions.value = (
-        await $fetch<{ data: { options: typeof themeOptions.value } }>(
-          '/api/faanjyut/themes',
-        )
-      ).data.options
-    } catch {}
   } else if (routeQ !== query.q) {
     query.q = routeQ
     searchText.value = routeQ
     await refresh()
   }
   if (!pageActive || generation !== pageGeneration) return
-  await activate()
+  await activation
+  if (!pageActive || generation !== pageGeneration) return
   await routeTarget()
 }
+
+function loadThemeOptions() {
+  if (themeOptions.value.length) return Promise.resolve(themeOptions.value)
+  themeOptionsRequest ??= $fetch<{ data: { options: WorkspaceThemeOption[] } }>('/api/faanjyut/themes')
+    .then(({ data }) => (themeOptions.value = data.options))
+    .finally(() => { themeOptionsRequest = undefined })
+  return themeOptionsRequest
+}
+
+watch(() => editing.value?.columnId, (columnId) => {
+  const column = columns.value.find((item) => item.id === columnId)
+  if (['DI', 'DJ', 'DK'].includes(column?.sourceColumnLetter || '')) {
+    void loadThemeOptions().catch(() => {})
+  }
+})
 
 onMounted(start)
 

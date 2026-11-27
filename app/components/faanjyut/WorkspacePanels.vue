@@ -293,7 +293,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:open': [boolean]
   navigate: [{ lexemeId: string; columnId: string }]
-  changed: []
+  changed: [lexemeId: string, columnId?: string]
   restore: [
     {
       target: { lexemeId: string; columnId: string }
@@ -451,7 +451,7 @@ async function load() {
     } else if (props.tab === 'trash') {
       const r = await $fetch<{ data: { orderedIds: string[] } }>(
         '/api/faanjyut/workspace',
-        { query: { trash: true } },
+        { query: { trash: true, view: 'rows' } },
       )
       if (current !== request) return
       trashIds.value = r.data.orderedIds
@@ -582,7 +582,7 @@ async function submitComment() {
       replyTo.value = null
       await load()
     }
-    emit('changed')
+    emit('changed', target.lexemeId, target.columnId || undefined)
   } catch (e: unknown) {
     error.value = extractFaanJyutError(e, '發表失敗')
   } finally {
@@ -616,7 +616,6 @@ async function setCommentStatus(comment: Comment) {
       },
     })
     await load()
-    emit('changed')
   } catch (e: unknown) {
     error.value = extractFaanJyutError(e, '更新批註失敗')
   }

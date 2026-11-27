@@ -11,7 +11,10 @@ function deferred<T>() {
 const address = { lexemeId: 'row', columnId: 'col' }
 const envelope = <T>(data: T) => ({ success: true, data })
 let fetcher: ReturnType<typeof vi.fn>
-let eventStream: { onmessage: ((event: { data: string }) => void) | null }
+let eventStream: {
+  onopen: (() => void) | null
+  onmessage: ((event: { data: string }) => void) | null
+}
 
 async function workspace() {
   const store = new Map<string, string>()
@@ -50,17 +53,74 @@ describe('泛粵工作區編輯', () => {
     await state.deactivate()
   })
 
-  it('同一視窗同時請求只載入一次', async () => {
+  it('滾動只載入新增行，重新同步載入整個視窗', async () => {
     const state = await workspace()
     state.orderedIds.value = Array.from({ length: 400 }, (_, i) => `r${i}`)
-    const result = deferred<any>()
-    fetcher.mockImplementation((url: string) => url.endsWith('/window') ? result.promise : Promise.resolve(envelope({ users: [] })))
-    const first = state.loadWindow(250)
-    const second = state.loadWindow(250)
-    expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/window'))).toHaveLength(1)
-    result.resolve(envelope({ rows: [{ id: 'r250', cells: {} }] }))
+    const requests: string[][] = []
+    const response = (ids: string[]) => envelope({
+      rows: ids.map((id) => ({ id, cells: { col: { raw: '舊', version: 1 } } })),
+    })
+    const result = deferred<ReturnType<typeof response>>()
+    fetcher.mockImplementation((url: string, options: { body: { ids: string[] } }) => {
+      if (!url.endsWith('/window')) return Promise.resolve(envelope({ users: [] }))
+      const { ids } = options.body
+      requests.push(ids)
+      return requests.length === 2 ? result.promise : Promise.resolve(response(ids))
+    })
+
+    eventStream.onopen?.()
+    expect(requests).toHaveLength(0)
+    await state.loadWindow(0)
+    state.loadViewport(90)
+    const first = state.loadWindow(90)
+    const second = state.loadWindow(90)
+    state.loadViewport(250)
+    state.loadViewport(100)
+    expect(requests).toEqual([
+      state.orderedIds.value.slice(0, 120),
+      state.orderedIds.value.slice(120, 165),
+    ])
+    expect(state.windowStart.value).toBe(0)
+    eventStream.onmessage?.({ data: JSON.stringify({
+      type: 'cell.changed',
+      payload: { lexemeId: 'r100', columnId: 'col', value: '', version: 2 },
+    }) })
+    result.resolve(response(requests[1]!))
     await Promise.all([first, second])
-    expect(state.rows.value[0]?.id).toBe('r250')
+
+    expect(requests).toHaveLength(2)
+    expect(state.windowStart.value).toBe(45)
+    expect(state.rows.value.map(({ id }) => id)).toEqual(state.orderedIds.value.slice(45, 165))
+    expect(state.getCell({ lexemeId: 'r100', columnId: 'col' })).toMatchObject({
+      state: 'cleared',
+      version: 2,
+    })
+    await state.loadWindow(105, true)
+    expect(requests[2]).toEqual(state.orderedIds.value.slice(45, 165))
+    await state.deactivate()
+  })
+
+  it('加欄只抓新增欄，重排和隱藏沿用現有資料', async () => {
+    const state = await workspace()
+    const requests: string[][] = []
+    fetcher.mockImplementation(async (url: string, options: { body: { columnIds: string[] } }) => {
+      if (!url.endsWith('/window')) return envelope({})
+      const { columnIds } = options.body
+      requests.push(columnIds)
+      return envelope({ rows: [{
+        id: 'row',
+        cells: Object.fromEntries(columnIds.map((id) => [id, { raw: id }])),
+      }] })
+    })
+
+    await state.loadWindow(0)
+    await state.changeColumns(['col', 'second'])
+    expect(requests).toEqual([['col'], ['second']])
+    expect(state.rows.value[0]?.cells).toEqual({ col: { raw: 'col' }, second: { raw: 'second' } })
+
+    await state.changeColumns(['second', 'col'])
+    await state.changeColumns(['second'])
+    expect(requests).toHaveLength(2)
     await state.deactivate()
   })
 

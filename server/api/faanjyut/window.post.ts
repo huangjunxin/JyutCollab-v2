@@ -6,7 +6,7 @@ import { Entry } from '../../utils/Entry'
 import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
 import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
-import { pivotMatrix } from '../../utils/faanjyut/matrix'
+import { pivotMatrix, type MatrixCellView } from '../../utils/faanjyut/matrix'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 
 const Body = z.object({
@@ -34,20 +34,26 @@ export default defineEventHandler(async (event) => {
       id: { $in: ids },
       'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
       'status.publicationStatus': trash ? 'archived' : { $ne: 'archived' },
-    }).lean(),
+    })
+      .select('id meta.sourceKey meta.definitionRaw meta.representativeChar')
+      .lean(),
     FaanJyutColumn.find({
       id: { $in: columnIds },
       sourceBook: FAANJYUT_SOURCE_BOOK,
-    }).lean(),
+    })
+      .select('id sourceRole dialectId')
+      .lean(),
     FaanJyutCellState.find({
       lexemeId: { $in: ids },
       columnId: { $in: columnIds },
-    }).lean(),
-    Entry.find({ lexemeId: { $in: ids }, sourceBook: FAANJYUT_SOURCE_BOOK })
-      .select(
-        'lexemeId dialect.name phonetic.original meta.sourceCell meta.editedAfterImport',
-      )
+    })
+      .select('lexemeId columnId raw status.flags version')
       .lean(),
+    columnIds.length
+      ? Entry.find({ lexemeId: { $in: ids }, sourceBook: FAANJYUT_SOURCE_BOOK })
+          .select('lexemeId dialect.name phonetic.original')
+          .lean()
+      : [],
   ])
   const rows = pivotMatrix({ lexemes, columns, cells, entries })
   const visibleIds = rows.map((row) => row.id)
@@ -70,21 +76,23 @@ export default defineEventHandler(async (event) => {
         .toArray()
     : []
   const countById = new Map(counts.map((item) => [item._id, item.count]))
-  const stateById = new Map(
-    cells.map((cell) => [`${cell.lexemeId}:${cell.columnId}`, cell]),
-  )
-  for (const row of rows)
-    for (const columnId of columnIds) {
-      const cell = row.cells[columnId]
-      if (!cell) continue
-      const state = stateById.get(`${row.id}:${columnId}`)
-      Object.assign(cell, {
-        commentCount: countById.get(cellStateId(row.id, columnId)) ?? 0,
-        updatedBy: state?.updatedBy,
-        updatedAt: state?.updatedAt,
-      })
+  const rowMap = new Map(rows.map((row) => {
+    const cells: Record<string, Pick<MatrixCellView, 'state' | 'raw' | 'version'> & {
+      commentCount?: number
+    }> = {}
+    for (const [columnId, { state, raw, version }] of Object.entries(row.cells)) {
+      const commentCount = countById.get(cellStateId(row.id, columnId))
+      if (state === 'null' && !version && !commentCount) continue
+      cells[columnId] = { state, raw, version, commentCount }
     }
-  const rowMap = new Map(rows.map((row) => [row.id, row]))
+    return [row.id, {
+      id: row.id,
+      sourceKey: row.sourceKey,
+      definitionRaw: row.definitionRaw,
+      representativeChar: row.representativeChar,
+      cells,
+    }] as const
+  }))
   const leases = visibleIds.length && columnIds.length
     ? await mongoose.connection
         .db!.collection('faanjyut_leases')

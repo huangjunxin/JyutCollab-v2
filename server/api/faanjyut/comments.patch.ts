@@ -53,6 +53,7 @@ export default defineEventHandler(async (event) => {
           payload: {
             lexemeId: cell?.lexemeId ?? body.lexemeId ?? comment.targetId,
             columnId: cell?.columnId ?? body.columnId,
+            countChanged: false,
           },
           createdAt: now,
           expiresAt: new Date(now.getTime() + 86400000),

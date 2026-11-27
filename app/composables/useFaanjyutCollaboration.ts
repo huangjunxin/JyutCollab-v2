@@ -8,6 +8,7 @@ import type {
 import { addressKey, sameCell } from './useFaanjyutDrafts'
 
 type Envelope<T> = { success: boolean; data: T }
+const PRESENCE_SNAPSHOT_INTERVAL_MS = 30_000
 
 export function useFaanjyutCollaboration(options: {
   getSelected: () => CellAddress | null
@@ -43,6 +44,7 @@ export function useFaanjyutCollaboration(options: {
   let active = false
   let generation = 0
   let ticking = false
+  let nextPresenceSnapshot = 0
 
   function scheduleLeaseExpiry() {
     clearTimeout(leaseExpiryTimer)
@@ -124,21 +126,18 @@ export function useFaanjyutCollaboration(options: {
     heartbeat = undefined
   }
 
-  async function publishPresence() {
+  async function publishPresence(snapshot: boolean) {
     if (!active) return
     const currentGen = generation
-    const editing = options.getEditing()
     try {
-      const result = await $fetch<Envelope<{ users?: WorkspacePresence[] }>>(
+      const result = await $fetch<Envelope<{ users: WorkspacePresence[] }> | undefined>(
         '/api/faanjyut/presence',
         {
           method: 'POST',
           body: {
             sessionId: sessionId.value,
             selected: options.getSelected(),
-            editing: editing
-              ? { lexemeId: editing.lexemeId, columnId: editing.columnId }
-              : null,
+            ...(snapshot ? { snapshot: true } : {}),
           },
         },
       )
@@ -150,7 +149,10 @@ export function useFaanjyutCollaboration(options: {
         return
       }
       if (currentGen !== generation) return
-      if (result.data?.users) people.value = result.data.users
+      if (result?.data?.users) {
+        people.value = result.data.users
+        nextPresenceSnapshot = Date.now() + PRESENCE_SNAPSHOT_INTERVAL_MS
+      }
     } catch {
       if (active && currentGen === generation) connected.value = false
     }
@@ -160,7 +162,7 @@ export function useFaanjyutCollaboration(options: {
     clearTimeout(presenceTimer)
     presenceTimer = setTimeout(() => {
       presenceTimer = undefined
-      void publishPresence()
+      void publishPresence(!connected.value)
     }, 100)
   }
 
@@ -170,7 +172,13 @@ export function useFaanjyutCollaboration(options: {
         '/api/faanjyut/lease',
         {
           method: 'POST',
-          body: { ...session, action: 'renew', sessionId: sessionId.value },
+          body: {
+            lexemeId: session.lexemeId,
+            columnId: session.columnId,
+            token: session.token,
+            sessionId: sessionId.value,
+            action: 'renew',
+          },
         },
       )
       session.expiresAt = res.data.expiresAt
@@ -191,7 +199,9 @@ export function useFaanjyutCollaboration(options: {
       const isHidden = typeof document !== 'undefined' && document.hidden
       const session = options.getEditing() ?? options.getWarningDraft()
       const tasks: Promise<unknown>[] = []
-      if (!isHidden) tasks.push(publishPresence())
+      if (!isHidden) {
+        tasks.push(publishPresence(!connected.value || Date.now() >= nextPresenceSnapshot))
+      }
       if (session) tasks.push(renewLease(session))
       if (tasks.length) await Promise.all(tasks)
     } finally {
@@ -199,7 +209,7 @@ export function useFaanjyutCollaboration(options: {
     }
   }
 
-  function openEventStream(currentGen: number) {
+  function openEventStream(currentGen: number, initial = false) {
     events?.close()
     events = new EventSource(
       `/api/faanjyut/events?sessionId=${encodeURIComponent(sessionId.value)}`,
@@ -208,7 +218,8 @@ export function useFaanjyutCollaboration(options: {
       if (active && currentGen === generation) {
         connected.value = true
         options.onReconnect()
-        void publishPresence()
+        if (!initial) void publishPresence(true)
+        initial = false
       }
     }
     events.onerror = () => {
@@ -297,7 +308,7 @@ export function useFaanjyutCollaboration(options: {
           lexemeId: payload.lexemeId,
           columnId: colId,
         }
-        options.onCommentChanged(payload.lexemeId, colId)
+        if (payload.countChanged !== false) options.onCommentChanged(payload.lexemeId, colId)
       } else if (
         message.type === 'order.changed' ||
         message.type === 'rows.changed'
@@ -307,7 +318,7 @@ export function useFaanjyutCollaboration(options: {
         options.onColumnsChanged()
       } else if (message.type === 'reconnect') {
         options.onReconnect()
-        void publishPresence()
+        void publishPresence(true)
       }
     }
   }
@@ -332,7 +343,9 @@ export function useFaanjyutCollaboration(options: {
     const activeLease = options.getEditing() ?? options.getWarningDraft()
     if (activeLease && sessionId.value) {
       sendKeepalivePost('/api/faanjyut/lease', {
-        ...activeLease,
+        lexemeId: activeLease.lexemeId,
+        columnId: activeLease.columnId,
+        token: activeLease.token,
         sessionId: sessionId.value,
         action: 'release',
       })
@@ -360,11 +373,10 @@ export function useFaanjyutCollaboration(options: {
     sessionId.value ||= crypto.randomUUID()
     if (typeof window !== 'undefined') window.addEventListener('pagehide', onPageHide)
     if (typeof document !== 'undefined') document.addEventListener('visibilitychange', onVisibilityChange)
-    await publishPresence()
-    if (!active || currentGen !== generation) return
-    openEventStream(currentGen)
+    openEventStream(currentGen, true)
     stopHeartbeat()
     heartbeat = setInterval(tick, 10000)
+    await publishPresence(true)
   }
 
   async function disconnect() {
@@ -422,7 +434,6 @@ export function useFaanjyutCollaboration(options: {
     updateLease,
     applyLeaseSnapshot,
     applyRemote,
-    publishPresence,
     publishSelection,
     connect,
     disconnect,

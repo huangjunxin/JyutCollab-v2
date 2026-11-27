@@ -14,10 +14,7 @@ const Body = z.object({
     .nullable()
     .optional(),
   action: z.enum(['update', 'leave']).optional(),
-  editing: z
-    .object({ lexemeId: z.string().min(1), columnId: z.string().min(1) })
-    .nullable()
-    .optional(),
+  snapshot: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -98,6 +95,8 @@ export default defineEventHandler(async (event) => {
       expiresAt: new Date(now.getTime() + EVENT_TTL_MS),
     })
   }
+
+  if (!body.snapshot || body.action === 'leave') return null
 
   const users = await presence
     .find({ expiresAt: { $gt: now } }, { projection: { _id: 0 } })

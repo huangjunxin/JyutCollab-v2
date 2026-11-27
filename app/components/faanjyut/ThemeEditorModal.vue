@@ -123,16 +123,10 @@
 </template>
 
 <script setup lang="ts">
-import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
+import type { WorkspaceCellChange, WorkspaceColumn, WorkspaceThemeOption } from '~/types/faanjyut-workspace'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 type ThemeValues = { DI: string; DJ: string; DK: string }
-type ThemeOption = {
-  value: string
-  label: string
-  level: 1 | 2 | 3
-  parentValue?: string
-}
 type Lease = {
   tokens: ThemeValues
   baseVersions: { DI: number; DJ: number; DK: number }
@@ -145,14 +139,15 @@ const props = defineProps<{
   lexemeId: string | null
   columns: WorkspaceColumn[]
   sessionId: string
+  loadOptions: () => Promise<WorkspaceThemeOption[]>
   restore?: { columnId: string; value: string; expectedVersion: number } | null
 }>()
 
-const emit = defineEmits<{ 'update:open': [boolean]; saved: [] }>()
+const emit = defineEmits<{ 'update:open': [boolean]; saved: [WorkspaceCellChange[]] }>()
 
 const { user } = useAuth()
 const lease = ref<Lease | null>(null)
-const options = ref<ThemeOption[]>([])
+const options = shallowRef<WorkspaceThemeOption[]>([])
 const values = reactive<ThemeValues>({ DI: '', DJ: '', DK: '' })
 const loading = ref(false)
 const saving = ref(false)
@@ -245,11 +240,9 @@ async function acquire() {
   savedDraft.value = null
   trackingDraft = false
   try {
-    const tree = await $fetch<{ data: { options: ThemeOption[] } }>(
-      '/api/faanjyut/themes',
-    )
+    const tree = await props.loadOptions()
     if (current !== generation) return
-    options.value = tree.data.options
+    options.value = tree
     const result = await $fetch<{ data: Lease }>('/api/faanjyut/theme', {
       method: 'POST',
       body: { action: 'acquire', lexemeId, sessionId: props.sessionId },
@@ -352,19 +345,21 @@ function discardDraft() {
 }
 
 async function renew() {
-  if (!lease.value || !props.lexemeId) return
+  const held = lease.value
+  if (!held || !props.lexemeId) return
   try {
-    const result = await $fetch<{ data: Lease }>('/api/faanjyut/theme', {
+    const { data } = await $fetch<{ data: Pick<Lease, 'expiresAt'> }>('/api/faanjyut/theme', {
       method: 'POST',
       body: {
         action: 'renew',
         lexemeId: props.lexemeId,
         sessionId: props.sessionId,
-        tokens: lease.value.tokens,
+        tokens: held.tokens,
       },
     })
-    lease.value = result.data
+    held.expiresAt = data.expiresAt
   } catch (e: unknown) {
+    if (lease.value !== held) return
     stopRenewal()
     lease.value = null
     error.value = extractFaanJyutError(e, '編輯權已失效，請重新載入')
@@ -420,17 +415,20 @@ onBeforeUnmount(() => {
 
 async function save() {
   if (!lease.value || !props.lexemeId || !valid.value) return
+  const lexemeId = props.lexemeId
   stopRenewal()
   saving.value = true
   error.value = ''
   const held = lease.value
   try {
     mutationId ??= crypto.randomUUID()
-    await $fetch('/api/faanjyut/theme', {
+    const { data } = await $fetch<{
+      data: { values: ThemeValues; versions: Lease['baseVersions'] }
+    }>('/api/faanjyut/theme', {
       method: 'POST',
       body: {
         action: 'save',
-        lexemeId: props.lexemeId,
+        lexemeId,
         sessionId: props.sessionId,
         tokens: held.tokens,
         baseVersions: held.baseVersions,
@@ -446,7 +444,14 @@ async function save() {
     }
     savedDraft.value = null
     mutationId = null
-    emit('saved')
+    const changes: WorkspaceCellChange[] = []
+    for (const key of ['DI', 'DJ', 'DK'] as const) {
+      const column = props.columns.find((item) => item.sourceColumnLetter === key)
+      if (column && data.versions[key] !== held.baseVersions[key]) {
+        changes.push({ lexemeId, columnId: column.id, value: data.values[key], version: data.versions[key] })
+      }
+    }
+    emit('saved', changes)
     await close(false, true)
   } catch (e: any) {
     error.value = extractFaanJyutError(e, '儲存失敗')

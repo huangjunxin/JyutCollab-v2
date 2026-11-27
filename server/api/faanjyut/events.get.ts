@@ -27,10 +27,10 @@ export default defineEventHandler(async (event) => {
     safePush(message)
   })
 
-  const heartbeat = setInterval(() => {
-    safePush({ type: 'heartbeat', payload: {} })
-  }, 15000)
+  const ping = () => safePush({ type: 'heartbeat' })
+  const heartbeat = setInterval(ping, 15000)
 
   stream.onClosed(cleanup)
+  ping()
   return stream.send()
 })

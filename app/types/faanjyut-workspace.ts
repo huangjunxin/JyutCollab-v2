@@ -22,22 +22,26 @@ export interface WorkspaceCell {
   state?: string
   version?: number
   commentCount?: number
-  updatedBy?: string
-  updatedAt?: string
 }
 
 export interface WorkspaceRow {
   id: string
   sourceKey?: string
   definitionRaw?: string
-  publicationStatus?: string
   representativeChar?: { raw?: string; display?: string }
-  cells: Record<string, WorkspaceCell>
+  cells: Partial<Record<string, WorkspaceCell>>
 }
 
 export interface CellAddress {
   lexemeId: string
   columnId: string
+}
+export type WorkspaceCellChange = CellAddress & { value: string; version: number }
+export interface WorkspaceThemeOption {
+  value: string
+  label: string
+  level: 1 | 2 | 3
+  parentValue?: string
 }
 export interface WorkspacePreset {
   id: string

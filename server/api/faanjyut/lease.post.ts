@@ -158,6 +158,11 @@ export default defineEventHandler(async (event) => {
     await session.endSession()
   }
 
+  if (body.action === 'release') return null
+  if (body.action === 'renew') {
+    return { success: true, data: { expiresAt: expiresAt.toISOString() } }
+  }
+
   const current = await resolveCellCurrentValue({
     lexemeId: body.lexemeId,
     column,

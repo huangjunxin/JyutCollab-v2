@@ -263,6 +263,7 @@ import type {
   WorkspaceColumn,
   WorkspacePresence,
   WorkspaceRow,
+  WorkspaceThemeOption,
 } from '~/types/faanjyut-workspace'
 import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import { faanJyutCellInputValue } from '~/utils/faanjyutFormat'
@@ -273,12 +274,6 @@ type LayoutColumn = {
   left: number
   width: number
   frozen: boolean
-}
-type ThemeOption = {
-  value: string
-  label: string
-  level: number
-  parentValue?: string
 }
 
 const props = defineProps<{
@@ -298,7 +293,7 @@ const props = defineProps<{
   acquiring: string | null
   writeEnabled: boolean
   loading: boolean
-  themeOptions?: ThemeOption[]
+  themeOptions?: WorkspaceThemeOption[]
 }>()
 
 const emit = defineEmits<{

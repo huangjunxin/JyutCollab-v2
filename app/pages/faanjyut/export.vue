@@ -39,8 +39,8 @@ const generating = computed(() => starting.value || pendingExportId.value !== nu
 async function checkWriteEnabled() {
   try {
     const res = await $fetch<{ success: boolean; data?: { writeEnabled?: boolean } }>(
-      '/api/faanjyut/matrix',
-      { query: { page: 1, perPage: 1 } },
+      '/api/faanjyut/workspace',
+      { query: { view: 'status' } },
     )
     if (typeof res.data?.writeEnabled === 'boolean') {
       writeEnabled.value = res.data.writeEnabled

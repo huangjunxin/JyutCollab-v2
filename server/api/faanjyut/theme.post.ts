@@ -213,6 +213,7 @@ export default defineEventHandler(async (event) => {
             throw createError({ statusCode: 409, message: '詞場編輯權已過期' })
         }
 
+        if (body.action === 'renew') continue
         const current = await resolveCellCurrentValue({
           lexemeId: body.lexemeId,
           column,
@@ -236,12 +237,7 @@ export default defineEventHandler(async (event) => {
           expiresAt: expiresAt.toISOString(),
         }
       } else if (body.action === 'renew') {
-        result = {
-          tokens: body.tokens,
-          values: currentValues,
-          baseVersions: currentVersions,
-          expiresAt: expiresAt.toISOString(),
-        }
+        result = { expiresAt: expiresAt.toISOString() }
       } else {
         let anyChanged = false
         for (const key of keys) {
@@ -329,5 +325,6 @@ export default defineEventHandler(async (event) => {
     await session.endSession()
   }
 
+  if (body.action === 'release') return null
   return { success: true, data: result }
 })
