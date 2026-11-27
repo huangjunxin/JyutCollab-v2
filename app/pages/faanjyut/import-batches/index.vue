@@ -105,7 +105,9 @@ function envTone(environment: string): 'green' | 'amber' | 'gray' {
                   :to="`/faanjyut/import-batches/${batch.batchId}`"
                   class="jc-mono text-[13px] font-semibold text-[var(--jc-accent)] hover:underline"
                 >{{ batch.batchId }}</NuxtLink>
-                <FaanjyutToneChip v-if="isDryRun(batch.batchId)" tone="gray" label="dry-run，未寫入" class="block mt-1" />
+                <div v-if="isDryRun(batch.batchId)" class="mt-1">
+                  <FaanjyutToneChip tone="gray" label="dry-run，未寫入" />
+                </div>
               </td>
               <td class="px-3 py-2">
                 <FaanjyutToneChip :tone="modeTone(batch.mode)" :label="batch.mode" />
@@ -145,8 +147,9 @@ function envTone(environment: string): 'green' | 'amber' | 'gray' {
         </p>
         <UPagination
           v-if="totalPages > 1"
-          v-model:page="page"
-          :total="totalPages"
+          :page="page"
+          :total="total"
+          :items-per-page="perPage"
           size="sm"
           @update:page="onPageChange"
         />

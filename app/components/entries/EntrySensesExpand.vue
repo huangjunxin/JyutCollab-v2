@@ -14,7 +14,7 @@
     </div>
     <!-- AI 建議區域（有建議時先展示，採納後才寫入） -->
     <div
-      v-if="aiSuggestion"
+      v-if="aiSuggestion && !readOnly"
       class="mb-4 p-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20"
     >
       <div class="flex items-start gap-2">
@@ -41,7 +41,7 @@
           <div class="flex items-center gap-2 flex-wrap">
             <span class="text-xs font-medium text-gray-500 dark:text-gray-400">義項 {{ senseIdx + 1 }}</span>
             <UButton
-              v-if="(entry.senses?.length ?? 0) > 1"
+              v-if="!readOnly && (entry.senses?.length ?? 0) > 1"
               color="error"
               variant="ghost"
               size="xs"
@@ -50,7 +50,7 @@
               @click="$emit('remove-sense', senseIdx)"
             />
             <UButton
-              v-if="senseIdx === (entry.senses?.length ?? 1) - 1"
+              v-if="!readOnly && senseIdx === (entry.senses?.length ?? 1) - 1"
               color="primary"
               variant="ghost"
               size="xs"
@@ -66,8 +66,9 @@
               <input
                 v-model="sense.label"
                 type="text"
+                :disabled="readOnly"
                 placeholder="如：動詞、名詞"
-                class="w-full max-w-xs px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+                class="w-full max-w-xs px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60"
                 @input="entry._isDirty = true"
               />
             </div>
@@ -75,7 +76,7 @@
               <div class="flex items-center gap-2 mb-1">
                 <label class="text-xs text-gray-500 dark:text-gray-400">釋義</label>
                 <UButton
-                  v-if="senseIdx === 0 && entry.headword?.display"
+                  v-if="!readOnly && senseIdx === 0 && entry.headword?.display"
                   color="primary"
                   variant="ghost"
                   size="xs"
@@ -90,8 +91,9 @@
               <textarea
                 v-model="sense.definition"
                 rows="2"
+                :disabled="readOnly"
                 placeholder="釋義內容"
-                class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 resize-y"
+                class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 resize-y disabled:opacity-60"
                 @input="entry._isDirty = true"
               />
             </div>
@@ -100,7 +102,7 @@
           <div>
             <div class="flex items-center gap-2 mb-2">
               <label class="text-xs font-medium text-gray-500 dark:text-gray-400">例句</label>
-              <div class="flex items-center gap-1">
+              <div v-if="!readOnly" class="flex items-center gap-1">
                 <UButton
                   color="primary"
                   variant="ghost"
@@ -131,6 +133,7 @@
                 class="rounded bg-gray-100 dark:bg-gray-800 p-3 space-y-2 relative"
               >
                 <UButton
+                  v-if="!readOnly"
                   color="error"
                   variant="ghost"
                   size="xs"
@@ -143,8 +146,9 @@
                   <input
                     v-model="ex.text"
                     type="text"
+                    :disabled="readOnly"
                     placeholder="例句內容"
-                    class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+                    class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60"
                     @input="entry._isDirty = true"
                   />
                 </div>
@@ -152,6 +156,7 @@
                   <div class="flex items-center gap-1 mb-0.5">
                     <label class="text-xs text-gray-500 dark:text-gray-400">粵拼</label>
                     <UButton
+                      v-if="!readOnly"
                       color="primary"
                       variant="ghost"
                       size="xs"
@@ -167,8 +172,9 @@
                   <input
                     v-model="ex.jyutping"
                     type="text"
+                    :disabled="readOnly"
                     placeholder="粵拼"
-                    class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 font-mono"
+                    class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 font-mono disabled:opacity-60"
                     @input="entry._isDirty = true"
                   />
                 </div>
@@ -177,8 +183,9 @@
                   <input
                     v-model="ex.translation"
                     type="text"
+                    :disabled="readOnly"
                     placeholder="翻譯"
-                    class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+                    class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60"
                     @input="entry._isDirty = true"
                   />
                 </div>
@@ -191,7 +198,7 @@
               <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
                 釋義配圖（已 {{ (sense.images?.length ?? 0) }}/{{ MAX_IMAGES_PER_SENSE }} 張）
               </label>
-              <template v-if="(sense.images?.length ?? 0) < MAX_IMAGES_PER_SENSE">
+              <template v-if="!readOnly && (sense.images?.length ?? 0) < MAX_IMAGES_PER_SENSE">
                 <label class="cursor-pointer">
                   <input
                     type="file"
@@ -211,7 +218,7 @@
                   </UButton>
                 </label>
               </template>
-              <span v-else class="text-xs text-gray-500 dark:text-gray-400">已達 3 張，可刪除後再上傳</span>
+              <span v-else-if="!readOnly" class="text-xs text-gray-500 dark:text-gray-400">已達 3 張，可刪除後再上傳</span>
             </div>
             <div v-if="(sense.images?.length ?? 0) > 0" class="flex flex-wrap gap-2 mt-2">
               <div
@@ -227,8 +234,10 @@
                   @click="openImagePreview(publicId)"
                 />
                 <button
+                  v-if="!readOnly"
                   type="button"
-                  class="absolute top-1 right-1 inline-flex items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                  aria-label="刪除圖片"
+                  class="absolute top-1 right-1 inline-flex items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
                   title="刪除圖片"
                   @click.stop="removeSenseImage(senseIdx, imgIdx)"
                 >
@@ -242,6 +251,7 @@
             <div class="flex items-center gap-2 mb-2">
               <label class="text-xs font-medium text-gray-500 dark:text-gray-400">分義項（A、B、C…）</label>
               <UButton
+                v-if="!readOnly"
                 color="primary"
                 variant="ghost"
                 size="xs"
@@ -261,11 +271,13 @@
                   <input
                     v-model="sub.label"
                     type="text"
+                    :disabled="readOnly"
                     placeholder="標籤（如 A、B、C）"
-                    class="w-14 px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+                    class="w-14 px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60"
                     @input="entry._isDirty = true"
                   />
                   <UButton
+                    v-if="!readOnly"
                     color="error"
                     variant="ghost"
                     size="xs"
@@ -277,14 +289,16 @@
                 <textarea
                   v-model="sub.definition"
                   rows="1"
+                  :disabled="readOnly"
                   placeholder="分義項釋義"
-                  class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 resize-y"
+                  class="w-full px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 resize-y disabled:opacity-60"
                   @input="entry._isDirty = true"
                 />
                 <div class="mt-2">
                   <div class="flex items-center gap-2 mb-1">
                     <span class="text-xs text-gray-500 dark:text-gray-400">例句</span>
                     <UButton
+                      v-if="!readOnly"
                       color="neutral"
                       variant="ghost"
                       size="xs"
@@ -303,18 +317,21 @@
                       <input
                         v-model="subEx.text"
                         type="text"
+                        :disabled="readOnly"
                         placeholder="例句"
-                        class="flex-1 min-w-[100px] px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+                        class="flex-1 min-w-[100px] px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60"
                         @input="entry._isDirty = true"
                       />
                       <input
                         v-model="subEx.jyutping"
                         type="text"
+                        :disabled="readOnly"
                         placeholder="粵拼"
-                        class="flex-1 min-w-[100px] px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 font-mono"
+                        class="flex-1 min-w-[100px] px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 font-mono disabled:opacity-60"
                         @input="entry._isDirty = true"
                       />
                       <UButton
+                        v-if="!readOnly"
                         color="primary"
                         variant="ghost"
                         size="xs"
@@ -329,11 +346,13 @@
                       <input
                         v-model="subEx.translation"
                         type="text"
+                        :disabled="readOnly"
                         placeholder="翻譯"
-                        class="flex-1 min-w-[100px] px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800"
+                        class="flex-1 min-w-[100px] px-2 py-1 text-sm rounded border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 disabled:opacity-60"
                         @input="entry._isDirty = true"
                       />
                       <UButton
+                        v-if="!readOnly"
                         color="error"
                         variant="ghost"
                         size="xs"
@@ -354,7 +373,7 @@
         class="rounded-lg border border-dashed border-gray-300 dark:border-gray-600 p-4 text-center"
       >
         <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">尚無義項</p>
-        <UButton color="primary" variant="soft" size="sm" icon="i-heroicons-plus" @click="$emit('add-sense')">
+        <UButton v-if="!readOnly" color="primary" variant="soft" size="sm" icon="i-heroicons-plus" @click="$emit('add-sense')">
           添加義項
         </UButton>
       </div>
@@ -386,6 +405,7 @@ import { getDialectLabel } from '~/utils/dialects'
 const props = withDefaults(
   defineProps<{
     entry: Entry
+    readOnly?: boolean
     /** 展開區內 AI 釋義建議（先展示，用戶採納後才寫入） */
     aiSuggestion?: { definition: string; usageNotes?: string; formalityLevel?: string } | null
     /** 是否正在請求 AI 釋義（按鈕 loading） */
@@ -393,8 +413,10 @@ const props = withDefaults(
     /** 是否正在請求 AI 例句（按鈕 loading） */
     aiLoadingExamples?: boolean
   }>(),
-  { aiSuggestion: null, aiLoading: false, aiLoadingExamples: false }
+  { readOnly: false, aiSuggestion: null, aiLoading: false, aiLoadingExamples: false }
 )
+
+const toast = useToast()
 
 defineEmits([
   'close',
@@ -423,15 +445,16 @@ async function generateExampleJyutping(
   example: { text?: string; jyutping?: string },
   key: string
 ) {
-  if (!example.text || !props.entry.dialect?.name) return
+  if (props.readOnly || !example.text || !props.entry.dialect?.name) return
   exampleJyutpingLoading.value[key] = true
   try {
     const result = await doGenerateJyutping(
       example.text,
       getDialectLabel(props.entry.dialect.name),
       (partial) => {
-        // 逐字上屏：每查到一個字就即時更新輸入框
+        // 逐字上屏：每查到一個字就即時更新輸入框並標記髒狀態
         example.jyutping = partial
+        ;(props.entry as any)._isDirty = true
       }
     )
     if (result) {
@@ -480,6 +503,7 @@ function openImagePreview(publicId: string) {
 }
 
 async function onImageSelect(event: Event, senseIdx: number) {
+  if (props.readOnly) return
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) return
@@ -487,7 +511,7 @@ async function onImageSelect(event: Event, senseIdx: number) {
   if (!sense) return
   const currentCount = sense.images?.length ?? 0
   if (currentCount >= MAX_IMAGES_PER_SENSE) {
-    alert(`每個義項最多上傳 ${MAX_IMAGES_PER_SENSE} 張圖片`)
+    toast.add({ title: `每個義項最多上傳 ${MAX_IMAGES_PER_SENSE} 張圖片`, color: 'warning' })
     input.value = ''
     return
   }
@@ -513,7 +537,7 @@ async function onImageSelect(event: Event, senseIdx: number) {
     }
   } catch (err: any) {
     const msg = err?.data?.message || err?.message || '上傳失敗'
-    alert(msg)
+    toast.add({ title: msg, color: 'error' })
   } finally {
     uploadingSenseIdx.value = null
     input.value = ''
@@ -521,6 +545,7 @@ async function onImageSelect(event: Event, senseIdx: number) {
 }
 
 function removeSenseImage(senseIdx: number, imgIdx: number) {
+  if (props.readOnly) return
   const sense = props.entry.senses?.[senseIdx]
   if (sense?.images) {
     sense.images.splice(imgIdx, 1)

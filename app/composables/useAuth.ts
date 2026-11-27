@@ -1,4 +1,3 @@
-import { clearFaanjyutMatrixCache } from '~/utils/faanjyutMatrixCache'
 import { clearAllCache } from '~/composables/useDataCache'
 import type { AuthUser, RegisterData } from '~/types/auth'
 
@@ -64,7 +63,6 @@ export const useAuth = () => {
       })
       if (res.success) {
         clearAllCache()
-        clearFaanjyutMatrixCache()
         await fetchSession()
         const route = getRoute()
         await router.push(resolveSafeRedirect(route.query.redirect))
@@ -85,7 +83,6 @@ export const useAuth = () => {
       })
       if (res.success) {
         clearAllCache()
-        clearFaanjyutMatrixCache()
         await fetchSession()
         await router.push('/entries')
         return { success: true }
@@ -107,7 +104,6 @@ export const useAuth = () => {
     }
     profileUpdatedUser.value = null
     clearAllCache()
-    clearFaanjyutMatrixCache()
     await clearSession()
     await router.push('/login')
   }
@@ -130,7 +126,7 @@ export const useAuth = () => {
       await router.push('/entries')
       return false
     }
-    if (role === 'reviewer' && u?.role !== 'reviewer' && u?.role !== 'admin') {
+    if (role === 'reviewer' && !canReview.value) {
       await router.push('/entries')
       return false
     }
@@ -138,8 +134,10 @@ export const useAuth = () => {
   }
 
   const canReview = computed(() => {
-    const r = user.value?.role
-    return r === 'reviewer' || r === 'admin'
+    const u = user.value
+    if (!u) return false
+    if (u.role === 'reviewer' || u.role === 'admin') return true
+    return Boolean(u.dialectPermissions?.some(p => p.role === 'reviewer'))
   })
 
   return {

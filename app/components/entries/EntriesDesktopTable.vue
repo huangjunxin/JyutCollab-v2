@@ -197,15 +197,16 @@
               v-for="(col, colIndex) in editableColumns"
               :key="`${getEntryKey(row.entry)}-${col.key}`"
               :col="col"
-              :can-edit="canEditEntry(row.entry)"
+              :can-edit="isRowEditable(row.entry)"
               :is-editing="isEditing(getEntryKey(row.entry), col.key)"
-              v-model:edit-value="editValueModel"
+              :edit-value="isEditing(getEntryKey(row.entry), col.key) ? editValueModel : undefined"
+              @update:edit-value="(val: any) => { editValueModel = val }"
               :display-text="getCellDisplay(row.entry, col)"
               :cell-class="getCellClass(row.entry, col.key).join(' ')"
               :cell-meta="isAdvancedFilterFieldKey(col.key) ? getCellOverlayMeta(row.entry, col.key) : undefined"
               :wrap="true"
               :is-selected="isSelected(rowIndex, colIndex)"
-              :column-options="getColumnOptions(col)"
+              :column-options="columnOptionsByKey[col.key] || []"
               :review-notes="col.key === 'status' && row.entry.status === 'rejected' ? row.entry.reviewNotes : undefined"
               :show-ai-definition="col.key === 'definition' && !!row.entry.headword?.display && !row.entry.senses?.[0]?.definition"
               :show-ai-theme="col.key === 'theme' && !!row.entry.headword?.display && !row.entry.theme?.level3Id"
@@ -290,7 +291,7 @@
             :colspan="editableColumns.length + 2"
             :char-data="getJyutdictData(getEntryIdString(row.entry))"
             :dialect-name="getDialectLabel(row.entry.dialect?.name || '') || row.entry.dialect?.name || ''"
-            :suggested-pronunciation="getJyutdictSuggested(getEntryIdString(row.entry))"
+            :suggested-pronunciation="getJyutdictSuggested(getEntryIdString(row.entry)) || ''"
             :is-loading="getJyutdictLoading(getEntryIdString(row.entry))"
             @accept="(pronunciation: string) => $emit('accept-jyutdict', row.entry, pronunciation)"
             @dismiss="$emit('dismiss-jyutdict', row.entry)"
@@ -298,9 +299,9 @@
           <!-- 詞頭重複檢測 -->
           <DuplicateCheckRow
             :key="`duplicate-${getEntryIdString(row.entry)}`"
-            v-if="row.type === 'entry' && focusedCell?.rowIndex === rowIndex && (getDuplicateCheckLoading(getEntryIdString(row.entry)) || getDuplicateCheckEntriesFormatted(getEntryIdString(row.entry)).length > 0)"
+            v-if="row.type === 'entry' && focusedCell?.rowIndex === rowIndex && (getDuplicateCheckLoading(getEntryIdString(row.entry)) || focusedDuplicateEntries.length > 0)"
             :colspan="editableColumns.length + 2"
-            :entries="getDuplicateCheckEntriesFormatted(getEntryIdString(row.entry))"
+            :entries="focusedDuplicateEntries"
             :is-loading="getDuplicateCheckLoading(getEntryIdString(row.entry))"
             @dismiss="$emit('dismiss-duplicate-check', row.entry)"
             @open-reference="$emit('open-reference', getEntryIdString(row.entry))"
@@ -326,11 +327,11 @@
             v-if="
               row.type === 'entry' &&
               focusedCell?.rowIndex === rowIndex &&
-              getOtherDialectsFormatted(getEntryIdString(row.entry)).length > 0 &&
-              getDuplicateCheckEntriesFormatted(getEntryIdString(row.entry)).length === 0
+              focusedOtherDialectsEntries.length > 0 &&
+              focusedDuplicateEntries.length === 0
             "
             :colspan="editableColumns.length + 2"
-            :entries="getOtherDialectsFormatted(getEntryIdString(row.entry))"
+            :entries="focusedOtherDialectsEntries"
             @dismiss="$emit('dismiss-duplicate-check', row.entry)"
             @apply-template="(sourceId: string) => $emit('apply-other-dialect-template', row.entry, sourceId)"
             @open-reference="$emit('open-reference', getEntryIdString(row.entry))"
@@ -345,11 +346,11 @@
             "
             :colspan="editableColumns.length + 2"
             :query="getJyutjyuQuery(getEntryIdString(row.entry))"
-            :results="formatJyutjyuResults(getJyutjyuResult(row.entry)?.results || [])"
-            :raw-results="getJyutjyuResult(row.entry)?.results || []"
-            :total="getJyutjyuTotal(getEntryIdString(row.entry))"
+            :results="focusedJyutjyuFormatted"
+            :raw-results="focusedJyutjyuRaw"
+            :total="getJyutjyuTotal(getEntryIdString(row.entry)) ?? 0"
             :is-loading="getJyutjyuLoading(getEntryIdString(row.entry))"
-            :error-message="getJyutjyuError(getEntryIdString(row.entry))"
+            :error-message="getJyutjyuError(getEntryIdString(row.entry)) || ''"
             @dismiss="$emit('dismiss-jyutjyu-ref', row.entry)"
             @apply-template="(sourceId: string) => $emit('apply-jyutjyu-template', row.entry, sourceId)"
             @open-reference="$emit('open-reference', getEntryIdString(row.entry))"
@@ -384,6 +385,7 @@
             <td :colspan="editableColumns.length + 2" class="p-0 align-top">
               <EntrySensesExpand
                 :entry="row.entry"
+                :read-only="!isRowEditable(row.entry)"
                 :ai-suggestion="getDefinitionSuggestion(row.entry)"
                 :ai-loading="aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'definition'"
                 :ai-loading-examples="aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'examples'"
@@ -435,6 +437,7 @@
                         <span v-if="ref.position !== undefined" class="text-xs text-gray-400 dark:text-gray-500">第{{ (ref.position ?? 0) + 1 }}字</span>
                         <span v-if="!ref.targetEntryId" class="text-xs text-amber-600 dark:text-amber-400" title="數據庫暫無對應詞條">(未連結)</span>
                         <UButton
+                          v-if="isRowEditable(row.entry)"
                           color="error"
                           variant="ghost"
                           size="xs"
@@ -449,7 +452,7 @@
                       暫無詞素引用
                     </span>
                   </div>
-                  <div class="pt-1 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-2">
+                  <div v-if="isRowEditable(row.entry)" class="pt-1 border-t border-gray-200 dark:border-gray-700 flex flex-wrap items-center gap-2">
                     <UButton
                       color="primary"
                       variant="soft"
@@ -471,7 +474,7 @@
                   </div>
                   <!-- 未連結詞素 -->
                   <div
-                    v-if="unlinkedMorphemeEntryId === getEntryIdString(row.entry)"
+                    v-if="isRowEditable(row.entry) && unlinkedMorphemeEntryId === getEntryIdString(row.entry)"
                     class="mt-3 p-3 rounded-lg border border-amber-200 dark:border-amber-800 bg-amber-50/50 dark:bg-amber-900/20 space-y-2"
                   >
                     <p class="text-xs text-amber-800 dark:text-amber-200">以下為詞頭各字自動帶入的未連結詞素，可補備註後確認添加。</p>
@@ -519,6 +522,7 @@
             <td :colspan="editableColumns.length + 2" class="p-0 align-top">
               <EntryThemeExpand
                 :entry="row.entry"
+                :read-only="!isRowEditable(row.entry)"
                 :ai-suggestion="getThemeSuggestion(row.entry)"
                 :ai-loading="aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'theme'"
                 @close="$emit('close-theme-expand', row.entry)"
@@ -537,7 +541,7 @@
     <!-- Pagination -->
     <div v-if="!hasActiveAdvancedFilters" class="flex-shrink-0 px-4 py-2 border-t border-gray-200 dark:border-gray-700 flex items-center justify-between gap-4 bg-gray-50 dark:bg-gray-900/50">
       <div class="text-sm text-gray-500 dark:text-gray-400">
-        {{ (pagination.page - 1) * pagination.perPage + 1 }}-{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} / {{ pagination.total }}
+        {{ pagination.total === 0 ? '0 / 0' : `${(pagination.page - 1) * pagination.perPage + 1}-${Math.min(pagination.page * pagination.perPage, pagination.total)} / ${pagination.total}` }}
       </div>
       <div class="flex items-center gap-3">
         <UPagination
@@ -575,7 +579,7 @@
 
 <script setup lang="ts">
 import type { Entry } from '~/types'
-import type { AdvancedFilterFieldKey } from '~/utils/entriesAdvancedFilter'
+import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
 import { getEntryKey, getEntryIdString } from '~/utils/entryKey'
 import { isFaanJyutEntry } from '~shared/faanjyut'
 import { SORTABLE_COLUMN_KEYS } from '~/utils/entriesTableConstants'
@@ -593,14 +597,8 @@ import OtherDialectsRefRow from '~/components/entries/OtherDialectsRefRow.vue'
 import JyutjyuRefRow from '~/components/entries/JyutjyuRefRow.vue'
 import ReferenceHeadwordRow from '~/components/entries/ReferenceHeadwordRow.vue'
 
-// ---- Inject fallback reactive state from parent (bypasses prop reactivity chain) ----
-const injectedFocusedCell = inject<ComputedRef<{ rowIndex: number; colIndex: number } | null> | null>('entryTableFocusedCell', null)
-const injectedThemeAIMap = inject<ComputedRef<Map<string, any>> | null>('entryTableThemeAISuggestions', null)
-const injectedRegisterAIMap = inject<ComputedRef<Map<string, any>> | null>('entryTableRegisterAISuggestions', null)
-
 // ---- Types ----
 type TableRow = { type: 'group'; group: { headwordDisplay: string; headwordNormalized: string; entries: Entry[] }; groupIndex: number } | { type: 'entry'; entry: Entry; groupIndex: number; entryIndexInGroup?: number }
-type EditableColumnDef = { key: string; label: string; width: string; type: string; get: (e: Entry) => unknown; set: (e: Entry, v: any) => void; options?: Array<{ value: string; label: string }>; getOptions?: () => Array<{ value: string; label: string }> }
 type EntryCellOverlayMeta = { formattingMatches: any[]; validationMatches: any[]; classNames: string[]; style: Record<string, string>; tooltipText: string; formattingTooltipText: string; validationTooltipText: string }
 type ColumnIndices = { themeColIndex: number; phoneticColIndex: number; headwordColIndex: number; registerColIndex: number }
 
@@ -643,7 +641,7 @@ const props = withDefaults(defineProps<{
   // AI suggestions
   aiSuggestion: string | null
   aiSuggestionForField: string | null
-  aiLoadingFor: { entryKey: string; action: string } | null
+  aiLoadingFor: { entryKey: string | number; action: string } | null
   aiLoadingInlineFor: { entryId: string; field: string } | null
   aiInlineError: { entryId: string; field: string; message: string } | null
   themeAISuggestions?: Map<string, any>
@@ -662,7 +660,7 @@ const props = withDefaults(defineProps<{
   getOtherDialectsFormatted: (id: string) => any[]
   getJyutjyuRowVisible: (id: string) => boolean
   getJyutjyuQuery: (id: string) => string
-  getJyutjyuTotal: (id: string) => number
+  getJyutjyuTotal: (id: string) => number | null
   getJyutjyuLoading: (id: string) => boolean
   getJyutjyuError: (id: string) => string | undefined
   jyutjyuRefResult?: Map<string, any>
@@ -695,10 +693,26 @@ const props = withDefaults(defineProps<{
   jyutjyuRefResult: () => new Map()
 })
 
-// ---- Shadow props with injected reactive computeds (bypass prop-chain reactivity issues) ----
-const focusedCell = computed(() => injectedFocusedCell?.value ?? props.focusedCell)
-const themeAISuggestions = computed(() => injectedThemeAIMap?.value ?? props.themeAISuggestions)
-const registerAISuggestions = computed(() => injectedRegisterAIMap?.value ?? props.registerAISuggestions)
+const columnOptionsByKey = computed<Record<string, Array<{ value: string; label: string }>>>(() => {
+  const result: Record<string, Array<{ value: string; label: string }>> = {}
+  for (const col of props.editableColumns) {
+    result[col.key] = props.getColumnOptions(col)
+  }
+  return result
+})
+
+const focusedEntry = computed<Entry | null>(() => {
+  const rowIdx = props.focusedCell?.rowIndex
+  if (rowIdx == null) return null
+  const row = props.tableRows[rowIdx]
+  return row && row.type === 'entry' ? row.entry : null
+})
+
+const focusedEntryId = computed(() => (focusedEntry.value ? getEntryIdString(focusedEntry.value) : null))
+const focusedDuplicateEntries = computed(() => (focusedEntryId.value ? props.getDuplicateCheckEntriesFormatted(focusedEntryId.value) : []))
+const focusedOtherDialectsEntries = computed(() => (focusedEntryId.value ? props.getOtherDialectsFormatted(focusedEntryId.value) : []))
+const focusedJyutjyuRaw = computed(() => (focusedEntry.value ? (getJyutjyuResult(focusedEntry.value)?.results || []) : []))
+const focusedJyutjyuFormatted = computed(() => props.formatJyutjyuResults(focusedJyutjyuRaw.value))
 
 // ---- Emits ----
 const emit = defineEmits<{
@@ -825,12 +839,16 @@ function getGroupFaanjyutLexemeId(group: { entries: Entry[] }): string | undefin
   return group.entries.find((e) => e.lexemeId)?.lexemeId
 }
 
+function isRowEditable(entry: Entry): boolean {
+  return props.canEditEntry(entry) && !isFaanJyutEntry(entry)
+}
+
 function isEditing(entryId: string | number, field: string) {
   return props.editingCell != null && String(props.editingCell.entryId) === String(entryId) && props.editingCell.field === field
 }
 
 function isSelected(rowIndex: number, colIndex: number) {
-  const f = focusedCell.value
+  const f = props.focusedCell
   return f != null && f.rowIndex === rowIndex && f.colIndex === colIndex
 }
 
@@ -867,7 +885,7 @@ function getMapValue<T>(map: Map<string, T> | undefined | null, key: string): T 
 }
 
 function getThemeSuggestion(entry: Entry) {
-  return getMapValue(themeAISuggestions.value, getEntryIdString(entry))
+  return getMapValue(props.themeAISuggestions, getEntryIdString(entry))
 }
 
 function getDefinitionSuggestion(entry: Entry) {
@@ -875,50 +893,11 @@ function getDefinitionSuggestion(entry: Entry) {
 }
 
 function getRegisterSuggestion(entry: Entry) {
-  return getMapValue(registerAISuggestions.value, getEntryIdString(entry))
+  return getMapValue(props.registerAISuggestions, getEntryIdString(entry))
 }
 
 function getJyutjyuResult(entry: Entry) {
   return getMapValue(props.jyutjyuRefResult, getEntryIdString(entry))
-}
-
-function isTargetCellActive(entry: Entry, rowIndex: number, colIndex: number, field: string) {
-  const entryId = getEntryIdString(entry)
-  const f = focusedCell.value
-  const focusMatches = f?.rowIndex === rowIndex && f?.colIndex === colIndex
-  const editMatches = props.editingCell != null && String(props.editingCell.entryId) === entryId && props.editingCell.field === field
-  return focusMatches || editMatches
-}
-
-function isThemeSuggestionVisible(entry: Entry, rowIndex: number) {
-  return !!getThemeSuggestion(entry) && isTargetCellActive(entry, rowIndex, props.columnIndices.themeColIndex, 'theme')
-}
-
-function isRegisterSuggestionVisible(entry: Entry, rowIndex: number) {
-  return !!getRegisterSuggestion(entry) && isTargetCellActive(entry, rowIndex, props.columnIndices.registerColIndex, 'register')
-}
-
-function getCellAISuggestionHint(entry: Entry, field: string, rowIndex: number, colIndex: number) {
-  if (!isTargetCellActive(entry, rowIndex, colIndex, field)) return ''
-  if (field === 'theme') return props.formatThemeSuggestion(getThemeSuggestion(entry))
-  if (field === 'register') return props.formatRegisterSuggestion(getRegisterSuggestion(entry))
-  return ''
-}
-
-function getCellAISuggestionHintTitle(field: string) {
-  if (field === 'theme') return 'AI 分類建議'
-  if (field === 'register') return 'AI 語域建議'
-  return 'AI 建議'
-}
-
-function acceptCellAISuggestion(entry: Entry, field: string) {
-  if (field === 'theme') emit('accept-theme-ai-row', entry)
-  if (field === 'register') emit('accept-register-ai', entry)
-}
-
-function dismissCellAISuggestion(entry: Entry, field: string) {
-  if (field === 'theme') emit('dismiss-theme-ai-row', entry)
-  if (field === 'register') emit('dismiss-register-ai', entry)
 }
 
 function getThemeAlternativesForRow(entry: Entry) {

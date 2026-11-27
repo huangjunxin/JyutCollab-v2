@@ -588,13 +588,15 @@ export function getDialectLabel(id: string): string {
   return DIALECT_LABELS[id as DialectId] ?? id
 }
 
-const COLOR_PALETTE = ['blue', 'green', 'teal', 'orange', 'amber', 'yellow', 'purple', 'pink', 'indigo', 'cyan', 'red', 'gray'] as const
+export type DialectBadgeColor = 'primary' | 'secondary' | 'success' | 'info' | 'warning' | 'error' | 'neutral'
 
-/** 方言對應的 UBadge 顏色（用於審核頁等） */
-export const DIALECT_COLORS: Record<DialectId, string> = Object.fromEntries(
-  DIALECT_IDS.map((id, i) => [id, id === 'other' ? 'gray' : COLOR_PALETTE[i % (COLOR_PALETTE.length - 1)]])
-) as Record<DialectId, string>
+const DIALECT_COLOR_PALETTE = ['primary', 'secondary', 'success', 'info', 'warning', 'error'] as const satisfies readonly DialectBadgeColor[]
 
-export function getDialectColor(id: string): string {
-  return DIALECT_COLORS[id as DialectId] ?? 'gray'
+/** 方言對應的 UBadge 語義顏色（用於審核頁及統計顯示等） */
+export const DIALECT_COLORS: Record<DialectId, DialectBadgeColor> = Object.fromEntries(
+  DIALECT_IDS.map((id, i) => [id, id === 'other' ? 'neutral' : DIALECT_COLOR_PALETTE[i % DIALECT_COLOR_PALETTE.length]!])
+) as Record<DialectId, DialectBadgeColor>
+
+export function getDialectColor(id: string): DialectBadgeColor {
+  return DIALECT_COLORS[id as DialectId] ?? 'neutral'
 }

@@ -1,72 +1,80 @@
 import type { Entry } from '~/types'
+import { deepCopy } from '~/composables/useEntryBaseline'
 
 const STORAGE_KEY = 'jyutcollab-entries-draft'
 const DEBOUNCE_MS = 500
 
-let debounceTimer: NodeJS.Timeout | null = null
+let debounceTimer: ReturnType<typeof setTimeout> | null = null
+let pendingEntriesByKey: Map<string, any> | null = null
+
+function getDraftKey(entry: any): string {
+  return String(entry?.id ?? entry?._tempId ?? '')
+}
+
+function flushPendingDrafts() {
+  debounceTimer = null
+  const pending = pendingEntriesByKey
+  pendingEntriesByKey = null
+  if (!pending || typeof window === 'undefined') return
+
+  const entriesToSave = Array.from(pending.values())
+  try {
+    // 合併其他頁已存草稿，不誤刪他頁未保存條目
+    const stored = localStorage.getItem(STORAGE_KEY)
+    const parsed: any[] = stored ? JSON.parse(stored) : []
+    const byKey = new Map<string, any>()
+
+    if (Array.isArray(parsed)) {
+      parsed.forEach((e) => {
+        const k = getDraftKey(e)
+        if (k) byKey.set(k, e)
+      })
+    }
+
+    entriesToSave.forEach((e) => {
+      const k = getDraftKey(e)
+      if (k) byKey.set(k, e)
+    })
+
+    const merged = Array.from(byKey.values())
+    if (merged.length === 0) localStorage.removeItem(STORAGE_KEY)
+    else localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
+  } catch (error) {
+    console.error('Failed to save entries to localStorage:', error)
+    try {
+      localStorage.removeItem(STORAGE_KEY)
+      if (entriesToSave.length > 0) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(entriesToSave))
+      }
+    } catch (e) {
+      console.error('Failed to save entries after cleanup:', e)
+    }
+  }
+}
 
 /**
  * 保存詞條草稿到本地儲存
  */
 export function saveEntriesToLocalStorage(entries: Entry[]) {
-  // 只保存新建或已修改的條目
   const draftEntries = entries.filter(
     (e) => (e as any)._isNew || e._isDirty
   )
 
-  // 深拷貝以避免保存 Vue reactive proxy
-  const entriesToSave = draftEntries.map((entry) => {
-    const { _isNew, _isDirty, _tempId, ...entryData } = entry as any
-    return {
-      ...entryData,
-      _isNew,
-      _isDirty,
-      _tempId
-    }
-  })
-
-  // 使用 debounce 避免頻繁寫入
-  if (debounceTimer) {
-    clearTimeout(debounceTimer)
+  const nextPending = new Map<string, any>()
+  for (const entry of draftEntries) {
+    const cloned = deepCopy(entry) as any
+    const key = getDraftKey(cloned)
+    if (key) nextPending.set(key, cloned)
   }
 
-  debounceTimer = setTimeout(() => {
-    try {
-      if (typeof window !== 'undefined') {
-        // 重要：唔好直接覆寫成「當前頁面」嘅草稿集合，否則切換分頁/排序/取消編輯時會誤刪其他詞條草稿
-        const stored = localStorage.getItem(STORAGE_KEY)
-        const parsed: any[] = stored ? JSON.parse(stored) : []
-        const byKey = new Map<string, any>()
+  pendingEntriesByKey = nextPending
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  if (nextPending.size === 0) return
 
-        if (Array.isArray(parsed)) {
-          parsed.forEach((e) => {
-            const k = String(e?.id ?? e?._tempId ?? '')
-            if (k) byKey.set(k, e)
-          })
-        }
-
-        entriesToSave.forEach((e) => {
-          const k = String((e as any)?.id ?? (e as any)?._tempId ?? '')
-          if (k) byKey.set(k, e)
-        })
-
-        const merged = Array.from(byKey.values())
-        if (merged.length === 0) localStorage.removeItem(STORAGE_KEY)
-        else localStorage.setItem(STORAGE_KEY, JSON.stringify(merged))
-      }
-    } catch (error) {
-      console.error('Failed to save entries to localStorage:', error)
-      // localStorage 可能已滿，嘗試清理舊資料
-      try {
-        if (typeof window !== 'undefined') {
-          localStorage.removeItem(STORAGE_KEY)
-          localStorage.setItem(STORAGE_KEY, JSON.stringify(entriesToSave))
-        }
-      } catch (e) {
-        console.error('Failed to save entries after cleanup:', e)
-      }
-    }
-  }, DEBOUNCE_MS)
+  debounceTimer = setTimeout(flushPendingDrafts, DEBOUNCE_MS)
 }
 
 /**
@@ -94,18 +102,38 @@ export function restoreEntriesFromLocalStorage(): Entry[] {
 }
 
 /**
- * 清除本地儲存嘅詞條草稿
+ * 清除本地儲存嘅詞條草稿（同步取消未執行的防抖定時器）
  */
 export function clearEntriesLocalStorage() {
+  if (debounceTimer) {
+    clearTimeout(debounceTimer)
+    debounceTimer = null
+  }
+  pendingEntriesByKey = null
   if (typeof window !== 'undefined') {
     localStorage.removeItem(STORAGE_KEY)
   }
 }
 
 /**
- * 清除特定詞條嘅本地儲存（保存成功後調用）
+ * 清除特定詞條嘅本地儲存（保存成功或取消後調用，同步從防抖佇列剔除避免殭屍草稿復活）
  */
 export function removeEntryFromLocalStorage(entryId: string | number) {
+  const target = String(entryId)
+  if (pendingEntriesByKey) {
+    pendingEntriesByKey.delete(target)
+    for (const [k, v] of pendingEntriesByKey.entries()) {
+      if (String(v?.id) === target || String(v?._tempId) === target) {
+        pendingEntriesByKey.delete(k)
+      }
+    }
+    if (pendingEntriesByKey.size === 0 && debounceTimer) {
+      clearTimeout(debounceTimer)
+      debounceTimer = null
+      pendingEntriesByKey = null
+    }
+  }
+
   if (typeof window === 'undefined') return
 
   try {
@@ -116,7 +144,7 @@ export function removeEntryFromLocalStorage(entryId: string | number) {
     if (!Array.isArray(parsed)) return
 
     const filtered = parsed.filter(
-      (e: any) => String(e.id) !== String(entryId) && String(e._tempId) !== String(entryId)
+      (e: any) => String(e.id) !== target && String(e._tempId) !== target
     )
 
     if (filtered.length === 0) {

@@ -50,7 +50,7 @@
             color="neutral"
             size="xs"
             class="p-0.5"
-            @click="searchQuery = ''"
+            @click="() => { searchQuery = '' }"
           />
         </template>
       </UInput>
@@ -62,15 +62,15 @@
         <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">搜尋結果</p>
         <button
           v-for="result in searchResults"
-          :key="result.id"
+          :key="result.theme.id"
           class="w-full flex items-center justify-between px-3 py-2 text-left bg-white dark:bg-slate-800 border border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] transition-colors hover:bg-gray-50 dark:hover:bg-slate-700/50"
-          :class="{ 'ring-2 ring-primary/40': result.id === currentThemeId, 'cursor-default': readOnly }"
+          :class="{ 'ring-2 ring-primary/40': result.theme.id === currentThemeId, 'cursor-default': readOnly }"
           :disabled="readOnly"
-          @click="!readOnly && selectTheme(result)"
+          @click="!readOnly && selectTheme(result.theme)"
         >
           <div class="min-w-0">
-            <span class="text-sm text-gray-900 dark:text-white block truncate">{{ result.level3Name }}</span>
-            <span class="text-xs text-gray-500 dark:text-gray-400">{{ result.level1Name }} > {{ result.level2Name }}</span>
+            <span class="text-sm text-gray-900 dark:text-white block truncate">{{ result.theme.level3Name }}</span>
+            <span class="text-xs text-gray-500 dark:text-gray-400">{{ result.theme.level1Name }} > {{ result.theme.level2Name }}</span>
           </div>
           <UBadge v-if="result.score" size="xs" variant="soft" color="neutral">{{ Math.round(result.score * 100) }}%</UBadge>
         </button>
@@ -232,7 +232,7 @@ function selectL2(id: number) {
   selectedL2.value = selectedL2.value === id ? null : id
 }
 
-function selectTheme(theme: ThemeWithPath | ScoredTheme) {
+function selectTheme(theme: ThemeWithPath) {
   emit('update:theme', {
     level1: theme.level1Name,
     level2: theme.level2Name,

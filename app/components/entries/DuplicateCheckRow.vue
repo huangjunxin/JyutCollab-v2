@@ -2,14 +2,14 @@
   <tr
     class="bg-amber-50/80 dark:bg-amber-900/20 border-b border-gray-200 dark:border-gray-700"
     role="region"
-    aria-labelledby="duplicate-check-title"
+    :aria-labelledby="headingId"
   >
     <td :colspan="colspan" class="px-3 py-2 align-top">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
             <UIcon name="i-heroicons-exclamation-triangle" class="w-4 h-4 text-amber-500 flex-shrink-0" />
-            <h3 id="duplicate-check-title" class="text-sm font-semibold text-amber-700 dark:text-amber-400">
+            <h3 :id="headingId" class="text-sm font-semibold text-amber-700 dark:text-amber-400">
               相同詞頭 + 方言提示
             </h3>
             <span v-if="isLoading" class="text-xs text-amber-600 dark:text-amber-400">檢測中...</span>
@@ -71,6 +71,7 @@ defineEmits<{
   'open-reference': []
 }>()
 
+const headingId = useId()
 const detailModalOpen = ref(false)
 const detailEntryId = ref<string | null>(null)
 

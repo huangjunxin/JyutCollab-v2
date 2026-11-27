@@ -96,6 +96,8 @@ export interface FaanJyutLexemeDetail {
     threadedPlaceholder: boolean
     originalTimestamp: string | null
     sourceCell: string | null
+    sourceColumn: string | null
+    cellValue: string | null
   }>
   editHistory: Array<{
     id: string
@@ -237,4 +239,20 @@ export interface FaanJyutExportBatchSummary {
   completedAt: string | null
   createdAt: string | null
   downloadable: boolean
+}
+
+// ---- 新建詞條（POST /api/faanjyut/lexemes） ----
+
+export interface FaanJyutCreateLexemePayload {
+  definitionRaw: string
+  compositePronunciation?: string
+  representativeChar?: string
+  note?: string
+  initialCells: Array<{ dialectId: string; raw: string; op?: 'set' | 'absent' }>
+}
+
+export interface FaanJyutCreateLexemeData {
+  lexemeId: string
+  sourceKey: string
+  entries: Array<{ dialectId: string; entryId: string }>
 }

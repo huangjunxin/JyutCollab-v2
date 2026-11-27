@@ -365,40 +365,52 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
       if (!(entry as any)._isNew) {
         duplicateQuery.excludeId = entryId
       }
-      const [dbRes, jyutjyuRes] = await Promise.all([
+      const [dbSettled, jyutjyuSettled] = await Promise.allSettled([
         $fetch<{ sameDialect: OtherDialectEntryRaw[]; otherDialects: OtherDialectEntryRaw[] }>('/api/entries/check-duplicate', {
           query: duplicateQuery
         }),
         $fetch<any>('/api/jyutjyu/search', { query: { q } })
       ])
 
-      const sameDialect = dbRes.sameDialect || []
-      const otherDialects = dbRes.otherDialects || []
+      const sameDialect = dbSettled.status === 'fulfilled' ? (dbSettled.value.sameDialect || []) : []
+      const otherDialects = dbSettled.status === 'fulfilled' ? (dbSettled.value.otherDialects || []) : []
+      const jyutjyuRes = jyutjyuSettled.status === 'fulfilled' ? jyutjyuSettled.value : null
       const jyutjyuList = Array.isArray(jyutjyuRes?.results) ? jyutjyuRes.results : []
 
-      // 覆蓋重複檢測結果，讓現有 Duplicate / OtherDialects 提示顯示新詞頭的數據
       duplicateCheckResult.value.set(entryId, {
         loading: false,
         entries: sameDialect,
-        otherDialects: otherDialects
+        otherDialects
       })
       duplicateCheckResult.value = new Map(duplicateCheckResult.value)
 
-      // 覆蓋 Jyutjyu 結果，讓現有 Jyutjyu 提示顯示新詞頭的數據
-      jyutjyuRefResult.value.set(entryId, {
-        loading: false,
-        q,
-        total: typeof jyutjyuRes?.total === 'number'
+      if (jyutjyuSettled.status === 'fulfilled') {
+        const jyutjyuTotal = typeof jyutjyuRes?.total === 'number'
           ? jyutjyuRes.total
-          : (Array.isArray(jyutjyuList) ? jyutjyuList.length : 0),
-        results: jyutjyuList,
-        errorMessage: ''
-      })
+          : jyutjyuList.length
+        jyutjyuRefResult.value.set(entryId, {
+          loading: false,
+          q,
+          total: jyutjyuTotal,
+          results: jyutjyuList,
+          errorMessage: ''
+        })
+      } else {
+        jyutjyuRefResult.value.set(entryId, {
+          loading: false,
+          q,
+          total: null,
+          results: [],
+          errorMessage: '查詢 Jyutjyu 時出現問題，請稍後再試。'
+        })
+      }
       jyutjyuRefResult.value = new Map(jyutjyuRefResult.value)
       jyutjyuRefVisible.value.set(entryId, true)
       jyutjyuRefVisible.value = new Map(jyutjyuRefVisible.value)
 
-      const jyutjyuTotal = typeof jyutjyuRes?.total === 'number' ? jyutjyuRes.total : jyutjyuList.length
+      const jyutjyuTotal = jyutjyuSettled.status === 'fulfilled'
+        ? (typeof jyutjyuRes?.total === 'number' ? jyutjyuRes.total : jyutjyuList.length)
+        : 0
       void onReferenceHelperEvent?.({
         entryId: getTrackingEntryId(entry),
         clientEntryKey: entryId,
@@ -421,7 +433,7 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
           sourceProvider: 'internal',
           query: q,
           resultCount: otherDialects.length,
-          suggestedContent: otherDialects.map(item => ({
+          suggestedContent: otherDialects.map((item: OtherDialectEntryRaw) => ({
             id: item.id,
             headword: item.headword?.display,
             dialect: item.dialect?.name,
@@ -447,51 +459,13 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
           metadata: { initiatedBy: 'manual_reference_search' }
         })
       }
-    } catch (e) {
-      duplicateCheckResult.value.set(entryId, { loading: false, entries: [], otherDialects: [] })
-      duplicateCheckResult.value = new Map(duplicateCheckResult.value)
-
-      jyutjyuRefResult.value.set(entryId, {
-        loading: false,
-        q,
-        total: null,
-        results: [],
-        errorMessage: '查詢 Jyutjyu 時出現問題，請稍後再試。'
-      })
-      jyutjyuRefResult.value = new Map(jyutjyuRefResult.value)
+    } finally {
+      referenceSearchLoading.value.set(entryId, false)
+      referenceSearchLoading.value = new Map(referenceSearchLoading.value)
     }
-    referenceSearchLoading.value.set(entryId, false)
-    referenceSearchLoading.value = new Map(referenceSearchLoading.value)
   }
 
   function formatDuplicateEntries(list: OtherDialectEntryRaw[]): FormattedDuplicateEntry[] {
-    if (!list?.length) return []
-    return list.map(e => {
-      const firstDef = e.senses?.[0]?.definition?.trim() || ''
-      const definitionSummary = firstDef
-        ? (firstDef.length <= DEFINITION_SUMMARY_MAX_LEN ? firstDef : firstDef.slice(0, DEFINITION_SUMMARY_MAX_LEN) + '…')
-        : '（無釋義）'
-      const themeParts = [e.theme?.level1, e.theme?.level2, e.theme?.level3].filter(Boolean) as string[]
-      const themeLabel = themeParts.length ? themeParts.join(' → ') : '（未分類）'
-      const senseCount = e.senses?.length ?? 0
-      const metaParts = [e.meta?.pos, e.meta?.register].filter(Boolean) as string[]
-      const metaLabel = metaParts.length ? metaParts.join(' · ') : ''
-      return {
-        id: e.id,
-        headwordDisplay: e.headword?.display || '-',
-        dialectLabel: DIALECT_CODE_TO_NAME[e.dialect?.name || ''] || e.dialect?.name || '-',
-        status: e.status || 'draft',
-        statusLabel: STATUS_LABELS[e.status || 'draft'] || e.status || '-',
-        createdAtLabel: e.createdAt ? new Date(e.createdAt).toLocaleString('zh-HK', { dateStyle: 'short', timeStyle: 'short' }) : '-',
-        definitionSummary,
-        themeLabel,
-        senseCount,
-        metaLabel
-      }
-    })
-  }
-
-  function formatOtherDialectsEntries(list: OtherDialectEntryRaw[]): FormattedDuplicateEntry[] {
     if (!list?.length) return []
     return list.map(e => {
       const firstDef = e.senses?.[0]?.definition?.trim() || ''
@@ -523,7 +497,7 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
   }
 
   function getOtherDialectsFormatted(entryId: string) {
-    return formatOtherDialectsEntries(duplicateCheckResult.value.get(entryId)?.otherDialects || [])
+    return formatDuplicateEntries(duplicateCheckResult.value.get(entryId)?.otherDialects || [])
   }
 
   function getReferenceSearchLoading(entryId: string): boolean {
@@ -589,31 +563,30 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
     if (!source) return
     try {
       const rawSenses = Array.isArray(source?.senses) ? source.senses : []
-      const nextSenses = rawSenses.length
-        ? rawSenses
-          .map((s: any) => {
-            const definition = String(s?.definition || '').trim()
-            if (!definition) return null
-            const rawExamples = Array.isArray(s?.examples) ? s.examples : []
-            const examples = rawExamples
-              .map((ex: any) => {
-                const text = String(ex?.text || '').trim()
-                if (!text) return null
-                return {
-                  text,
-                  jyutping: ex?.jyutping ? String(ex.jyutping) : undefined,
-                  translation: ex?.translation ? String(ex.translation) : undefined
-                }
-              })
-              .filter(Boolean) as any
-            return {
-              definition,
-              label: s?.label ? String(s.label) : undefined,
-              examples: examples.length ? examples : []
-            }
-          })
-          .filter(Boolean)
-        : [{ definition: '', examples: [] }]
+      const parsedSenses = rawSenses
+        .map((s: any) => {
+          const definition = String(s?.definition || '').trim()
+          if (!definition) return null
+          const rawExamples = Array.isArray(s?.examples) ? s.examples : []
+          const examples = rawExamples
+            .map((ex: any) => {
+              const text = String(ex?.text || '').trim()
+              if (!text) return null
+              return {
+                text,
+                jyutping: ex?.jyutping ? String(ex.jyutping) : undefined,
+                translation: ex?.translation ? String(ex.translation) : undefined
+              }
+            })
+            .filter(Boolean) as any
+          return {
+            definition,
+            label: s?.label ? String(s.label) : undefined,
+            examples: examples.length ? examples : []
+          }
+        })
+        .filter(Boolean)
+      const nextSenses = parsedSenses.length > 0 ? parsedSenses : [{ definition: '', examples: [] }]
       targetEntry.senses = deepCopy(nextSenses as any)
       const currentJyutping = targetEntry.phonetic?.jyutping || []
       const sourceJyutping = source?.phonetic?.jyutping
@@ -718,6 +691,37 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
     jyutjyuRefVisible.value = new Map(jyutjyuRefVisible.value)
   }
 
+  function pruneRowHints(activeEntryIds: Set<string>) {
+    const pruneMap = <T>(mapRef: Ref<Map<string, T>>) => {
+      if (mapRef.value.size === 0) return
+      let changed = false
+      const next = new Map<string, T>()
+      mapRef.value.forEach((v, k) => {
+        if (activeEntryIds.has(k)) next.set(k, v)
+        else changed = true
+      })
+      if (changed) mapRef.value = next
+    }
+    pruneMap(jyutdictData)
+    pruneMap(jyutdictLoading)
+    pruneMap(jyutdictSuggested)
+    pruneMap(jyutdictVisible)
+    pruneMap(duplicateCheckResult)
+    pruneMap(referenceSearchLoading)
+    pruneMap(referenceSearchQuery)
+    pruneMap(jyutjyuRefResult)
+    pruneMap(jyutjyuRefVisible)
+    if (jyutdictHandled.value.size > 0) {
+      jyutdictHandled.value = new Set([...jyutdictHandled.value].filter(id => activeEntryIds.has(id)))
+    }
+    if (jyutjyuRefHandled.value.size > 0) {
+      jyutjyuRefHandled.value = new Set([...jyutjyuRefHandled.value].filter(k => {
+        const entryId = k.split('::')[0] || ''
+        return activeEntryIds.has(entryId)
+      }))
+    }
+  }
+
   return {
     jyutdictData,
     jyutdictLoading,
@@ -744,7 +748,6 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
     queryJyutdictForEntry,
     runDuplicateCheck,
     formatDuplicateEntries,
-    formatOtherDialectsEntries,
     getDuplicateCheckEntriesFormatted,
     getOtherDialectsFormatted,
     referenceSearchLoading,
@@ -762,6 +765,7 @@ export function useEntriesRowHints(options: UseEntriesRowHintsOptions) {
     getOtherDialectsRowVisible,
     acceptJyutdict,
     dismissJyutdict,
-    dismissJyutjyuRef
+    dismissJyutjyuRef,
+    pruneRowHints
   }
 }

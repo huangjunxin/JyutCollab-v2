@@ -25,6 +25,13 @@
             <div v-if="sourceLabel" class="text-sm font-medium text-gray-900 dark:text-white mb-3 p-2 bg-gray-50 dark:bg-gray-800 rounded">
               來源：{{ sourceLabel }}
             </div>
+            <UInput
+              v-model="searchQuery"
+              size="sm"
+              icon="i-heroicons-magnifying-glass"
+              placeholder="搜尋詞語組（詞頭或粵拼）..."
+              class="w-full"
+            />
           </div>
 
           <div v-if="loading" class="flex items-center justify-center py-8">
@@ -61,7 +68,7 @@
                     variant="outline"
                     color="neutral"
                   >
-                    {{ dialect }}
+                    {{ getDialectLabel(dialect) || dialect }}
                   </UBadge>
                 </div>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">
@@ -111,6 +118,8 @@
 </template>
 
 <script setup lang="ts">
+import { getDialectLabel } from '~/utils/dialects'
+
 interface LexemeGroup {
   lexemeId: string
   headwordDisplay: string
@@ -123,9 +132,11 @@ const props = withDefaults(defineProps<{
   sourceLexemeId: string | null
   sourceLabel?: string
   isGroupMerge?: boolean
+  merging?: boolean
 }>(), {
   sourceLabel: '',
-  isGroupMerge: false
+  isGroupMerge: false,
+  merging: false
 })
 
 const emit = defineEmits<{
@@ -137,20 +148,27 @@ const loading = ref(false)
 const errorMessage = ref('')
 const availableGroups = ref<LexemeGroup[]>([])
 const selectedLexemeId = ref<string | null>(null)
-const merging = ref(false)
+const searchQuery = ref('')
+let activeRequestId = 0
+let searchTimer: ReturnType<typeof setTimeout> | null = null
 
 async function fetchAvailableGroups() {
   if (!props.open) return
+  const reqId = ++activeRequestId
   loading.value = true
   errorMessage.value = ''
   try {
+    const queryParams: Record<string, string | number> = {
+      page: 1,
+      perPage: 100,
+      groupBy: 'lexeme'
+    }
+    const q = searchQuery.value.trim()
+    if (q) queryParams.query = q
     const response = await $fetch<{ data: any[]; total: number; grouped?: boolean }>('/api/entries', {
-      query: {
-        page: 1,
-        perPage: 100,
-        groupBy: 'lexeme'
-      }
+      query: queryParams
     })
+    if (reqId !== activeRequestId) return
     if (response.grouped && Array.isArray(response.data)) {
       availableGroups.value = response.data
         .filter((g: any) => {
@@ -160,12 +178,12 @@ async function fetchAvailableGroups() {
           if (props.sourceLexemeId && key === props.sourceLexemeId) return false
           return true
         })
-        .map((g: any) => ({
-          lexemeId: g.headwordNormalized || '',
-          headwordDisplay: g.headwordDisplay || '—',
+        .map((g: any): LexemeGroup => ({
+          lexemeId: String(g.headwordNormalized || ''),
+          headwordDisplay: String(g.headwordDisplay || '—'),
           entryCount: Array.isArray(g.entries) ? g.entries.length : 0,
           dialects: Array.isArray(g.entries)
-            ? [...new Set(g.entries.map((e: any) => e.dialect?.name || '').filter(Boolean))]
+            ? [...new Set<string>(g.entries.map((e: any) => String(e.dialect?.name || '')).filter(Boolean))]
             : []
         }))
         .sort((a, b) => b.entryCount - a.entryCount)
@@ -173,33 +191,34 @@ async function fetchAvailableGroups() {
       availableGroups.value = []
     }
   } catch (e: any) {
+    if (reqId !== activeRequestId) return
     errorMessage.value = e?.data?.message || e?.message || '獲取詞語組列表失敗'
     availableGroups.value = []
   } finally {
-    loading.value = false
+    if (reqId === activeRequestId) {
+      loading.value = false
+    }
   }
 }
 
-async function handleMerge() {
-  // 允許 sourceLexemeId 為 null（entry 沒有 lexemeId 時也可以加入其他組）
-  if (!selectedLexemeId.value) return
-  merging.value = true
+function handleMerge() {
+  if (!selectedLexemeId.value || props.merging) return
   errorMessage.value = ''
-  try {
-    emit('merged', selectedLexemeId.value)
-    emit('update:open', false)
-  } catch (e: any) {
-    errorMessage.value = e?.data?.message || e?.message || '操作失敗'
-  } finally {
-    merging.value = false
-  }
+  emit('merged', selectedLexemeId.value)
 }
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  () => [props.open, props.sourceLexemeId] as const,
+  ([isOpen]) => {
     if (!isOpen) {
+      activeRequestId++
+      if (searchTimer) {
+        clearTimeout(searchTimer)
+        searchTimer = null
+      }
+      loading.value = false
       selectedLexemeId.value = null
+      searchQuery.value = ''
       errorMessage.value = ''
       return
     }
@@ -207,10 +226,18 @@ watch(
   }
 )
 
-watch(
-  () => props.sourceLexemeId,
-  () => {
-    if (props.open) fetchAvailableGroups()
+watch(searchQuery, () => {
+  if (!props.open) return
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    fetchAvailableGroups()
+  }, 250)
+})
+
+onUnmounted(() => {
+  if (searchTimer) {
+    clearTimeout(searchTimer)
+    searchTimer = null
   }
-)
+})
 </script>

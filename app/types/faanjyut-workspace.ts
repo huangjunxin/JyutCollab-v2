@@ -30,6 +30,7 @@ export interface WorkspaceRow {
   id: string
   sourceKey?: string
   definitionRaw?: string
+  publicationStatus?: string
   representativeChar?: { raw?: string; display?: string }
   cells: Record<string, WorkspaceCell>
 }
@@ -58,6 +59,7 @@ export interface WorkspacePresence {
   displayName?: string
   selected?: CellAddress | null
   editing?: CellAddress | null
+  expiresAt?: string
 }
 export interface CellDraft extends CellAddress {
   value: string
@@ -66,4 +68,11 @@ export interface CellDraft extends CellAddress {
   updatedAt: number
   error?: string
   mutationId?: string
+}
+export type EditSession = CellDraft & { token: string; expiresAt: string }
+export type CellLease = CellAddress & {
+  userId: string
+  sessionId: string
+  name?: string
+  expiresAt: string
 }

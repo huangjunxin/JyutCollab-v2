@@ -62,8 +62,7 @@
                     :items="LANGUAGE_OPTIONS"
                     value-key="value"
                     size="sm"
-                    searchable
-                    searchable-placeholder="搜尋語言..."
+                    :search-input="{ placeholder: '搜尋語言...' }"
                   />
                   <p v-if="editDraft.languageCode && !LANGUAGE_OPTIONS.some(o => o.value === editDraft.languageCode)" class="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
                     已使用自定義代碼：{{ editDraft.languageCode }}
@@ -143,25 +142,47 @@
                   </div>
 
                   <div class="flex items-center gap-1 flex-shrink-0">
-                    <UButton
-                      v-if="canEdit"
-                      size="xs"
-                      color="neutral"
-                      variant="ghost"
-                      icon="i-heroicons-pencil-square"
-                      title="編輯"
-                      @click="startEdit(row)"
-                    />
-                    <UButton
-                      v-if="canEdit"
-                      size="xs"
-                      color="error"
-                      variant="ghost"
-                      icon="i-heroicons-trash"
-                      title="刪除"
-                      :loading="deletingId === row.id"
-                      @click="removeRow(row)"
-                    />
+                    <template v-if="pendingDeleteId === row.id">
+                      <UButton
+                        size="xs"
+                        color="error"
+                        variant="solid"
+                        :loading="deletingId === row.id"
+                        @click="confirmRemoveRow(row)"
+                      >
+                        確認刪除
+                      </UButton>
+                      <UButton
+                        size="xs"
+                        color="neutral"
+                        variant="ghost"
+                        :disabled="deletingId === row.id"
+                        @click="() => { pendingDeleteId = null }"
+                      >
+                        取消
+                      </UButton>
+                    </template>
+                    <template v-else>
+                      <UButton
+                        v-if="canEdit"
+                        size="xs"
+                        color="neutral"
+                        variant="ghost"
+                        icon="i-heroicons-pencil-square"
+                        title="編輯"
+                        @click="startEdit(row)"
+                      />
+                      <UButton
+                        v-if="canEdit"
+                        size="xs"
+                        color="error"
+                        variant="ghost"
+                        icon="i-heroicons-trash"
+                        title="刪除"
+                        :loading="deletingId === row.id"
+                        @click="() => { pendingDeleteId = row.id }"
+                      />
+                    </template>
                   </div>
                 </div>
 
@@ -175,8 +196,7 @@
                         :items="LANGUAGE_OPTIONS"
                         value-key="value"
                         size="sm"
-                        searchable
-                        searchable-placeholder="搜尋語言..."
+                        :search-input="{ placeholder: '搜尋語言...' }"
                       />
                       <p v-if="editDraft.languageCode && !LANGUAGE_OPTIONS.some(o => o.value === editDraft.languageCode)" class="mt-1 text-[11px] text-amber-700 dark:text-amber-300">
                         已使用自定義代碼：{{ editDraft.languageCode }}
@@ -285,13 +305,16 @@ const LANGUAGE_OPTIONS = [
   { value: 'tai', label: '台語／泰語系（泛用）' }
 ]
 
-const SOURCE_TYPE_OPTIONS = [
-  { value: undefined, label: '—' },
+const SOURCE_TYPE_NONE = '__none__'
+type SourceTypeOptionValue = SourceType | typeof SOURCE_TYPE_NONE
+
+const SOURCE_TYPE_OPTIONS: Array<{ value: SourceTypeOptionValue; label: string }> = [
+  { value: SOURCE_TYPE_NONE, label: '—' },
   { value: 'fieldwork', label: '田野' },
   { value: 'dictionary', label: '詞典' },
   { value: 'literature', label: '文獻' },
   { value: 'corpus', label: '語料' }
-] as Array<{ value: SourceType | undefined; label: string }>
+]
 
 const loading = ref(false)
 const errorMessage = ref('')
@@ -301,9 +324,11 @@ const editingId = ref<string | null>(null)
 const savingNew = ref(false)
 const savingEdit = ref(false)
 const deletingId = ref<string | null>(null)
+const pendingDeleteId = ref<string | null>(null)
+let activeRequestId = 0
 const { logReferenceHelperEvent } = useReferenceHelperTracking()
 
-const editDraft = reactive<Partial<ExternalEtymonDto>>({})
+const editDraft = reactive<Omit<Partial<ExternalEtymonDto>, 'sourceType'> & { sourceType?: SourceTypeOptionValue }>({})
 
 function languageLabel(code: string) {
   return LANGUAGE_OPTIONS.find(o => o.value === code)?.label || code
@@ -316,33 +341,45 @@ function resetDraft() {
   editDraft.dialectName = ''
   editDraft.phonetic = ''
   editDraft.gloss = ''
-  editDraft.sourceType = undefined
+  editDraft.sourceType = SOURCE_TYPE_NONE
   editDraft.sourceDetail = ''
   editDraft.note = ''
 }
 
+function normalizeSourceType(value: SourceTypeOptionValue | undefined): SourceType | undefined {
+  if (!value || value === SOURCE_TYPE_NONE) return undefined
+  return value
+}
+
 async function fetchList() {
   if (!props.lexemeId) return
+  const reqId = ++activeRequestId
   loading.value = true
   errorMessage.value = ''
   try {
     const res = await $fetch<{ success: boolean; data: ExternalEtymonDto[] }>(`/api/lexemes/${props.lexemeId}/external-etymons`)
+    if (reqId !== activeRequestId) return
     items.value = Array.isArray(res?.data) ? res.data : []
   } catch (e: any) {
+    if (reqId !== activeRequestId) return
     errorMessage.value = e?.data?.message || e?.message || '獲取域外方音失敗'
     items.value = []
   } finally {
-    loading.value = false
+    if (reqId === activeRequestId) {
+      loading.value = false
+    }
   }
 }
 
 async function addNew() {
   if (!props.lexemeId) return
+  pendingDeleteId.value = null
   resetDraft()
   editingId.value = '__new__'
 }
 
 function startEdit(row: ExternalEtymonDto) {
+  pendingDeleteId.value = null
   editingId.value = row.id
   resetDraft()
   Object.assign(editDraft, {
@@ -351,7 +388,7 @@ function startEdit(row: ExternalEtymonDto) {
     scriptForm: row.scriptForm,
     phonetic: row.phonetic || '',
     gloss: row.gloss || '',
-    sourceType: row.sourceType,
+    sourceType: row.sourceType ?? SOURCE_TYPE_NONE,
     sourceDetail: row.sourceDetail || '',
     note: row.note || ''
   })
@@ -376,21 +413,22 @@ async function saveEdit() {
 
   savingEdit.value = true
   errorMessage.value = ''
+  const payload = {
+    languageCode,
+    dialectName: (editDraft.dialectName || '').trim() || undefined,
+    scriptForm,
+    phonetic: (editDraft.phonetic || '').trim() || undefined,
+    gloss: (editDraft.gloss || '').trim() || undefined,
+    sourceType: normalizeSourceType(editDraft.sourceType),
+    sourceDetail: (editDraft.sourceDetail || '').trim() || undefined,
+    note: (editDraft.note || '').trim() || undefined
+  }
   try {
     if (isNew) {
       savingNew.value = true
       const res = await $fetch<{ success: boolean; data: ExternalEtymonDto }>(`/api/lexemes/${props.lexemeId}/external-etymons`, {
         method: 'POST',
-        body: {
-          languageCode,
-          dialectName: (editDraft.dialectName || '').trim() || undefined,
-          scriptForm,
-          phonetic: (editDraft.phonetic || '').trim() || undefined,
-          gloss: (editDraft.gloss || '').trim() || undefined,
-          sourceType: editDraft.sourceType || undefined,
-          sourceDetail: (editDraft.sourceDetail || '').trim() || undefined,
-          note: (editDraft.note || '').trim() || undefined
-        }
+        body: payload
       })
       if (res?.data) {
         items.value = [res.data, ...items.value]
@@ -413,16 +451,7 @@ async function saveEdit() {
       if (!id) return
       const res = await $fetch<{ success: boolean; data: ExternalEtymonDto }>(`/api/external-etymons/${id}`, {
         method: 'PUT',
-        body: {
-          languageCode,
-          dialectName: (editDraft.dialectName || '').trim() || undefined,
-          scriptForm,
-          phonetic: (editDraft.phonetic || '').trim() || undefined,
-          gloss: (editDraft.gloss || '').trim() || undefined,
-          sourceType: editDraft.sourceType || undefined,
-          sourceDetail: (editDraft.sourceDetail || '').trim() || undefined,
-          note: (editDraft.note || '').trim() || undefined
-        }
+        body: payload
       })
       const next = items.value.map((r) => (r.id === id ? (res.data || r) : r))
       items.value = next
@@ -450,14 +479,14 @@ async function saveEdit() {
   }
 }
 
-async function removeRow(row: ExternalEtymonDto) {
+async function confirmRemoveRow(row: ExternalEtymonDto) {
   if (!props.canEdit) return
-  if (!confirm(`確定要刪除「${languageLabel(row.languageCode)}：${row.scriptForm}」嗎？`)) return
   deletingId.value = row.id
   errorMessage.value = ''
   try {
     await $fetch(`/api/external-etymons/${row.id}`, { method: 'DELETE' })
     items.value = items.value.filter((r) => r.id !== row.id)
+    pendingDeleteId.value = null
     void logReferenceHelperEvent({
       lexemeId: props.lexemeId || undefined,
       helperType: 'external_etymon',
@@ -481,22 +510,18 @@ async function removeRow(row: ExternalEtymonDto) {
 }
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  () => [props.open, props.lexemeId] as const,
+  ([isOpen, id]) => {
     if (!isOpen) {
+      activeRequestId++
+      loading.value = false
       errorMessage.value = ''
       items.value = []
+      pendingDeleteId.value = null
       cancelEdit()
       return
     }
-    fetchList()
-  }
-)
-
-watch(
-  () => props.lexemeId,
-  (id) => {
-    if (props.open && id) fetchList()
+    if (id) fetchList()
   }
 )
 

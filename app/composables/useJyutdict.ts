@@ -42,37 +42,59 @@ const DIALECT_TO_CITY_MAP: Record<string, string[]> = {
   '防城港': ['防城港']
 }
 
-// 全局緩存列定義
+const CHAR_CACHE_LIMIT = 500
 let cachedColumns: JyutdictColumn[] | null = null
+let columnsPromise: Promise<JyutdictColumn[]> | null = null
+const charDataCache = new Map<string, CharPronunciationData>()
+
+function locationMatchesCity(location: string, targetCities: string[]): boolean {
+  const loc = (location || '').trim()
+  if (!loc) return false
+  const locPrefix = loc.split('(')[0]?.trim() || ''
+  return targetCities.some(
+    (city) => loc.includes(city) || (locPrefix.length > 0 && city.includes(locPrefix))
+  )
+}
 
 /**
- * 獲取泛粵字表的列定義
+ * 獲取泛粵字表的列定義（併發去重，僅在非空時寫入緩存）
  */
 async function fetchColumns(): Promise<JyutdictColumn[]> {
-  if (cachedColumns) {
+  if (cachedColumns && cachedColumns.length > 0) {
     return cachedColumns
+  }
+  if (columnsPromise) {
+    return columnsPromise
   }
 
-  try {
-    const response = await fetch('/api/jyutdict/sheet?header')
-    if (!response.ok) {
-      throw new Error('Failed to fetch columns')
+  columnsPromise = (async () => {
+    try {
+      const response = await fetch('/api/jyutdict/sheet?header')
+      if (!response.ok) {
+        throw new Error('Failed to fetch columns')
+      }
+      const data: JyutdictHeaderResponse = await response.json()
+      const cols = Array.isArray(data.__valid_options) ? data.__valid_options : []
+      if (cols.length > 0) {
+        cachedColumns = cols
+      }
+      return cols
+    } catch (error) {
+      console.error('Failed to fetch jyutdict columns:', error)
+      return []
+    } finally {
+      columnsPromise = null
     }
-    const data: JyutdictHeaderResponse = await response.json()
-    cachedColumns = data.__valid_options || []
-    return cachedColumns
-  } catch (error) {
-    console.error('Failed to fetch jyutdict columns:', error)
-    return []
-  }
+  })()
+
+  return columnsPromise
 }
 
 /**
  * 從通用字表數據中提取發音
  */
 function extractFromGeneralData(
-  charData: JyutdictGeneralCharacter,
-  targetCities: string[]
+  charData: JyutdictGeneralCharacter
 ): ExtractedPronunciation[] {
   const results: ExtractedPronunciation[] = []
 
@@ -90,7 +112,6 @@ function extractFromGeneralData(
         ? `${region.市}(${region.管區})`
         : region.市 || ''
 
-      // 構建粵拼（優先使用粵拼字段，否則拼接聲母韻核韻尾聲調）
       let jyutping = region.粵拼 || ''
       if (!jyutping) {
         jyutping = [
@@ -137,7 +158,6 @@ function extractFromSheetData(
     (entry) => entry && typeof entry === 'object' && entry.id
   )
 
-  // 構建列映射
   const columnMap = new Map<string, JyutdictColumn>()
   for (const col of columns) {
     columnMap.set(col.col, col)
@@ -146,13 +166,12 @@ function extractFromSheetData(
   return dataEntries.map((entry) => {
     const pronunciations: ExtractedPronunciation[] = []
 
-    // 遍歷所有方言點列
     for (const [key, value] of Object.entries(entry)) {
       const column = columnMap.get(key)
       if (!column || column.is_city !== 1) continue
 
       const val = typeof value === 'string' ? value.trim() : ''
-      if (!val || val === '' || val === '_') continue
+      if (!val || val === '_') continue
 
       const locationName = column.sub
         ? `${column.city}(${column.sub})`
@@ -175,89 +194,92 @@ function extractFromSheetData(
   })
 }
 
-/**
- * 根據目標城市過濾發音
- */
-function filterByDialect(
-  pronunciations: ExtractedPronunciation[],
-  targetCities: string[]
-): ExtractedPronunciation[] {
-  if (targetCities.length === 0) {
-    return pronunciations
+async function fetchSingleCharData(
+  char: string,
+  columns: JyutdictColumn[],
+  signal?: AbortSignal
+): Promise<CharPronunciationData> {
+  const cached = charDataCache.get(char)
+  if (cached) return cached
+
+  const charData: CharPronunciationData = {
+    char,
+    generalPronunciations: [],
+    sheetEntries: []
   }
 
-  return pronunciations.filter((p) =>
-    targetCities.some(
-      (city) =>
-        p.location.includes(city) ||
-        city.includes(p.location.split('(')[0] || '')
-    )
-  )
+  const [generalRes, sheetRes] = await Promise.allSettled([
+    fetch(`/api/jyutdict/general?query=${encodeURIComponent(char)}`, { signal }),
+    fetch(`/api/jyutdict/sheet?query=${encodeURIComponent(char)}`, { signal })
+  ])
+
+  if (signal?.aborted) {
+    throw new DOMException('Aborted', 'AbortError')
+  }
+
+  if (generalRes.status === 'fulfilled' && generalRes.value.ok) {
+    try {
+      const generalData: JyutdictGeneralCharacter[] = await generalRes.value.json()
+      const first = generalData?.[0]
+      if (first) {
+        charData.generalPronunciations = extractFromGeneralData(first)
+      }
+    } catch (error) {
+      console.warn(`Failed to parse general data for character: ${char}`, error)
+    }
+  }
+
+  if (sheetRes.status === 'fulfilled' && sheetRes.value.ok) {
+    try {
+      const sheetData: JyutdictSheetEntry[] = await sheetRes.value.json()
+      if (Array.isArray(sheetData) && sheetData.length > 0) {
+        charData.sheetEntries = extractFromSheetData(sheetData, columns, char)
+      }
+    } catch (error) {
+      console.warn(`Failed to parse sheet data for character: ${char}`, error)
+    }
+  }
+
+  if (charData.generalPronunciations.length > 0 || charData.sheetEntries.length > 0) {
+    if (charDataCache.size >= CHAR_CACHE_LIMIT) {
+      const oldest = charDataCache.keys().next().value
+      if (oldest !== undefined) charDataCache.delete(oldest)
+    }
+    charDataCache.set(char, charData)
+  }
+
+  return charData
 }
 
 /**
- * 查詢泛粵典並返回發音建議數據
+ * 查詢泛粵典並返回發音建議數據（過濾非漢字與 □，支援單字緩存與 AbortSignal）
  */
 export async function queryJyutdict(
   headword: string,
-  dialectName: string
+  dialectName: string,
+  signal?: AbortSignal
 ): Promise<CharPronunciationData[]> {
   if (!headword || !dialectName) {
     return []
   }
 
-  const targetCities = DIALECT_TO_CITY_MAP[dialectName] || [dialectName]
-  const results: CharPronunciationData[] = []
+  const hanChars = Array.from(headword).filter(ch => ch !== '□' && /\p{Script=Han}/u.test(ch))
+  if (hanChars.length === 0) return []
 
-  // 獲取列定義
   const columns = await fetchColumns()
+  if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
 
-  // 逐字查詢
-  for (const char of headword) {
-    const charData: CharPronunciationData = {
-      char,
-      generalPronunciations: [],
-      sheetEntries: []
-    }
+  const uniqueChars = [...new Set(hanChars)]
+  const charMap = new Map<string, CharPronunciationData>()
 
-    try {
-      // 查詢通用字表
-      const generalResponse = await fetch(
-        `/api/jyutdict/general?query=${encodeURIComponent(char)}`
-      )
-      if (generalResponse.ok) {
-        const generalData: JyutdictGeneralCharacter[] = await generalResponse.json()
-        if (generalData && generalData.length > 0) {
-          const allPronunciations = extractFromGeneralData(
-            generalData[0],
-            targetCities
-          )
-          charData.generalPronunciations = allPronunciations
-        }
-      }
-    } catch (error) {
-      console.warn(`Failed to fetch general data for character: ${char}`, error)
-    }
+  await Promise.all(
+    uniqueChars.map(async (char) => {
+      const data = await fetchSingleCharData(char, columns, signal)
+      charMap.set(char, data)
+    })
+  )
 
-    try {
-      // 查詢泛粵字表
-      const sheetResponse = await fetch(
-        `/api/jyutdict/sheet?query=${encodeURIComponent(char)}`
-      )
-      if (sheetResponse.ok) {
-        const sheetData: JyutdictSheetEntry[] = await sheetResponse.json()
-        if (sheetData && sheetData.length > 0) {
-          charData.sheetEntries = extractFromSheetData(sheetData, columns, char)
-        }
-      }
-    } catch (error) {
-      console.warn(`Failed to fetch sheet data for character: ${char}`, error)
-    }
-
-    results.push(charData)
-  }
-
-  return results
+  return hanChars.map(char => charMap.get(char) ?? { char, generalPronunciations: [], sheetEntries: [] })
 }
 
 /**
@@ -273,36 +295,23 @@ export function getSuggestedPronunciation(
   for (const data of charData) {
     let found = false
 
-    // 優先從通用字表找匹配方言的發音
     for (const p of data.generalPronunciations) {
-      const matches = targetCities.some(
-        (city) =>
-          p.location.includes(city) ||
-          city.includes(p.location.split('(')[0] || '')
-      )
-      if (matches && p.jyutping) {
+      if (p.jyutping && locationMatchesCity(p.location, targetCities)) {
         pronunciations.push(p.jyutping)
         found = true
         break
       }
     }
 
-    // 如果通用字表沒找到，嘗試泛粵字表
     if (!found && data.sheetEntries.length > 0) {
-      // 優先使用綜合音
-      if (data.sheetEntries[0].summary) {
-        pronunciations.push(data.sheetEntries[0].summary)
+      const firstSheet = data.sheetEntries[0]
+      if (firstSheet?.summary) {
+        pronunciations.push(firstSheet.summary)
         found = true
       } else {
-        // 否則找匹配方言的發音
         for (const entry of data.sheetEntries) {
           for (const p of entry.pronunciations) {
-            const matches = targetCities.some(
-              (city) =>
-                p.location.includes(city) ||
-                city.includes(p.location.split('(')[0] || '')
-            )
-            if (matches && p.jyutping) {
+            if (p.jyutping && locationMatchesCity(p.location, targetCities)) {
               pronunciations.push(p.jyutping)
               found = true
               break
@@ -313,17 +322,16 @@ export function getSuggestedPronunciation(
       }
     }
 
-    // 如果都沒找到，嘗試取第一個可用的發音
     if (!found) {
-      if (data.generalPronunciations.length > 0) {
-        pronunciations.push(data.generalPronunciations[0].jyutping)
-      } else if (data.sheetEntries.length > 0 && data.sheetEntries[0].summary) {
-        pronunciations.push(data.sheetEntries[0].summary)
-      } else if (
-        data.sheetEntries.length > 0 &&
-        data.sheetEntries[0].pronunciations.length > 0
-      ) {
-        pronunciations.push(data.sheetEntries[0].pronunciations[0].jyutping)
+      const firstGeneral = data.generalPronunciations[0]
+      const firstSheet = data.sheetEntries[0]
+      const firstSheetPron = firstSheet?.pronunciations[0]
+      if (firstGeneral?.jyutping) {
+        pronunciations.push(firstGeneral.jyutping)
+      } else if (firstSheet?.summary) {
+        pronunciations.push(firstSheet.summary)
+      } else if (firstSheetPron?.jyutping) {
+        pronunciations.push(firstSheetPron.jyutping)
       }
     }
   }
@@ -339,9 +347,6 @@ export function useJyutdict() {
   const isLoading = ref(false)
   const error = ref<string | null>(null)
 
-  /**
-   * 查詢發音數據
-   */
   async function query(headword: string, dialectName: string) {
     if (!headword || !dialectName) {
       charData.value = []
@@ -361,16 +366,10 @@ export function useJyutdict() {
     }
   }
 
-  /**
-   * 獲取建議發音
-   */
   function getSuggestion(dialectName: string): string {
     return getSuggestedPronunciation(charData.value, dialectName)
   }
 
-  /**
-   * 清空數據
-   */
   function clear() {
     charData.value = []
     error.value = null

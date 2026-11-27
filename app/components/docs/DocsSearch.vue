@@ -46,10 +46,7 @@ function loadNormalizer(): Promise<(text: string) => string> {
     return Promise.resolve((value: string) => value.toLowerCase())
   }
   if (!normalizeConverterPromise) {
-    normalizeConverterPromise = (
-      // @ts-expect-error opencc-js lacks bundled TypeScript declarations
-      import('opencc-js')
-    )
+    normalizeConverterPromise = import('opencc-js')
       .then((OpenCC: any) => {
         const cn2hk = OpenCC.Converter({ from: 'cn', to: 'hk' })
         const t2hk = OpenCC.Converter({ from: 't', to: 'hk' })

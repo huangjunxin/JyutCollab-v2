@@ -1,17 +1,41 @@
 <template>
-  <UModal :open="open" @update:open="close">
+  <UModal :open="open" title="編輯列標題" @update:open="close">
     <template #content>
       <div class="dialog">
         <h2>編輯列標題</h2>
-        <label
-          >主標題<input v-model.trim="label" class="field" maxlength="100"
-        /></label>
-        <label
-          >副標題<input v-model.trim="shortLabel" class="field" maxlength="100"
-        /></label>
+        <label>
+          主標題
+          <input v-model.trim="label" class="field" maxlength="100" />
+        </label>
+        <label>
+          副標題
+          <input v-model.trim="shortLabel" class="field" maxlength="100" />
+        </label>
         <div class="colors">
-          <label>背景色<input v-model="color" type="color" /></label>
-          <label>文字色<input v-model="textColor" type="color" /></label>
+          <div class="color-group">
+            <label class="color-toggle">
+              <input v-model="customBg" type="checkbox" /> 自訂背景色
+            </label>
+            <input
+              v-if="customBg"
+              v-model="color"
+              type="color"
+              aria-label="背景色"
+            />
+            <span v-else class="muted">隨主題預設</span>
+          </div>
+          <div class="color-group">
+            <label class="color-toggle">
+              <input v-model="customFg" type="checkbox" /> 自訂文字色
+            </label>
+            <input
+              v-if="customFg"
+              v-model="textColor"
+              type="color"
+              aria-label="文字色"
+            />
+            <span v-else class="muted">隨主題預設</span>
+          </div>
         </div>
         <p v-if="error" class="error">{{ error }}</p>
         <div class="actions">
@@ -20,44 +44,63 @@
             variant="soft"
             :disabled="saving"
             @click="close(false)"
-            >取消</UButton
-          ><UButton :loading="saving" :disabled="!label" @click="save"
-            >儲存</UButton
-          >
+          >取消</UButton>
+          <UButton :loading="saving" :disabled="!label" @click="save">
+            儲存
+          </UButton>
         </div>
       </div>
     </template>
   </UModal>
 </template>
+
 <script setup lang="ts">
 import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
+import { extractFaanJyutError } from '~/utils/faanjyutFormat'
+
 const props = defineProps<{ open: boolean; column: WorkspaceColumn | null }>()
 const emit = defineEmits<{ 'update:open': [boolean]; saved: [] }>()
+
 const label = ref('')
 const shortLabel = ref('')
+const customBg = ref(false)
+const customFg = ref(false)
 const color = ref('#ffffff')
 const textColor = ref('#1e293b')
 const error = ref('')
 const saving = ref(false)
+
 function close(value: boolean) {
   if (!saving.value) emit('update:open', value)
 }
+
+function parseHexColor(value: string | undefined): string | null {
+  const hex = value?.trim().replace(/^#/, '')
+  if (!hex) return null
+  if (/^[\da-f]{6}$/i.test(hex)) return `#${hex}`
+  if (/^[\da-f]{3}$/i.test(hex)) {
+    return `#${hex[0]}${hex[0]}${hex[1]}${hex[1]}${hex[2]}${hex[2]}`
+  }
+  return null
+}
+
 watch(
   () => [props.open, props.column] as const,
   ([open, column]) => {
     if (!open || !column) return
     label.value = column.label
     shortLabel.value = column.shortLabel ?? ''
-    color.value = normalizeColor(column.style?.color, '#ffffff')
-    textColor.value = normalizeColor(column.style?.defaultTextColor, '#1e293b')
+    const parsedBg = parseHexColor(column.style?.color)
+    const parsedFg = parseHexColor(column.style?.defaultTextColor)
+    customBg.value = parsedBg !== null
+    customFg.value = parsedFg !== null
+    color.value = parsedBg ?? '#ffffff'
+    textColor.value = parsedFg ?? '#1e293b'
     error.value = ''
   },
   { immediate: true },
 )
-function normalizeColor(value: string | undefined, fallback: string) {
-  const hex = value?.replace(/^#/, '')
-  return hex && /^[\da-f]{6}$/i.test(hex) ? `#${hex}` : fallback
-}
+
 async function save() {
   if (!props.column || !label.value) return
   saving.value = true
@@ -71,20 +114,24 @@ async function save() {
             id: props.column.id,
             label: label.value,
             shortLabel: shortLabel.value,
-            style: { color: color.value, defaultTextColor: textColor.value },
+            style: {
+              color: customBg.value ? color.value : '',
+              defaultTextColor: customFg.value ? textColor.value : '',
+            },
           },
         ],
       },
     })
     emit('saved')
     emit('update:open', false)
-  } catch (e: any) {
-    error.value = e?.data?.message || e?.message || '儲存失敗'
+  } catch (e: unknown) {
+    error.value = extractFaanJyutError(e, '儲存失敗')
   } finally {
     saving.value = false
   }
 }
 </script>
+
 <style scoped>
 .dialog {
   padding: 1.25rem;
@@ -108,16 +155,37 @@ async function save() {
   background: transparent;
   color: inherit;
 }
+.field:focus-visible {
+  outline: 2px solid var(--jc-accent);
+  outline-offset: 1px;
+}
 .colors,
 .actions {
   display: flex;
   gap: 1rem;
 }
+.color-group {
+  display: grid;
+  gap: 0.35rem;
+  align-content: start;
+}
+.color-toggle {
+  display: flex !important;
+  align-items: center;
+  gap: 0.4rem;
+}
+.muted {
+  color: var(--ui-text-muted);
+  font-size: 0.8rem;
+}
 .actions {
   justify-content: flex-end;
 }
 .error {
-  color: var(--ui-error);
+  color: #dc2626;
   font-size: 0.85rem;
+}
+:global(.dark) .error {
+  color: #f87171;
 }
 </style>

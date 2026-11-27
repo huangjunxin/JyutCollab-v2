@@ -39,7 +39,7 @@
       :search-results="morphemeSearchResults"
       :search-loading="morphemeSearchLoading"
       @back="closeMorphemePage"
-      @remove-morpheme-ref="(idx) => $emit('remove-morpheme-ref', activeEntry, idx)"
+      @remove-morpheme-ref="(idx) => activeEntry && $emit('remove-morpheme-ref', activeEntry, idx)"
       @open-unlinked-form="activeEntry && $emit('open-unlinked-form', activeEntry)"
       @confirm-unlinked-morpheme="activeEntry && $emit('confirm-unlinked-morpheme', activeEntry)"
       @add-morpheme-ref="(item) => $emit('add-morpheme-ref', item.id, item)"
@@ -63,6 +63,7 @@
       :dialect-options="dialectOptions"
       :status-options="statusOptions"
       :can-change-status="canChangeStatus"
+      :can-edit-external-etymons="canEditExternalEtymons"
       :read-only="!canEditEntry(activeEntry)"
       :is-saving="isEntrySaving(activeEntry)"
       :theme-ai-suggestion="themeAISuggestionForActive"
@@ -169,7 +170,7 @@
               :color="controlsExpanded || hasActiveMobileControls ? 'primary' : 'neutral'"
               size="xs"
               :aria-label="controlsExpanded ? '隱藏搜尋篩選' : '顯示搜尋篩選'"
-              @click="controlsExpanded = !controlsExpanded"
+              @click="() => { controlsExpanded = !controlsExpanded }"
             />
             <UButton
               icon="i-heroicons-cog-6-tooth"
@@ -192,6 +193,18 @@
         </div>
       </div>
 
+      <div v-if="sharedViewBanner" class="flex-shrink-0 px-3 pt-2">
+        <EntriesSharedViewBanner
+          :kind="sharedViewBanner.kind"
+          :view-name="sharedViewBanner.viewName"
+          :creator-name="sharedViewBanner.creatorName"
+          :reason="sharedViewBanner.reason"
+          @apply="$emit('apply-shared-view')"
+          @save-as-own="$emit('save-shared-view-as-own')"
+          @close="$emit('close-shared-view-banner')"
+        />
+      </div>
+
       <div
         v-if="controlsExpanded || hasActiveMobileControls"
         class="flex-shrink-0 px-3 py-2 border-b border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] bg-gray-50 dark:bg-slate-900"
@@ -203,7 +216,7 @@
           size="sm"
           class="w-full"
           :ui="{ base: 'bg-white dark:bg-slate-800' }"
-          @keyup.enter="$emit('search', localSearchQuery)"
+          @keyup.enter="handleSearchEnter"
         >
           <template #trailing>
             <UButton
@@ -254,11 +267,20 @@
       </div>
 
       <!-- Empty state -->
-      <div v-else-if="isEmpty" class="flex-1 flex flex-col items-center justify-center px-4">
-        <UIcon name="i-heroicons-table-cells" class="w-12 h-12 text-gray-400 mb-3" />
+      <div v-else-if="isEmpty" class="flex-1 flex flex-col items-center justify-center px-4 gap-3">
+        <UIcon name="i-heroicons-table-cells" class="w-12 h-12 text-gray-400" />
         <p class="text-sm text-gray-500 dark:text-gray-400 text-center">
-          {{ searchQuery ? '沒有找到匹配的詞條' : '暫無詞條' }}
+          {{ advancedEmptyStateActive ? '目前進階篩選條件下沒有符合的詞條' : (searchQuery ? '沒有找到匹配的詞條' : '暫無詞條') }}
         </p>
+        <UButton
+          v-if="advancedEmptyStateActive"
+          size="xs"
+          color="primary"
+          variant="soft"
+          @click="$emit('clear-advanced-filters')"
+        >
+          清除進階篩選
+        </UButton>
       </div>
 
       <!-- Batch action bar + Grid -->
@@ -271,7 +293,7 @@
             已選 {{ selectedEntryIds.size }} 項
           </span>
           <div class="flex items-center gap-1.5">
-            <UButton v-if="canChangeStatus" size="xs" variant="soft" color="primary" @click="showBatchStatusPicker = true">修改狀態</UButton>
+            <UButton v-if="canChangeStatus" size="xs" variant="soft" color="primary" @click="() => { showBatchStatusPicker = true }">修改狀態</UButton>
             <UButton size="xs" variant="soft" color="error" icon="i-heroicons-trash" @click="$emit('batch-delete', [...selectedEntryIds])">刪除</UButton>
             <UButton size="xs" variant="ghost" color="neutral" @click="exitSelectMode">取消</UButton>
           </div>
@@ -289,6 +311,7 @@
           :get-cell-class="getCellClass"
           :get-cell-overlay-meta="getCellOverlayMeta"
           :view-mode="viewMode"
+          :can-edit-external-etymons="canEditExternalEtymons"
           @row-click="handleRowClick"
           @toggle-group="toggleGroup"
           @long-press="enterSelectMode"
@@ -298,7 +321,7 @@
       </template>
 
       <!-- Pagination -->
-      <div v-if="!loading && !isEmpty && pagination.totalPages > 1" class="flex-shrink-0 px-4 py-2 border-t border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] bg-gray-50 dark:bg-slate-900 flex items-center justify-between">
+      <div v-if="!loading && !isEmpty && !hasActiveAdvancedFilters && pagination.totalPages > 1" class="flex-shrink-0 px-4 py-2 border-t border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] bg-gray-50 dark:bg-slate-900 flex items-center justify-between">
         <span class="text-xs text-gray-500 dark:text-gray-400">
           {{ (pagination.page - 1) * pagination.perPage + 1 }}-{{ Math.min(pagination.page * pagination.perPage, pagination.total) }} / {{ pagination.total }}
         </span>
@@ -328,7 +351,7 @@
     <USlideover
       :open="showBatchStatusPicker"
       side="bottom"
-      :ui="{ wrapper: 'max-h-[50vh]', base: 'bg-white dark:bg-slate-800 rounded-t-none' }"
+      :ui="{ content: 'max-h-[50vh] bg-white dark:bg-slate-800 rounded-t-none' }"
       @update:open="(v: boolean) => { if (!v) showBatchStatusPicker = false }"
     >
       <template #header>
@@ -337,7 +360,7 @@
             <DialogTitle class="text-sm font-semibold text-gray-900 dark:text-white">批量修改狀態</DialogTitle>
             <DialogDescription class="sr-only">為已選詞條選擇新狀態</DialogDescription>
           </div>
-          <UButton label="完成" variant="ghost" color="primary" size="sm" @click="showBatchStatusPicker = false" />
+          <UButton label="完成" variant="ghost" color="primary" size="sm" @click="() => { showBatchStatusPicker = false }" />
         </div>
       </template>
       <template #body>
@@ -360,12 +383,15 @@
 import type { Entry } from '~/types'
 import { isFaanJyutEntry } from '~shared/faanjyut'
 import type { SavedViewRecord } from '~/composables/useEntriesSavedViews'
+import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
+import type { EntriesRuleOverlay } from '~/composables/useEntriesRuleOverlays'
 import { DialogDescription, DialogTitle } from 'reka-ui'
 import { ALL_FILTER_VALUE } from '~/utils/entriesTableConstants'
 import { getEntryIdString } from '~/utils/entryKey'
+import { isImeComposing } from '~/utils/entriesHelpers'
+import EntriesSharedViewBanner from '~/components/entries/EntriesSharedViewBanner.vue'
 import EntriesMobileRowEditor from './EntriesMobileRowEditor.vue'
 import EntriesMobileGrid from './EntriesMobileGrid.vue'
-import EntriesMobileViewChips from './EntriesMobileViewChips.vue'
 import EntriesMobileViewPage from './EntriesMobileViewPage.vue'
 import EntriesMobileSensesPage from './EntriesMobileSensesPage.vue'
 import EntriesMobileThemePage from './EntriesMobileThemePage.vue'
@@ -376,7 +402,6 @@ type MobileGroup = { headwordDisplay: string; headwordNormalized: string; entrie
 type MobileRow =
   | { type: 'group'; group: MobileGroup; groupIndex: number }
   | { type: 'entry'; entry: Entry; groupIndex: number; entryIndexInGroup?: number }
-type EditableColumnDef = { key: string; label: string; width: string; type: string; get: (e: Entry) => unknown; set: (e: Entry, v: any) => void }
 
 const props = withDefaults(defineProps<{
   // Data
@@ -400,6 +425,7 @@ const props = withDefaults(defineProps<{
   dialectOptions: Array<{ value: string; label: string }>
   statusOptions: Array<{ value: string; label: string }>
   canChangeStatus: boolean
+  canEditExternalEtymons?: boolean
   canEditEntry: (entry: Entry) => boolean
   isEntrySaving: (entry: Entry) => boolean
 
@@ -410,6 +436,9 @@ const props = withDefaults(defineProps<{
   filterDialectOptions: Array<{ value: string; label: string }>
   themeFilterOptions: Array<{ value: string; label: string }>
   statusFilterOptions: Array<{ value: string; label: string }>
+  hasActiveAdvancedFilters?: boolean
+  advancedEmptyStateActive?: boolean
+  sharedViewBanner?: { kind: 'named' | 'anonymous' | 'not-found'; viewName?: string; creatorName?: string; reason?: string } | null
 
   // Sort
   sortBy: string
@@ -429,7 +458,7 @@ const props = withDefaults(defineProps<{
   themeAISuggestions?: Map<string, any>
   definitionAISuggestions?: Map<string, any>
   registerAISuggestions?: Map<string, any>
-  aiLoadingFor?: { entryKey: string; action: string } | null
+  aiLoadingFor?: { entryKey: string | number; action: string } | null
 
   // Phase 4: Reference helpers (per-entry data)
   duplicateEntries?: Map<string, any[]>
@@ -443,7 +472,7 @@ const props = withDefaults(defineProps<{
   morphemeSearchLoading?: boolean
 
   // Phase 5: Rules
-  rules: Array<{ id: string; name: string; kind: string; enabled: boolean; targetFields: string[]; condition: { kind: string }; stylePreset: string; colorHex?: string }>
+  rules: EntriesRuleOverlay[]
 
   // Jyutdict suggestions (per-entry maps)
   jyutdictSuggested?: Map<string, string>
@@ -452,6 +481,10 @@ const props = withDefaults(defineProps<{
   // Rule overlays
   getCellOverlayMeta?: (entry: Entry, field: string) => { classNames: string[]; style: Record<string, string>; tooltipText: string } | null
 }>(), {
+  canEditExternalEtymons: false,
+  hasActiveAdvancedFilters: false,
+  advancedEmptyStateActive: false,
+  sharedViewBanner: null,
   themeAISuggestions: () => new Map(),
   definitionAISuggestions: () => new Map(),
   registerAISuggestions: () => new Map(),
@@ -489,6 +522,10 @@ const emit = defineEmits<{
   'save-current-view': []
   'manage-views': []
   'clear-filters': []
+  'clear-advanced-filters': []
+  'apply-shared-view': []
+  'save-shared-view-as-own': []
+  'close-shared-view-banner': []
 
   // Phase 4: AI
   'ai-definition': [entry: Entry]
@@ -580,9 +617,31 @@ const batchStatusOptions = [
   { value: 'rejected', label: '已拒絕' }
 ]
 
-const activeEntry = ref<Entry | null>(null)
+const activeEntryKeyState = ref<string | null>(null)
 const showViewPage = ref(false)
 const activeSubPage = ref<'senses' | 'theme' | 'morpheme' | 'rules' | null>(null)
+
+function findLiveEntryByKey(key: string): Entry | null {
+  for (const row of props.tableRows) {
+    if (row.type === 'entry' && getEntryIdString(row.entry) === key) {
+      return row.entry
+    }
+  }
+  return props.filteredEntries.find(e => getEntryIdString(e) === key) ?? null
+}
+
+const activeEntry = computed<Entry | null>(() => {
+  if (!activeEntryKeyState.value) return null
+  return findLiveEntryByKey(activeEntryKeyState.value)
+})
+
+// 若編輯中的詞條被刪除或從列表中移除，自動收起編輯器與子頁
+watch(activeEntry, (entry) => {
+  if (!entry && activeEntryKeyState.value) {
+    activeSubPage.value = null
+    activeEntryKeyState.value = null
+  }
+})
 
 // --- Computed AI / reference data for the active entry ---
 const activeEntryKey = computed(() => activeEntry.value ? getEntryIdString(activeEntry.value) : '')
@@ -625,26 +684,37 @@ const showRulesPage = computed(() => activeSubPage.value === 'rules')
 // In-page back closes local state first, then consumes the pushed history entry.
 const skipNextPopState = ref(false)
 
+function pushMobileHistory(marker: Record<string, unknown>) {
+  history.pushState({ ...(history.state || {}), ...marker }, '')
+}
+
 // --- Navigation: Row Editor ---
 function openRowEditor(entry: Entry) {
-  activeEntry.value = entry
-  history.pushState({ mobileEditor: true }, '')
+  activeEntryKeyState.value = getEntryIdString(entry)
+  pushMobileHistory({ mobileEditor: true })
 }
 
 function closeRowEditor() {
+  activeSubPage.value = null
   if (history.state?.mobileEditor) {
-    activeEntry.value = null
+    activeEntryKeyState.value = null
     skipNextPopState.value = true
     history.back()
   } else {
-    activeEntry.value = null
+    activeEntryKeyState.value = null
+  }
+}
+
+function migrateActiveEntryKey(prevId: string, nextId: string) {
+  if (activeEntryKeyState.value === prevId) {
+    activeEntryKeyState.value = nextId
   }
 }
 
 // --- Navigation: View Page ---
 function openViewPage() {
   showViewPage.value = true
-  history.pushState({ mobileViewPage: true }, '')
+  pushMobileHistory({ mobileViewPage: true })
 }
 
 function closeViewPage() {
@@ -657,10 +727,10 @@ function closeViewPage() {
   }
 }
 
-// --- Navigation: Sub-pages (senses, theme, morpheme) ---
-function openSubPage(page: 'senses' | 'theme' | 'morpheme') {
+// --- Navigation: Sub-pages (senses, theme, morpheme, rules) ---
+function openSubPage(page: 'senses' | 'theme' | 'morpheme' | 'rules') {
   activeSubPage.value = page
-  history.pushState({ mobileSubPage: page }, '')
+  pushMobileHistory({ mobileSubPage: page })
 }
 
 function closeSubPage() {
@@ -677,6 +747,11 @@ function closeSensesPage() { closeSubPage() }
 function closeThemePage() { closeSubPage() }
 function closeMorphemePage() { closeSubPage() }
 
+function handleSearchEnter(event: KeyboardEvent) {
+  if (isImeComposing(event)) return
+  emit('search', localSearchQuery.value)
+}
+
 // --- Browser back button ---
 function handlePopState() {
   if (skipNextPopState.value) {
@@ -686,12 +761,14 @@ function handlePopState() {
   // Close in priority: sub-page > row editor > view page
   if (activeSubPage.value) {
     activeSubPage.value = null
-  } else if (activeEntry.value) {
-    activeEntry.value = null
+  } else if (activeEntryKeyState.value) {
+    activeEntryKeyState.value = null
   } else if (showViewPage.value) {
     showViewPage.value = false
   }
 }
+
+defineExpose({ migrateActiveEntryKey, closeRowEditor })
 
 onMounted(() => {
   window.addEventListener('popstate', handlePopState)
@@ -742,18 +819,37 @@ const ALL_COLUMN_DEFS: EditableColumnDef[] = [
   { key: 'headword', label: '詞頭', width: '94', type: 'text', get: (e) => e.headword?.display || e.text || '', set: () => {} },
   { key: 'dialect', label: '方言', width: '52', type: 'select', get: (e) => e.dialect?.name || '', set: () => {} },
   { key: 'phonetic', label: '粵拼', width: '92', type: 'phonetic', get: (e) => e.phonetic?.jyutping?.[0] || '', set: () => {} },
-  { key: 'entryType', label: '類型', width: '56', type: 'select', get: (e) => e.entryType || 'word', set: () => {} },
-  { key: 'theme', label: '分類', width: '96', type: 'theme', get: (e) => e.theme?.level3Id ? (e.theme.level3 || '') : '', set: () => {} },
+  {
+    key: 'entryType',
+    label: '類型',
+    width: '56',
+    type: 'select',
+    options: [
+      { value: 'character', label: '字' },
+      { value: 'word', label: '詞' },
+      { value: 'phrase', label: '短語' }
+    ],
+    get: (e) => e.entryType || 'word',
+    set: () => {}
+  },
+  { key: 'theme', label: '分類', width: '96', type: 'theme', get: (e) => e.theme?.level3Id, set: () => {} },
   { key: 'definition', label: '釋義', width: '140', type: 'text', get: (e) => e.senses?.[0]?.definition || '', set: () => {} },
   { key: 'register', label: '語域', width: '56', type: 'select', get: (e) => e.meta?.register || '', set: () => {} },
-  { key: 'status', label: '狀態', width: '66', type: 'select', get: (e) => e.status || 'draft', set: () => {} },
+  { key: 'status', label: '狀態', width: '66', type: 'select', get: (e) => e.status || 'draft', set: () => {} }
 ]
 
-const enabledOptionalKeys = ref<string[]>(
-  import.meta.client
-    ? JSON.parse(localStorage.getItem('jyutcollab-mobile-columns') || '[]')
-    : []
-)
+function loadSavedMobileColumns(): string[] {
+  if (!import.meta.client) return []
+  try {
+    const raw = localStorage.getItem('jyutcollab-mobile-columns')
+    const parsed = raw ? JSON.parse(raw) : []
+    return Array.isArray(parsed) ? parsed.filter((k): k is string => typeof k === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+const enabledOptionalKeys = ref<string[]>(loadSavedMobileColumns())
 watch(enabledOptionalKeys, (v) => {
   if (import.meta.client) localStorage.setItem('jyutcollab-mobile-columns', JSON.stringify(v))
 }, { deep: true })

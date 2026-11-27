@@ -162,6 +162,7 @@ import type { Entry } from '~/types'
 import { useAuth } from '~/composables/useAuth'
 import { useSearchFilters } from '~/composables/useSearchFilters'
 import { useAgentActions } from '~/composables/useAgentActions'
+import { useAgentPageContext } from '~/composables/useAgentPageContext'
 import { entryToDisplay } from '~/composables/useEntryDisplay'
 
 definePageMeta({
@@ -170,6 +171,7 @@ definePageMeta({
   name: 'review-index'
 })
 
+const route = useRoute()
 const toast = useToast()
 const { user } = useAuth()
 
@@ -325,7 +327,8 @@ function resetStateForUser() {
   rejectReason.value = ''
 }
 
-provide('agentPageContext', computed(() => ({
+const { pageContext, setPageContext, clearPageContext, bindPageContext } = useAgentPageContext()
+const agentPageContext = computed(() => ({
   route: '/review',
   filters: {
     query: searchQuery.value || undefined,
@@ -336,36 +339,50 @@ provide('agentPageContext', computed(() => ({
   },
   totalCount: pagination.total,
   currentPage: currentPage.value
-})))
+}))
+bindPageContext(agentPageContext)
 
 const { pending: agentActions, dequeue: dequeueAgentAction } = useAgentActions()
-watch(agentActions, async (queue) => {
-  if (!queue.length) return
-  const agentAction = dequeueAgentAction()
-  if (!agentAction) return
 
-  switch (agentAction.kind) {
-    case 'apply_filters':
-      if (agentAction.filters?.query !== undefined) {
-        searchQuery.value = agentAction.filters.query
-        debouncedQuery.value = agentAction.filters.query.trim()
-      }
-      if (agentAction.filters?.dialect) filters.dialect = agentAction.filters.dialect
-      if (agentAction.filters?.status) filters.status = agentAction.filters.status
-      if (agentAction.filters?.theme) filters.theme = agentAction.filters.theme
-      if (agentAction.filters?.createdBy) filters.createdBy = agentAction.filters.createdBy
-      currentPage.value = 1
-      break
+function applyPendingAgentActions() {
+  if (!route.path.startsWith('/review')) return
 
-    case 'open_entry':
-      if (agentAction.entryId) {
-        searchQuery.value = agentAction.entryId
-        debouncedQuery.value = agentAction.entryId.trim()
-        currentPage.value = 1
-      }
-      break
+  while (true) {
+    const agentAction = dequeueAgentAction(route.path)
+    if (!agentAction) break
+
+    switch (agentAction.kind) {
+      case 'apply_filters':
+        if (agentAction.filters?.clearAll) {
+          resetStateForUser()
+          filters.status = ALL_FILTER_VALUE
+        } else {
+          if (agentAction.filters?.query !== undefined) {
+            searchQuery.value = agentAction.filters.query
+            debouncedQuery.value = agentAction.filters.query.trim()
+          }
+          if (agentAction.filters?.dialect) filters.dialect = agentAction.filters.dialect
+          if (agentAction.filters?.status) filters.status = agentAction.filters.status
+          if (agentAction.filters?.theme) filters.theme = agentAction.filters.theme
+          if (agentAction.filters?.createdBy) filters.createdBy = agentAction.filters.createdBy
+          currentPage.value = 1
+        }
+        break
+
+      case 'open_entry':
+        if (agentAction.entryId) {
+          searchQuery.value = agentAction.entryId
+          debouncedQuery.value = agentAction.entryId.trim()
+          currentPage.value = 1
+        }
+        break
+    }
   }
-}, { deep: true })
+}
+
+watch([agentActions, () => route.path], () => {
+  applyPendingAgentActions()
+}, { deep: true, immediate: true })
 
 let hasMountedOnce = false
 const lastUserId = ref(user.value?.id)
@@ -387,6 +404,8 @@ onMounted(() => {
 })
 
 onActivated(() => {
+  setPageContext(agentPageContext.value)
+  applyPendingAgentActions()
   if (!hasMountedOnce) return
   if (lastUserId.value !== user.value?.id) {
     lastUserId.value = user.value?.id
@@ -396,6 +415,12 @@ onActivated(() => {
     }
   }
   refreshEntries()
+})
+
+onDeactivated(() => {
+  if (pageContext.value?.route === '/review') {
+    clearPageContext()
+  }
 })
 
 onBeforeUnmount(() => {

@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { EditHistory as EditHistoryType, PaginatedResponse } from '~/types'
+import type { EditHistory as EditHistoryType, PaginatedResponse } from '../../../shared/history'
 import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation'
 
 const QuerySchema = z.object({

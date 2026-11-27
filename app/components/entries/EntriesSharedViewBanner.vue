@@ -23,11 +23,13 @@ const props = withDefaults(defineProps<{
   kind: 'named' | 'anonymous' | 'not-found'
   viewName?: string
   creatorName?: string
+  reason?: string
   applying?: boolean
   disabled?: boolean
 }>(), {
   viewName: '',
   creatorName: '',
+  reason: '',
   applying: false,
   disabled: false
 })
@@ -47,7 +49,7 @@ const title = computed(() => {
 })
 
 const description = computed(() => {
-  if (props.kind === 'not-found') return ''
+  if (props.kind === 'not-found') return props.reason || ''
   if (props.kind === 'anonymous') return '篩選和規則已套用，不會修改詞條資料。'
   return `此視圖由 ${props.creatorName || '未知用戶'} 建立。篩選和規則已套用，不會修改詞條資料。`
 })

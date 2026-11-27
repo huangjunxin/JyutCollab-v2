@@ -279,7 +279,7 @@ function findingGroupItemsCount(groups: FaanJyutFindingGroup[]): number {
         <template v-if="precheck">
           <!-- blocker 組 -->
           <div v-if="precheck.blockers.length" class="space-y-3 mb-3">
-            <details v-for="group in precheck.blockers" :key="`b-${group.code}`" class="jc-card" open>
+            <details v-for="group in precheck.blockers" :key="`b-${group.code}`" class="jc-card group" open>
               <summary class="px-4 py-3 flex items-center gap-2 cursor-pointer select-none hover:bg-black/[.02] dark:hover:bg-black/20">
                 <UIcon name="i-heroicons-chevron-right" class="w-4 h-4 text-[var(--jc-muted)] transition-transform group-open:rotate-90" />
                 <span class="jc-mono text-[13px] font-semibold border border-red-300 bg-red-50 text-red-700 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-300 px-2 py-0.5">
@@ -294,7 +294,7 @@ function findingGroupItemsCount(groups: FaanJyutFindingGroup[]): number {
 
           <!-- warning 組 -->
           <div v-if="precheck.warnings.length" class="space-y-3">
-            <details v-for="group in precheck.warnings" :key="`w-${group.code}`" class="jc-card" open>
+            <details v-for="group in precheck.warnings" :key="`w-${group.code}`" class="jc-card group" open>
               <summary class="px-4 py-3 flex items-center gap-2 cursor-pointer select-none hover:bg-black/[.02] dark:hover:bg-black/20">
                 <UIcon name="i-heroicons-chevron-right" class="w-4 h-4 text-[var(--jc-muted)] transition-transform group-open:rotate-90" />
                 <span class="jc-mono text-[13px] font-semibold border border-amber-300 bg-amber-50 text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 px-2 py-0.5">
@@ -333,7 +333,7 @@ function findingGroupItemsCount(groups: FaanJyutFindingGroup[]): number {
             >unchanged: {{ databaseProof.unchanged ? 'true' : 'false' }}</span>
             <span class="text-sm text-[var(--jc-body)] dark:text-slate-300">
               writeCommandsObserved：
-              <code class="jc-mono font-semibold">[]</code>（觀察到
+              <code class="jc-mono font-semibold">{{ JSON.stringify(databaseProof.writeCommandsObserved) }}</code>（觀察到
               <strong>{{ databaseProof.writeCommandsObserved.length }}</strong> 條寫入命令）
             </span>
           </div>

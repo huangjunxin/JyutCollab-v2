@@ -177,7 +177,7 @@
                     />
                     <UButton v-if="!readOnly" icon="i-heroicons-x-mark" color="error" variant="ghost" size="xs" @click="handleRemoveSubSenseExample(senseIdx, subIdx, subExIdx)" />
                   </div>
-                  <div v-if="!readOnly" class="flex items-center gap-1">
+                  <div class="flex items-center gap-1">
                     <input
                       :value="subEx.jyutping || ''"
                       placeholder="粵拼"
@@ -186,6 +186,7 @@
                       @input="(e) => updateSubSenseExampleJyutping(senseIdx, subIdx, subExIdx, (e.target as HTMLInputElement).value)"
                     />
                     <UButton
+                      v-if="!readOnly"
                       icon="i-heroicons-book-open"
                       color="primary"
                       variant="ghost"
@@ -199,7 +200,6 @@
                     </UButton>
                   </div>
                   <input
-                    v-if="!readOnly"
                     :value="subEx.translation || ''"
                     placeholder="翻譯"
                     :disabled="readOnly"
@@ -264,7 +264,8 @@
               <button
                 v-if="!readOnly"
                 type="button"
-                class="absolute top-1 right-1 inline-flex items-center justify-center rounded-full bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                aria-label="刪除圖片"
+                class="absolute top-1 right-1 inline-flex items-center justify-center w-6 h-6 rounded-full bg-black/60 text-white"
                 title="刪除圖片"
                 @click.stop="removeSenseImage(senseIdx, imgIdx)"
               >
@@ -357,6 +358,7 @@ async function convertHeicToJpeg(file: File): Promise<File> {
   return new File([blob], file.name.replace(HEIF_EXT, '.jpg'), { type: 'image/jpeg' })
 }
 
+const toast = useToast()
 const getOptimizedUrl = useSenseImageUrl()
 const compressImage = useImageCompress()
 const uploadingSenseIdx = ref<number | null>(null)
@@ -375,7 +377,7 @@ async function onImageSelect(event: Event, senseIdx: number) {
   const sense = props.entry.senses?.[senseIdx]
   if (!sense) return
   if ((sense.images?.length ?? 0) >= MAX_IMAGES_PER_SENSE) {
-    alert(`每個義項最多上傳 ${MAX_IMAGES_PER_SENSE} 張圖片`)
+    toast.add({ title: `每個義項最多上傳 ${MAX_IMAGES_PER_SENSE} 張圖片`, color: 'warning' })
     input.value = ''
     return
   }
@@ -393,7 +395,7 @@ async function onImageSelect(event: Event, senseIdx: number) {
       markDirty()
     }
   } catch (err: any) {
-    alert(err?.data?.message || err?.message || '上傳失敗')
+    toast.add({ title: err?.data?.message || err?.message || '上傳失敗', color: 'error' })
   } finally {
     uploadingSenseIdx.value = null
     input.value = ''
@@ -554,7 +556,10 @@ async function generateExampleJyutping(
     const result = await doGenerateJyutping(
       example.text,
       getDialectLabel(props.entry.dialect.name),
-      (partial) => { example.jyutping = partial }
+      (partial) => {
+        example.jyutping = partial
+        props.entry._isDirty = true
+      }
     )
     if (result) {
       example.jyutping = result

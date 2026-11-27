@@ -45,6 +45,9 @@ export function useImageCompress() {
           resolve(file as unknown as Blob)
           return
         }
+        // 輸出 JPEG 前先填白底，避免含透明通道的 PNG/WebP 變黑（ENT-28）
+        ctx.fillStyle = '#ffffff'
+        ctx.fillRect(0, 0, cw, ch)
         ctx.drawImage(img, 0, 0, cw, ch)
 
         canvas.toBlob(

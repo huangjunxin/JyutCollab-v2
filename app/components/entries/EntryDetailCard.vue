@@ -12,7 +12,7 @@
       <NuxtLink
         v-if="displayEntry.lexemeId"
         :to="`/faanjyut/lexemes/${displayEntry.lexemeId}`"
-        class="px-4 py-2 text-sm font-medium inline-flex items-center gap-1.5 bg-[var(--jc-accent)] text-white hover:bg-[var(--jc-accent-active)]"
+        class="px-4 py-2 text-sm font-medium inline-flex items-center gap-1.5 bg-[var(--jc-accent-surface)] text-white hover:bg-[var(--jc-accent-active)]"
       >
         前往泛粵詞條詳情
         <UIcon name="i-heroicons-arrow-right" class="w-4 h-4" />

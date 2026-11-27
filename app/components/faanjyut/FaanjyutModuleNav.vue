@@ -5,7 +5,7 @@
     <UButton
       to="/faanjyut"
       variant="ghost"
-      color="gray"
+      color="neutral"
       icon="i-heroicons-table-cells"
       :class="[$route.path === '/faanjyut' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
     >
@@ -15,7 +15,7 @@
       v-if="isAdmin"
       to="/faanjyut/import-batches"
       variant="ghost"
-      color="gray"
+      color="neutral"
       icon="i-heroicons-arrow-down-tray"
       :class="[$route.path.startsWith('/faanjyut/import-batches') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
     >
@@ -25,7 +25,7 @@
       v-if="isAdmin"
       to="/faanjyut/export"
       variant="ghost"
-      color="gray"
+      color="neutral"
       icon="i-heroicons-arrow-up-tray"
       :class="[$route.path.startsWith('/faanjyut/export') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
     >

@@ -2,14 +2,14 @@
   <tr
     class="bg-amber-50/80 dark:bg-amber-900/20 border-b border-gray-200 dark:border-gray-700"
     role="region"
-    aria-labelledby="jyutdict-suggestion-title"
+    :aria-labelledby="headingId"
   >
     <td :colspan="colspan" class="px-3 py-2 align-top">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
             <UIcon name="i-heroicons-book-open" class="w-4 h-4 text-amber-500 flex-shrink-0" />
-            <h3 id="jyutdict-suggestion-title" class="text-sm font-semibold text-amber-600 dark:text-amber-400">
+            <h3 :id="headingId" class="text-sm font-semibold text-amber-600 dark:text-amber-400">
               泛粵典建議
             </h3>
             <span v-if="isLoading" class="text-xs text-amber-600 dark:text-amber-400">載入中...</span>
@@ -61,7 +61,7 @@
                       class="px-1.5 py-0.5 rounded border cursor-pointer hover:bg-amber-100 dark:hover:bg-amber-900/40 text-left"
                       :style="{ borderColor: p.color || '#d1d5db' }"
                       :title="p.note ? `${p.location}: ${p.note}` : p.location"
-                      @click="$emit('accept', buildPronunciationFromChar(data.char, p.jyutping))"
+                      @click="$emit('accept', buildPronunciationFromChar(idx, p.jyutping))"
                     >
                       <span :style="{ color: p.color || '#6b7280' }">{{ p.location }}</span>
                       <span class="font-mono ml-1 text-gray-700 dark:text-gray-300">{{ p.jyutping }}</span>
@@ -94,7 +94,7 @@
                       class="px-1.5 py-0.5 rounded border cursor-pointer hover:bg-amber-100 dark:hover:bg-amber-900/40 text-left"
                       :style="{ borderColor: p.color || '#d1d5db' }"
                       :title="`${p.location}: ${p.jyutping}`"
-                      @click="$emit('accept', buildPronunciationFromChar(data.char, p.jyutping))"
+                      @click="$emit('accept', buildPronunciationFromChar(idx, p.jyutping))"
                     >
                       <span :style="{ color: p.color || '#6b7280' }">{{ p.location }}</span>
                       <span class="font-mono ml-1 text-gray-700 dark:text-gray-300">{{ p.jyutping }}</span>
@@ -151,6 +151,7 @@ function onAcceptClick() {
   if (props.suggestedPronunciation) emit('accept', props.suggestedPronunciation)
 }
 
+const headingId = useId()
 const showDetail = ref(false)
 const activeTab = ref<'general' | 'sheet'>('general')
 const expandedItems = ref(new Set<string>())
@@ -167,11 +168,14 @@ function toggleExpand(key: string) {
   expandedItems.value = next
 }
 
-function buildPronunciationFromChar(char: string, jyutping: string): string {
-  const parts = props.suggestedPronunciation.split(' ')
-  const idx = props.charData.findIndex(d => d.char === char)
-  if (idx >= 0 && idx < parts.length) parts[idx] = jyutping
-  return parts.join(' ')
+function buildPronunciationFromChar(charIndex: number, jyutping: string): string {
+  const existing = props.suggestedPronunciation ? props.suggestedPronunciation.split(' ') : []
+  const targetLen = Math.max(props.charData.length, existing.length)
+  const parts = Array.from({ length: targetLen }, (_, i) => existing[i] || props.charData[i]?.char || '')
+  if (charIndex >= 0 && charIndex < parts.length) {
+    parts[charIndex] = jyutping
+  }
+  return parts.filter(Boolean).join(' ')
 }
 
 watch(() => props.charData, () => {

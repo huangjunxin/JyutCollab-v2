@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" @update:open="close">
+  <UModal :open="open" title="新建詞條" @update:open="close">
     <template #content>
       <UCard
         class="jc-modal-card w-full max-w-2xl max-h-[90vh] flex flex-col rounded-none [&>*]:rounded-none"
@@ -23,6 +23,7 @@
               variant="ghost"
               size="sm"
               icon="i-heroicons-x-mark"
+              aria-label="關閉"
               :disabled="saving"
               @click="close(false)"
             />
@@ -62,8 +63,7 @@
               <div>
                 <label
                   class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1"
-                  >綜合音（可選）</label
-                >
+                >綜合音（可選）</label>
                 <UInput
                   v-model="compositePronunciation"
                   size="sm"
@@ -73,8 +73,7 @@
               <div>
                 <label
                   class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1"
-                  >代表字（可選）</label
-                >
+                >代表字（可選）</label>
                 <UInput
                   v-model="representativeChar"
                   size="sm"
@@ -89,11 +88,9 @@
                   class="block text-xs font-medium text-gray-600 dark:text-gray-400"
                 >
                   初始方音格<span class="text-red-500">*</span>
-                  <span class="text-[11px] text-gray-400"
-                    >（{{ initialCells.length }}/{{
-                      MAX_INITIAL_CELLS
-                    }}，限你擁有編輯權限的方言列）</span
-                  >
+                  <span class="text-[11px] text-gray-400">
+                    （{{ initialCells.length }}/{{ MAX_INITIAL_CELLS }}，限你擁有編輯權限的方言列）
+                  </span>
                 </label>
                 <UButton
                   size="xs"
@@ -120,14 +117,13 @@
                 >
                   <USelectMenu
                     :model-value="cell.dialectId ?? undefined"
-                    @update:model-value="cell.dialectId = $event ?? null"
                     :items="editableColumnOptions"
                     value-key="value"
                     size="sm"
-                    searchable
-                    searchable-placeholder="搜尋方言..."
+                    :search-input="{ placeholder: '搜尋方言...' }"
                     placeholder="選擇方言"
                     class="w-44 shrink-0"
+                    @update:model-value="cell.dialectId = $event ?? null"
                   />
                   <UInput
                     v-model="cell.raw"
@@ -140,6 +136,7 @@
                     color="error"
                     variant="ghost"
                     icon="i-heroicons-trash"
+                    aria-label="刪除該格"
                     title="刪除該格"
                     :disabled="initialCells.length <= 1"
                     @click="removeCellRow(index)"
@@ -154,8 +151,7 @@
             <div>
               <label
                 class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1"
-                >備註（可選）</label
-              >
+              >備註（可選）</label>
               <UTextarea
                 v-model="note"
                 size="sm"
@@ -183,8 +179,7 @@
               size="sm"
               :loading="saving"
               @click="submit(true)"
-              >建立並繼續</UButton
-            >
+            >建立並繼續</UButton>
             <UButton
               color="primary"
               size="sm"
@@ -202,11 +197,15 @@
 </template>
 
 <script setup lang="ts">
+import type {
+  FaanJyutCreateLexemeData,
+  FaanJyutCreateLexemePayload,
+} from '~/types/faanjyut'
 import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
+import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 const props = defineProps<{
   open: boolean
-  /** 全量矩陣列（含 per-column canEdit）；下拉只取 canEdit 且有 dialectId 的列 */
   columns: WorkspaceColumn[]
   defaultDialectId?: string | null
 }>()
@@ -219,7 +218,6 @@ const emit = defineEmits<{
 const MAX_INITIAL_CELLS = 30
 
 const toast = useToast()
-const { createLexeme } = useFaanjyutMatrix()
 const { user } = useAuth()
 
 const definitionRaw = ref('')
@@ -231,34 +229,47 @@ const initialCells = ref<Array<{ dialectId: string | null; raw: string }>>([
 ])
 const saving = ref(false)
 const errorMessage = ref('')
-const storageKey = computed(
-  () => `faanjyut:create-draft:${user.value?.id ?? ''}`,
-)
-const cellValidation = computed(() => {
-  const cells = initialCells.value
-  if (cells.some((cell) => !cell.dialectId || !cell.raw.trim()))
-    return '請為每個初始方音格選擇方言並填寫方音'
-  if (new Set(cells.map((cell) => cell.dialectId)).size !== cells.length)
-    return '初始方音格不得重複同一方言'
-  return ''
-})
-function close(value: boolean) {
-  if (!saving.value) emit('update:open', value)
-}
 
-/** 可選方言列：本人可編輯（canEdit）且持 dialectId（格寫入以 dialectId 鍵定） */
+const storageKey = computed(() =>
+  user.value?.id ? `faanjyut:create-draft:${user.value.id}` : null,
+)
+
 const editableColumnOptions = computed(() =>
   props.columns
     .filter((c) => c.canEdit && c.dialectId)
     .map((c) => ({ value: c.dialectId!, label: c.label || c.dialectId! })),
 )
 
+const editableDialectIds = computed(
+  () => new Set(editableColumnOptions.value.map((o) => o.value)),
+)
+
+function resolveDefaultDialectId(): string | null {
+  const candidate = props.defaultDialectId?.trim()
+  return candidate && editableDialectIds.value.has(candidate) ? candidate : null
+}
+
+const cellValidation = computed(() => {
+  const cells = initialCells.value
+  if (cells.some((cell) => !cell.dialectId || !cell.raw.trim())) {
+    return '請為每個初始方音格選擇方言並填寫方音'
+  }
+  if (new Set(cells.map((cell) => cell.dialectId)).size !== cells.length) {
+    return '初始方音格不得重複同一方言'
+  }
+  return ''
+})
+
+function close(value: boolean) {
+  if (!saving.value) emit('update:open', value)
+}
+
 function resetForm() {
   definitionRaw.value = ''
   compositePronunciation.value = ''
   representativeChar.value = ''
   note.value = ''
-  initialCells.value = [{ dialectId: props.defaultDialectId || null, raw: '' }]
+  initialCells.value = [{ dialectId: resolveDefaultDialectId(), raw: '' }]
   errorMessage.value = ''
   saving.value = false
 }
@@ -306,36 +317,46 @@ async function submit(continueCreating: boolean) {
     return
   }
 
+  const payload: FaanJyutCreateLexemePayload = {
+    definitionRaw: definition,
+    compositePronunciation: compositePronunciation.value.trim() || undefined,
+    representativeChar: representativeChar.value.trim() || undefined,
+    note: note.value.trim() || undefined,
+    initialCells: cells.map((cell) =>
+      cell.raw === '_'
+        ? { dialectId: cell.dialectId, raw: cell.raw, op: 'absent' }
+        : { dialectId: cell.dialectId, raw: cell.raw },
+    ),
+  }
+
   saving.value = true
   errorMessage.value = ''
   try {
-    const data = await createLexeme({
-      definitionRaw: definition,
-      compositePronunciation: compositePronunciation.value.trim() || undefined,
-      representativeChar: representativeChar.value.trim() || undefined,
-      note: note.value.trim() || undefined,
-      initialCells: cells.map((cell) => {
-        // 審計 M56：字面 `_` 按 absent 提交（與矩陣編輯「_」= absent 語義一致），
-        // 不作為 normal 方音值寫入
-        const raw = cell.raw
-        return raw === '_'
-          ? { dialectId: cell.dialectId!, raw, op: 'absent' }
-          : { dialectId: cell.dialectId!, raw }
-      }),
-    })
+    const res = await $fetch<{ success: boolean; data: FaanJyutCreateLexemeData }>(
+      '/api/faanjyut/lexemes',
+      { method: 'POST', body: payload },
+    )
+    const data = res.data
     toast.add({
       title: '已建立詞條',
       description: `已建立詞條 ${data.sourceKey}`,
       color: 'success',
     })
-    const lastDialect = cells[0]?.dialectId || props.defaultDialectId || null
+    const lastDialect =
+      cells[0]?.dialectId && editableDialectIds.value.has(cells[0].dialectId)
+        ? cells[0].dialectId
+        : resolveDefaultDialectId()
     resetForm()
     initialCells.value = [{ dialectId: lastDialect, raw: '' }]
-    if (import.meta.client) localStorage.removeItem(storageKey.value)
+    if (import.meta.client && storageKey.value) {
+      try {
+        localStorage.removeItem(storageKey.value)
+      } catch {}
+    }
     emit('saved', { lexemeId: data.lexemeId, continue: continueCreating })
     if (!continueCreating) emit('update:open', false)
-  } catch (e: any) {
-    const message = e?.data?.message || e?.message || '建立詞條失敗'
+  } catch (e: unknown) {
+    const message = extractFaanJyutError(e, '建立詞條失敗')
     errorMessage.value = message
     toast.add({ title: '建立詞條失敗', description: message, color: 'error' })
   } finally {
@@ -347,25 +368,45 @@ watch(
   () => props.open,
   (isOpen) => {
     if (!isOpen || !import.meta.client) return
-    const draft = localStorage.getItem(storageKey.value)
+    const key = storageKey.value
+    const draft = key ? localStorage.getItem(key) : null
     if (!draft) {
       resetForm()
       return
     }
     try {
       const data = JSON.parse(draft)
-      definitionRaw.value = data.definitionRaw || ''
-      compositePronunciation.value = data.compositePronunciation || ''
-      representativeChar.value = data.representativeChar || ''
-      note.value = data.note || ''
-      initialCells.value = data.initialCells?.length
-        ? data.initialCells
-        : [{ dialectId: props.defaultDialectId || null, raw: '' }]
+      definitionRaw.value = typeof data.definitionRaw === 'string' ? data.definitionRaw : ''
+      compositePronunciation.value =
+        typeof data.compositePronunciation === 'string' ? data.compositePronunciation : ''
+      representativeChar.value =
+        typeof data.representativeChar === 'string' ? data.representativeChar : ''
+      note.value = typeof data.note === 'string' ? data.note : ''
+      const restored = Array.isArray(data.initialCells)
+        ? data.initialCells.slice(0, MAX_INITIAL_CELLS).map((cell: any) => ({
+            dialectId:
+              typeof cell?.dialectId === 'string' &&
+              editableDialectIds.value.has(cell.dialectId)
+                ? cell.dialectId
+                : null,
+            raw: typeof cell?.raw === 'string' ? cell.raw : '',
+          }))
+        : []
+      initialCells.value = restored.length
+        ? restored
+        : [{ dialectId: resolveDefaultDialectId(), raw: '' }]
+      errorMessage.value = ''
     } catch {
+      if (key) {
+        try {
+          localStorage.removeItem(key)
+        } catch {}
+      }
       resetForm()
     }
   },
 )
+
 watch(
   [
     definitionRaw,
@@ -375,17 +416,19 @@ watch(
     initialCells,
   ],
   () => {
-    if (!import.meta.client || !props.open || !user.value?.id) return
-    localStorage.setItem(
-      storageKey.value,
-      JSON.stringify({
-        definitionRaw: definitionRaw.value,
-        compositePronunciation: compositePronunciation.value,
-        representativeChar: representativeChar.value,
-        note: note.value,
-        initialCells: initialCells.value,
-      }),
-    )
+    if (!import.meta.client || !props.open || !storageKey.value) return
+    try {
+      localStorage.setItem(
+        storageKey.value,
+        JSON.stringify({
+          definitionRaw: definitionRaw.value,
+          compositePronunciation: compositePronunciation.value,
+          representativeChar: representativeChar.value,
+          note: note.value,
+          initialCells: initialCells.value,
+        }),
+      )
+    } catch {}
   },
   { deep: true, flush: 'sync' },
 )

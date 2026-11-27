@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { EditHistory as EditHistoryType, PaginatedResponse } from '~/types'
+import type { EditHistory as EditHistoryType, PaginatedResponse } from '../../../shared/history'
 import { DIALECT_IDS, DIALECT_LABELS } from '../../../shared/dialects'
 import { isValidObjectId } from '../../utils/validation'
 

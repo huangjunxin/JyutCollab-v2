@@ -1,11 +1,9 @@
 import type { FaanJyutExportBatchSummary, FaanJyutExportOptions } from '~/types/faanjyut'
 import type { PaginatedResponse } from '~/types'
+import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 /**
- * 泛粵 backup 導出（FaanjyutV1Design §10.2）。
- * POST /api/faanjyut/export 後台執行：立即返回 running 批次，本 composable 以
- * 2.5s 間隔輪詢 GET /api/faanjyut/export-batches 直到 completed/failed；
- * 下載走 <a href> 直連 GET（cookie session 自帶）。頁面卸載自動停止輪詢。
+ * 泛粵 backup 導出：序列化 setTimeout 輪詢當前頁碼，請求失敗時停止輪詢。
  */
 export function useFaanjyutExport() {
   const batches = ref<FaanJyutExportBatchSummary[]>([])
@@ -16,22 +14,29 @@ export function useFaanjyutExport() {
   const loading = ref(false)
   const errorMessage = ref<string | null>(null)
 
-  /** 正在後台生成的批次 id（非空 → 生成中按鈕 loading） */
   const pendingExportId = ref<string | null>(null)
   const polling = ref(false)
-  let pollTimer: ReturnType<typeof setInterval> | null = null
+  let pollTimer: ReturnType<typeof setTimeout> | null = null
+  let pollGeneration = 0
+  let requestSeq = 0
+  let controller: AbortController | null = null
   const POLL_INTERVAL_MS = 2500
 
   async function createExport(options: FaanJyutExportOptions): Promise<FaanJyutExportBatchSummary> {
     errorMessage.value = null
     const response = await $fetch<{ success: boolean; data: FaanJyutExportBatchSummary }>(
       '/api/faanjyut/export',
-      { method: 'POST', body: options }
+      { method: 'POST', body: options },
     )
     return response.data
   }
 
-  async function fetchBatches(options: { page?: number; perPage?: number } = {}): Promise<void> {
+  async function fetchBatches(options: { page?: number; perPage?: number } = {}): Promise<boolean> {
+    controller?.abort()
+    const seq = ++requestSeq
+    const localController =
+      typeof AbortController !== 'undefined' ? new AbortController() : null
+    controller = localController
     loading.value = true
     errorMessage.value = null
     try {
@@ -39,41 +44,87 @@ export function useFaanjyutExport() {
       params.set('page', String(options.page ?? page.value))
       params.set('perPage', String(options.perPage ?? perPage.value))
       const response = await $fetch<PaginatedResponse<FaanJyutExportBatchSummary>>(
-        `/api/faanjyut/export-batches?${params.toString()}`
+        `/api/faanjyut/export-batches?${params.toString()}`,
+        {
+          ...(localController ? { signal: localController.signal } : {}),
+        },
       )
+      if (seq !== requestSeq) return false
       batches.value = response.data
       total.value = response.total
       page.value = response.page
       perPage.value = response.perPage
       totalPages.value = response.totalPages
+      return true
     } catch (error: any) {
-      errorMessage.value = error?.data?.message || error?.message || '獲取導出歷史失敗'
+      const aborted =
+        error?.name === 'AbortError' || localController?.signal.aborted
+      if (!aborted && seq === requestSeq) {
+        errorMessage.value = extractFaanJyutError(error, '獲取導出歷史失敗')
+      }
+      return false
     } finally {
-      loading.value = false
+      if (seq === requestSeq) {
+        loading.value = false
+        if (controller === localController) controller = null
+      }
     }
   }
 
-  /** 開始輪詢導出歷史（生成中批次狀態由頁面自行對 pendingExportId 判定） */
-  function startPolling(): void {
-    stopPolling()
-    polling.value = true
-    pollTimer = setInterval(() => {
-      fetchBatches({ page: 1 })
+  function scheduleNextPoll(gen: number) {
+    if (pollTimer) {
+      clearTimeout(pollTimer)
+      pollTimer = null
+    }
+    if (!polling.value || gen !== pollGeneration) return
+    pollTimer = setTimeout(async () => {
+      pollTimer = null
+      if (!polling.value || gen !== pollGeneration) return
+      const ok = await fetchBatches({ page: page.value })
+      if (!polling.value || gen !== pollGeneration) return
+      if (!ok) {
+        stopPolling()
+        return
+      }
+      scheduleNextPoll(gen)
     }, POLL_INTERVAL_MS)
+  }
+
+  function startPolling(): void {
+    if (polling.value) return
+    polling.value = true
+    const gen = ++pollGeneration
+    scheduleNextPoll(gen)
   }
 
   function stopPolling(): void {
     polling.value = false
+    ++pollGeneration
     if (pollTimer) {
-      clearInterval(pollTimer)
+      clearTimeout(pollTimer)
       pollTimer = null
     }
   }
 
-  onBeforeUnmount(stopPolling)
+  onBeforeUnmount(() => {
+    stopPolling()
+    controller?.abort()
+    controller = null
+  })
 
   return {
-    batches, total, page, perPage, totalPages, loading, errorMessage,
-    pendingExportId, polling, createExport, fetchBatches, startPolling, stopPolling
+    batches,
+    total,
+    page,
+    perPage,
+    totalPages,
+    loading,
+    errorMessage,
+    pendingExportId,
+    polling,
+    createExport,
+    fetchBatches,
+    startPolling,
+    stopPolling,
   }
 }

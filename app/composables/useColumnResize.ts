@@ -1,4 +1,4 @@
-import { ref, onUnmounted } from 'vue'
+import { ref, onMounted, onUnmounted } from 'vue'
 
 const STORAGE_KEY = 'jyutcollab-column-widths'
 const MIN_COL_WIDTH = 50
@@ -9,7 +9,6 @@ function loadFromStorage(defaults: Record<string, number>): Record<string, numbe
     const stored = localStorage.getItem(STORAGE_KEY)
     if (!stored) return { ...defaults }
     const parsed = JSON.parse(stored) as Record<string, number>
-    // Merge: stored values override defaults, but keep any new columns from defaults
     return { ...defaults, ...parsed }
   } catch {
     return { ...defaults }
@@ -24,7 +23,8 @@ function saveToStorage(widths: Record<string, number>) {
 }
 
 export function useColumnResize(defaultWidths: Record<string, number>) {
-  const columnWidths = ref<Record<string, number>>(loadFromStorage(defaultWidths))
+  // 初始化僅使用默認值以保持 SSR 與客戶端首幀一致，避免水合不匹配（ENT-18）
+  const columnWidths = ref<Record<string, number>>({ ...defaultWidths })
 
   const resizingCol = ref<{
     key: string
@@ -39,17 +39,22 @@ export function useColumnResize(defaultWidths: Record<string, number>) {
     columnWidths.value = { ...columnWidths.value, [resizingCol.value.key]: newWidth }
   }
 
-  function onMouseUp() {
-    if (!resizingCol.value) return
-    saveToStorage(columnWidths.value)
-    resizingCol.value = null
+  function cleanupResizeListeners() {
     document.body.classList.remove('select-none', 'cursor-col-resize')
     document.removeEventListener('mousemove', onMouseMove)
     document.removeEventListener('mouseup', onMouseUp)
   }
 
+  function onMouseUp() {
+    if (!resizingCol.value) return
+    saveToStorage(columnWidths.value)
+    resizingCol.value = null
+    cleanupResizeListeners()
+  }
+
   function startResize(event: MouseEvent, key: string, currentWidth: number) {
     event.preventDefault()
+    cleanupResizeListeners()
     resizingCol.value = {
       key,
       startX: event.clientX,
@@ -63,11 +68,9 @@ export function useColumnResize(defaultWidths: Record<string, number>) {
   function autoFit(tableEl: HTMLTableElement | null, colKeys: string[]) {
     if (!tableEl) return
 
-    // Temporarily switch to auto layout so the browser computes natural content widths
     const prevLayout = tableEl.style.tableLayout
     tableEl.style.tableLayout = 'auto'
 
-    // Also temporarily clear col widths so auto-layout can breathe
     const cols = tableEl.querySelectorAll<HTMLElement>('colgroup col')
     const prevColWidths: string[] = []
     cols.forEach((col, i) => {
@@ -75,12 +78,10 @@ export function useColumnResize(defaultWidths: Record<string, number>) {
       col.style.width = ''
     })
 
-    // Force a reflow so the browser calculates natural sizes
     void tableEl.offsetWidth
 
     const newWidths = { ...columnWidths.value }
     colKeys.forEach((key, colIdx) => {
-      // +2 because: col 0 = checkbox, col 1+ = editable columns
       const cellIndex = colIdx + 2
       const cells = tableEl.querySelectorAll<HTMLElement>(
         `thead th:nth-child(${cellIndex}), tbody td:nth-child(${cellIndex})`
@@ -92,7 +93,6 @@ export function useColumnResize(defaultWidths: Record<string, number>) {
       newWidths[key] = Math.max(MIN_COL_WIDTH, maxWidth)
     })
 
-    // Restore original layout
     cols.forEach((col, i) => {
       col.style.width = prevColWidths[i] ?? ''
     })
@@ -107,10 +107,13 @@ export function useColumnResize(defaultWidths: Record<string, number>) {
     saveToStorage(defaultWidths)
   }
 
+  onMounted(() => {
+    columnWidths.value = loadFromStorage(columnWidths.value)
+  })
+
   onUnmounted(() => {
-    document.removeEventListener('mousemove', onMouseMove)
-    document.removeEventListener('mouseup', onMouseUp)
-    document.body.classList.remove('select-none', 'cursor-col-resize')
+    resizingCol.value = null
+    cleanupResizeListeners()
   })
 
   return {

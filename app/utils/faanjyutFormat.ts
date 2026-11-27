@@ -65,17 +65,88 @@ export function resolveFaanJyutFieldPath(
 }
 
 /** 任意值 → 顯示字串（null/undefined/空串 → '—'） */
-export function faanJyutDisplayValue(value: unknown): string {
-  if (value === null || value === undefined) return '—'
+export function faanJyutDisplayValue(value: unknown, emptyFallback = '—'): string {
+  if (value === null || value === undefined) return emptyFallback
   if (typeof value === 'object') {
     try {
       return JSON.stringify(value)
     } catch {
-      return '—'
+      return emptyFallback
     }
   }
   const text = String(value)
-  return text.length === 0 ? '—' : text
+  return text.length === 0 ? emptyFallback : text
+}
+
+/** 格四態展示文字（詳情頁/側欄通用）：absent → '_'，cleared → '∅'，normal/null → raw 或 emptyFallback */
+export function faanJyutCellDisplayText(
+  cell: { state?: string; raw?: string | null } | null | undefined,
+  emptyFallback = '—'
+): string {
+  if (!cell) return emptyFallback
+  if (cell.state === 'absent') return '_'
+  if (cell.state === 'cleared') return '∅'
+  return cell.raw || emptyFallback
+}
+
+/** 格四態編輯輸入值（矩陣格與編輯器通用）：absent → '_'，其餘取 raw ?? '' */
+export function faanJyutCellInputValue(
+  cell: { state?: string; raw?: string | null } | null | undefined
+): string {
+  return cell?.state === 'absent' ? '_' : (cell?.raw ?? '')
+}
+
+/** 從 Nuxt / $fetch 錯誤物件抽取可讀訊息 */
+export function extractFaanJyutError(cause: unknown, fallback = '操作失敗'): string {
+  const err = cause as {
+    data?: { message?: string; statusMessage?: string }
+    response?: { _data?: { message?: string } }
+    message?: string
+  } | null | undefined
+  return (
+    err?.data?.message ||
+    err?.data?.statusMessage ||
+    err?.response?._data?.message ||
+    err?.message ||
+    fallback
+  )
+}
+
+/** 編輯歷史操作者顯示名 */
+export function faanJyutHistoryActorLabel(userId: string | null | undefined): string {
+  if (!userId) return '—'
+  return userId === 'system:faanjyut_import' ? '系統導入' : userId
+}
+
+const FAANJYUT_FIELD_LABELS: Record<string, string> = {
+  value: '格值',
+  raw: '原文',
+  'phonetic.original': '方音',
+  phonetic: '音標',
+  'headword.display': '代表字',
+  headword: '代表字',
+  senses: '釋義',
+  definitionRaw: '釋義',
+  'meta.definitionRaw': '釋義',
+  'meta.representativeChar': '代表字',
+  'meta.compositePronunciation': '綜合音',
+  'meta.commonCharCandidates': '候選字',
+  'meta.theme.level1': '大類',
+  'meta.theme.level2': '中類',
+  'meta.theme.level3': '小類',
+  'theme.level1': '大類',
+  'theme.level2': '中類',
+  'theme.level3': '小類',
+  scriptForm: '表記',
+  gloss: '釋義',
+  sourceType: '來源類型',
+  sourceDetail: '來源出處',
+  note: '備註',
+}
+
+/** 編輯歷史 changedFields 鍵名轉可讀欄位名稱 */
+export function faanJyutFieldLabel(field: string): string {
+  return FAANJYUT_FIELD_LABELS[field] ?? field
 }
 
 /**

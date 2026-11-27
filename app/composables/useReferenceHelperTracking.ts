@@ -1,43 +1,15 @@
-export type ReferenceHelperType =
-  | 'jyutdict_pronunciation'
-  | 'jyutjyu_template'
-  | 'internal_dialect_template'
-  | 'manual_reference_search'
-  | 'morpheme_search'
-  | 'morpheme_linked'
-  | 'morpheme_unlinked'
-  | 'external_etymon'
-
-export type ReferenceHelperAction = 'accepted' | 'rejected' | 'modified' | 'pending'
-
-export interface ReferenceHelperEventPayload {
-  entryId?: string
-  clientEntryKey?: string
-  lexemeId?: string
-  helperType: ReferenceHelperType
-  sourceProvider?: 'jyutdict' | 'jyutjyu' | 'internal' | 'manual' | 'morpheme' | 'external_etymon'
-  field?: string
-  sourceEntryId?: string
-  sourceLexemeId?: string
-  query?: string
-  resultCount?: number
-  originalContent?: unknown
-  suggestedContent?: unknown
-  acceptedContent?: unknown
-  finalContent?: unknown
-  userAction?: ReferenceHelperAction
-  metadata?: Record<string, unknown>
-}
-
-export interface ReferenceHelperActionPayload {
-  entryId?: string
-  clientEntryKey?: string
-  lexemeId?: string
-  field?: string
-  acceptedContent?: unknown
-  finalContent?: unknown
-  metadata?: Record<string, unknown>
-}
+export type {
+  ReferenceHelperType,
+  ReferenceHelperProvider,
+  ReferenceHelperAction,
+  ReferenceHelperEventPayload,
+  ReferenceHelperActionPayload
+} from '~shared/reference-helpers'
+import type {
+  ReferenceHelperAction,
+  ReferenceHelperActionPayload,
+  ReferenceHelperEventPayload
+} from '~shared/reference-helpers'
 
 export function useReferenceHelperTracking() {
   async function logReferenceHelperEvent(payload: ReferenceHelperEventPayload): Promise<string | null> {

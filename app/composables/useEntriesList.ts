@@ -3,7 +3,7 @@ import { ref, reactive, computed } from 'vue'
 import { restoreEntriesFromLocalStorage } from '~/composables/useEntriesLocalStorage'
 import { ALL_FILTER_VALUE, SORTABLE_COLUMN_KEYS } from '~/utils/entriesTableConstants'
 import type { Entry } from '~/types'
-import type { EntryBaselineSnapshot } from '~/composables/useEntryBaseline'
+import { deepCopy, type EntryBaselineSnapshot } from '~/composables/useEntryBaseline'
 import { CACHE_TTL, clearCacheByKey } from '~/composables/useDataCache'
 
 type EntriesResponse = {
@@ -13,6 +13,17 @@ type EntriesResponse = {
   perPage: number
   totalPages: number
   grouped?: boolean
+}
+
+const MAX_LIST_CACHE_ENTRIES = 20
+const MAX_ALL_CACHE_ENTRIES = 2
+
+function isAbortError(error: any): boolean {
+  return (
+    error?.name === 'AbortError' ||
+    error?.cause?.name === 'AbortError' ||
+    (typeof error?.message === 'string' && error.message.toLowerCase().includes('abort'))
+  )
 }
 
 export function useEntriesList(
@@ -30,6 +41,7 @@ export function useEntriesList(
   const aggregatedGroups = ref<Array<{ headwordDisplay: string; headwordNormalized: string; entries: Entry[] }>>([])
   const lexemeGroups = ref<Array<{ headwordDisplay: string; headwordNormalized: string; entries: Entry[] }>>([])
   const loading = ref(true)
+  const fetchError = ref<string | null>(null)
   const isAllFetched = ref(false)
   const currentPage = ref(1)
   const pagination = reactive({
@@ -38,6 +50,14 @@ export function useEntriesList(
     perPage: 20,
     totalPages: 0
   })
+
+  // 競態保護：遞增序號 + AbortController
+  let activeRequestId = 0
+  let activeAbortController: AbortController | null = null
+
+  // LRU 緩存鍵追蹤（控制 payload.data 體積）
+  const listCacheOrder: string[] = []
+  const allCacheOrder: string[] = []
 
   const cacheKey = computed(() => {
     const parts = [
@@ -73,10 +93,27 @@ export function useEntriesList(
     return parts.join('|')
   })
 
-  async function fetchFromAPI(): Promise<EntriesResponse> {
+  function writeCachedResponse(key: string, response: EntriesResponse, orderList: string[], maxSize: number) {
+    const nuxtApp = useNuxtApp()
+    const tsKey = `_ts_${key}`
+    nuxtApp.payload.data[key] = response
+    nuxtApp.payload.data[tsKey] = Date.now()
+
+    const existingIdx = orderList.indexOf(key)
+    if (existingIdx >= 0) orderList.splice(existingIdx, 1)
+    orderList.push(key)
+
+    while (orderList.length > maxSize) {
+      const evicted = orderList.shift()
+      if (evicted) {
+        delete nuxtApp.payload.data[evicted]
+        delete nuxtApp.payload.data[`_ts_${evicted}`]
+      }
+    }
+  }
+
+  function buildBaseQuery(requestViewMode: string): Record<string, any> {
     const query: Record<string, any> = {
-      page: currentPage.value,
-      perPage: pagination.perPage,
       sortBy: sortBy.value,
       sortOrder: sortOrder.value
     }
@@ -88,15 +125,28 @@ export function useEntriesList(
     if (filters.createdBy) query.createdBy = filters.createdBy
     if (includeFaanjyut.value) query.includeFaanjyut = true
 
-    if (viewMode.value === 'aggregated') query.groupBy = 'headword'
-    if (viewMode.value === 'lexeme') query.groupBy = 'lexeme'
+    if (requestViewMode === 'aggregated') query.groupBy = 'headword'
+    if (requestViewMode === 'lexeme') query.groupBy = 'lexeme'
+    return query
+  }
 
-    return await $fetch<EntriesResponse>('/api/entries', { query })
+  function startRequest(): { reqId: number; signal: AbortSignal; requestViewMode: string } {
+    activeAbortController?.abort()
+    activeAbortController = new AbortController()
+    activeRequestId += 1
+    return {
+      reqId: activeRequestId,
+      signal: activeAbortController.signal,
+      requestViewMode: viewMode.value
+    }
   }
 
   async function fetchAllEntries() {
     isAllFetched.value = true
     loading.value = true
+    fetchError.value = null
+    const { reqId, signal, requestViewMode } = startRequest()
+
     try {
       const key = allFetchCacheKey.value
       const nuxtApp = useNuxtApp()
@@ -106,55 +156,54 @@ export function useEntriesList(
       const timestamp = nuxtApp.payload.data[tsKey] as number | undefined
 
       let response: EntriesResponse
-
       if (cached !== undefined && timestamp && Date.now() - timestamp < CACHE_TTL.entries) {
         response = cached
       } else {
-        const query: Record<string, any> = {
-          all: true,
-          sortBy: sortBy.value,
-          sortOrder: sortOrder.value
+        const query = {
+          ...buildBaseQuery(requestViewMode),
+          all: true
         }
-
-        if (searchQuery.value) query.query = searchQuery.value
-        if (filters.dialect && filters.dialect !== ALL_FILTER_VALUE) query.dialectName = filters.dialect
-        if (filters.status && filters.status !== ALL_FILTER_VALUE) query.status = filters.status
-        if (filters.theme && filters.theme !== ALL_FILTER_VALUE) query.themeIdL3 = Number(filters.theme)
-        if (filters.createdBy) query.createdBy = filters.createdBy
-        if (includeFaanjyut.value) query.includeFaanjyut = true
-
-        if (viewMode.value === 'aggregated') query.groupBy = 'headword'
-        if (viewMode.value === 'lexeme') query.groupBy = 'lexeme'
-
-        response = await $fetch<EntriesResponse>('/api/entries', { query })
-        nuxtApp.payload.data[key] = response
-        nuxtApp.payload.data[tsKey] = Date.now()
+        response = await $fetch<EntriesResponse>('/api/entries', { query, signal })
+        if (reqId !== activeRequestId) return
+        writeCachedResponse(key, response, allCacheOrder, MAX_ALL_CACHE_ENTRIES)
       }
 
-      processResponse(response)
-    } catch (error) {
+      if (reqId !== activeRequestId) return
+      processResponse(response, requestViewMode)
+    } catch (error: any) {
+      if (isAbortError(error) || reqId !== activeRequestId) return
       console.error('Failed to fetch all entries:', error)
+      fetchError.value = error?.data?.message || error?.message || '載入詞條失敗，請重試'
     } finally {
-      loading.value = false
+      if (reqId === activeRequestId) {
+        loading.value = false
+        activeAbortController = null
+      }
     }
   }
 
-  function processResponse(response: EntriesResponse) {
+  function processResponse(response: EntriesResponse, requestViewMode: string) {
+    // 深拷貝緩存回應，避免行內編輯就地污染 nuxtApp.payload.data
     if (response.grouped && Array.isArray(response.data)) {
       const nextGroups = response.data.map((g: any) => ({
         headwordDisplay: g.headwordDisplay ?? g.headwordNormalized ?? '',
         headwordNormalized: g.headwordNormalized ?? g.headwordDisplay ?? '',
-        entries: (g.entries ?? []).map((e: any) => ({ ...e, _isNew: false, _isDirty: false } as Entry))
+        entries: (g.entries ?? []).map((e: any) => ({ ...deepCopy(e), _isNew: false, _isDirty: false } as Entry))
       }))
       const nextBaseline = new Map<string, any>()
       nextGroups.forEach((g: any) => g.entries.forEach((e: any) => nextBaseline.set(String(e.id ?? ''), makeBaselineSnapshot(e))))
       entryBaselineById.value = nextBaseline
 
-      if (viewMode.value === 'lexeme') lexemeGroups.value = nextGroups
-      else aggregatedGroups.value = nextGroups
+      if (requestViewMode === 'lexeme') {
+        lexemeGroups.value = nextGroups
+        aggregatedGroups.value = []
+      } else {
+        aggregatedGroups.value = nextGroups
+        lexemeGroups.value = []
+      }
       entries.value = []
     } else {
-      const nextEntries = response.data.map((e: any) => ({ ...e, _isNew: false, _isDirty: false } as Entry))
+      const nextEntries = response.data.map((e: any) => ({ ...deepCopy(e), _isNew: false, _isDirty: false } as Entry))
       const nextBaseline = new Map<string, any>()
       nextEntries.forEach((e: any) => nextBaseline.set(String(e.id ?? ''), makeBaselineSnapshot(e)))
       entryBaselineById.value = nextBaseline
@@ -173,12 +222,12 @@ export function useEntriesList(
       filters.theme === ALL_FILTER_VALUE
 
     if (restoredEntries.length > 0) {
-      if (viewMode.value === 'aggregated' || viewMode.value === 'lexeme') {
+      if (requestViewMode === 'aggregated' || requestViewMode === 'lexeme') {
         restoredEntries.forEach((restoredEntry) => {
           const restoredId = String((restoredEntry as any).id ?? '')
           let applied = false
           if (restoredId) {
-            const base = viewMode.value === 'lexeme' ? lexemeGroups.value : aggregatedGroups.value
+            const base = requestViewMode === 'lexeme' ? lexemeGroups.value : aggregatedGroups.value
             for (const g of base) {
               const hit = g.entries.find(e => String((e as any).id ?? '') === restoredId)
               if (hit) {
@@ -208,36 +257,49 @@ export function useEntriesList(
   async function fetchEntries() {
     isAllFetched.value = false
     loading.value = true
+    fetchError.value = null
+    const { reqId, signal, requestViewMode } = startRequest()
+
     try {
       const key = cacheKey.value
       const nuxtApp = useNuxtApp()
       const tsKey = `_ts_${key}`
-      
+
       const cached = nuxtApp.payload.data[key] as EntriesResponse | undefined
       const timestamp = nuxtApp.payload.data[tsKey] as number | undefined
-      
+
       let response: EntriesResponse
-      
       if (cached !== undefined && timestamp && Date.now() - timestamp < CACHE_TTL.entries) {
         response = cached
       } else {
-        response = await fetchFromAPI()
-        nuxtApp.payload.data[key] = response
-        nuxtApp.payload.data[tsKey] = Date.now()
+        const query = {
+          ...buildBaseQuery(requestViewMode),
+          page: currentPage.value,
+          perPage: pagination.perPage
+        }
+        response = await $fetch<EntriesResponse>('/api/entries', { query, signal })
+        if (reqId !== activeRequestId) return
+        writeCachedResponse(key, response, listCacheOrder, MAX_LIST_CACHE_ENTRIES)
       }
-      
-      processResponse(response)
-    } catch (error) {
+
+      if (reqId !== activeRequestId) return
+      processResponse(response, requestViewMode)
+    } catch (error: any) {
+      if (isAbortError(error) || reqId !== activeRequestId) return
       console.error('Failed to fetch entries:', error)
+      fetchError.value = error?.data?.message || error?.message || '載入詞條失敗，請重試'
     } finally {
-      loading.value = false
+      if (reqId === activeRequestId) {
+        loading.value = false
+        activeAbortController = null
+      }
     }
   }
 
   function handleSearch() {
     currentPage.value = 1
-    if (isAllFetched.value) fetchAllEntries()
-    else fetchEntries()
+    if (isAllFetched.value) return fetchAllEntries()
+    return fetchEntries()
   }
 
   function handleSort(key: string) {
@@ -248,13 +310,15 @@ export function useEntriesList(
       sortBy.value = key
       sortOrder.value = 'asc'
     }
-    if (isAllFetched.value) fetchAllEntries()
-    else fetchEntries()
+    if (isAllFetched.value) return fetchAllEntries()
+    return fetchEntries()
   }
 
   function invalidateCache() {
     clearCacheByKey('entries-list')
     clearCacheByKey('entries-all')
+    listCacheOrder.length = 0
+    allCacheOrder.length = 0
   }
 
   return {
@@ -262,6 +326,7 @@ export function useEntriesList(
     aggregatedGroups,
     lexemeGroups,
     loading,
+    fetchError,
     isAllFetched,
     currentPage,
     pagination,

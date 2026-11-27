@@ -57,6 +57,7 @@ const props = withDefaults(defineProps<{
 const FAANJYUT_READONLY_HINT = '此詞條來自泛粵字表，資料為唯讀。如需編輯，請前往泛粵模塊。'
 
 const TIP_MAX_WIDTH = 260
+const TIP_ESTIMATED_HEIGHT = 64
 const TIP_GAP = 6
 const TIP_VIEWPORT_PADDING = 8
 
@@ -67,18 +68,38 @@ const tipTop = ref(0)
 const showTip = (event: MouseEvent | FocusEvent) => {
   const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
   const viewportWidth = window.innerWidth
+  const viewportHeight = window.innerHeight
   // 優先與小標左對齊；超出右緣時右對齊視窗，再不行就貼左緣
   tipLeft.value = Math.min(
     Math.max(rect.left, TIP_VIEWPORT_PADDING),
     Math.max(viewportWidth - TIP_MAX_WIDTH - TIP_VIEWPORT_PADDING, TIP_VIEWPORT_PADDING)
   )
-  tipTop.value = rect.bottom + TIP_GAP
+  const belowTop = rect.bottom + TIP_GAP
+  const aboveTop = rect.top - TIP_ESTIMATED_HEIGHT - TIP_GAP
+  tipTop.value = (belowTop + TIP_ESTIMATED_HEIGHT > viewportHeight - TIP_VIEWPORT_PADDING && aboveTop >= TIP_VIEWPORT_PADDING)
+    ? aboveTop
+    : belowTop
   tipVisible.value = true
 }
 
 const hideTip = () => {
   tipVisible.value = false
 }
+
+watch(tipVisible, (visible) => {
+  if (!import.meta.client) return
+  if (visible) {
+    window.addEventListener('scroll', hideTip, { capture: true, passive: true })
+  } else {
+    window.removeEventListener('scroll', hideTip, { capture: true })
+  }
+})
+
+onUnmounted(() => {
+  if (import.meta.client) {
+    window.removeEventListener('scroll', hideTip, { capture: true })
+  }
+})
 
 const href = computed(() => {
   if (!props.lexemeId) return ''

@@ -8,25 +8,25 @@
     <!-- 第一行：詞頭、方言/狀態/日期 或 粵拼/出處 -->
     <div class="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-gray-700 dark:text-gray-300">
       <span class="font-medium text-gray-900 dark:text-gray-100">{{ item.headwordDisplay }}</span>
-      <template v-if="isDbStyle">
-        <span v-if="item.dialectLabel" :class="accentTextClass">{{ item.dialectLabel }}</span>
+      <template v-if="dbItem">
+        <span v-if="dbItem.dialectLabel" :class="accentTextClass">{{ dbItem.dialectLabel }}</span>
         <span
-          v-if="item.status !== undefined"
+          v-if="dbItem.status !== undefined"
           :class="[
-            item.status === 'draft' && 'text-gray-500 dark:text-gray-400',
-            item.status === 'pending_review' && 'text-amber-600 dark:text-amber-400',
-            item.status === 'approved' && 'text-green-600 dark:text-green-400',
-            item.status === 'rejected' && 'text-red-600 dark:text-red-400'
+            dbItem.status === 'draft' && 'text-gray-500 dark:text-gray-400',
+            dbItem.status === 'pending_review' && 'text-amber-600 dark:text-amber-400',
+            dbItem.status === 'approved' && 'text-green-600 dark:text-green-400',
+            dbItem.status === 'rejected' && 'text-red-600 dark:text-red-400'
           ]"
         >
-          {{ item.statusLabel }}
+          {{ dbItem.statusLabel }}
         </span>
-        <span v-if="item.createdAtLabel" class="text-gray-400 dark:text-gray-500">{{ item.createdAtLabel }}</span>
+        <span v-if="dbItem.createdAtLabel" class="text-gray-400 dark:text-gray-500">{{ dbItem.createdAtLabel }}</span>
       </template>
-      <template v-else>
-        <span v-if="item.jyutping" class="font-mono text-gray-600 dark:text-gray-400">{{ item.jyutping }}</span>
-        <span v-if="item.dialectLabel" :class="accentTextClass">{{ item.dialectLabel }}</span>
-        <span v-if="item.sourceBook" class="text-gray-400 dark:text-gray-500">{{ item.sourceBook }}</span>
+      <template v-else-if="jyutjyuItem">
+        <span v-if="jyutjyuItem.jyutping" class="font-mono text-gray-600 dark:text-gray-400">{{ jyutjyuItem.jyutping }}</span>
+        <span v-if="jyutjyuItem.dialectLabel" :class="accentTextClass">{{ jyutjyuItem.dialectLabel }}</span>
+        <span v-if="jyutjyuItem.sourceBook" class="text-gray-400 dark:text-gray-500">{{ jyutjyuItem.sourceBook }}</span>
       </template>
       <UButton
         v-if="showApplyTemplate"
@@ -47,13 +47,13 @@
           {{ item.definitionSummary }}
         </p>
         <div
-          v-if="isDbStyle && (item.themeLabel !== undefined || item.senseCount !== undefined)"
+          v-if="dbItem && (dbItem.themeLabel !== undefined || dbItem.senseCount !== undefined)"
           class="mt-0.5 flex flex-wrap items-center gap-x-2 text-gray-500 dark:text-gray-500"
         >
-          <span v-if="item.themeLabel">分類：{{ item.themeLabel }}</span>
-          <span v-if="item.themeLabel != null && item.senseCount != null">·</span>
-          <span v-if="item.senseCount != null">共 {{ item.senseCount }} 個義項</span>
-          <span v-if="item.metaLabel">· {{ item.metaLabel }}</span>
+          <span v-if="dbItem.themeLabel">分類：{{ dbItem.themeLabel }}</span>
+          <span v-if="dbItem.themeLabel != null && dbItem.senseCount != null">·</span>
+          <span v-if="dbItem.senseCount != null">共 {{ dbItem.senseCount }} 個義項</span>
+          <span v-if="dbItem.metaLabel">· {{ dbItem.metaLabel }}</span>
         </div>
       </div>
       <UButton
@@ -116,7 +116,8 @@ defineEmits<{
   'apply-template': [id: string]
 }>()
 
-const isDbStyle = computed(() => isDbItem(props.item))
+const dbItem = computed<EntryPreviewItemDb | null>(() => (isDbItem(props.item) ? props.item : null))
+const jyutjyuItem = computed<EntryPreviewItemJyutjyu | null>(() => (isDbItem(props.item) ? null : props.item))
 
 const variantBorderClass = computed(() => {
   switch (props.variant) {

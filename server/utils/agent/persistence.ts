@@ -1,6 +1,6 @@
 import { nanoid } from 'nanoid'
 import mongoose from 'mongoose'
-import type { AgentChatMessage } from '../../../app/types/agent'
+import type { AgentChatMessage } from '../../../shared/agent'
 import { AgentAuditEvent, type AgentAuditEventType } from '../AgentAuditEvent'
 import { AgentConversation } from '../AgentConversation'
 import { AgentMessage } from '../AgentMessage'

@@ -1,8 +1,8 @@
 import type { Ref } from 'vue'
-import { ref } from 'vue'
+import { onUnmounted, ref } from 'vue'
 import { getThemeById } from '~/composables/useThemeData'
 import { getEntryKey, getEntryIdString } from '~/utils/entryKey'
-import type { Entry, Register } from '~/types'
+import type { Entry, Example, Register } from '~/types'
 
 export interface ThemeAISuggestion {
   suggestionId?: string
@@ -58,6 +58,11 @@ export interface UseEntriesAISuggestionsOptions {
 
 export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions) {
   const { editingCell, editValue, currentPageEntries } = options
+  const toast = useToast()
+
+  function notifyAI(title: string, color: 'warning' | 'error' = 'error') {
+    toast.add({ title, color })
+  }
 
   const aiSuggestion = ref<string | null>(null)
   const aiSuggestionId = ref<string | null>(null)
@@ -406,7 +411,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
             method: 'POST',
             body: {
               expression: headword,
-              region: 'hongkong',
+              region: entry.dialect?.name || 'hongkong',
               clientEntryKey: entryId,
               entryId: getRealEntryId(entry),
               field: 'senses.0.definition',
@@ -469,9 +474,12 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
             aiSuggestionId.value = definitionResponse.data.suggestionId || null
             aiSuggestionForField.value = targetField
             const stillEditingThisCell = editingCell.value && String(editingCell.value.entryId) === entryId && editingCell.value.field === targetField
+            const stillEditingTriggerCell = editingCell.value && String(editingCell.value.entryId) === entryId && editingCell.value.field === 'phonetic'
             if (!stillEditingThisCell) {
-              // 用戶已切換到其他儲存格，記錄為 ignored
-              enqueueIgnoredAISuggestion(definitionResponse.data.suggestionId, entryId, getRealEntryId(entry), 'senses.0.definition', 'cell_switched')
+              // 僅在用戶已離開觸發列（非停留在同詞條粵拼格等待 Tab 進入釋義格）時標記 ignored
+              if (!stillEditingTriggerCell) {
+                enqueueIgnoredAISuggestion(definitionResponse.data.suggestionId, entryId, getRealEntryId(entry), 'senses.0.definition', 'cell_switched')
+              }
               const key = `${entryId}-${targetField}`
               pendingAISuggestions.value.set(key, { entryId, field: targetField, text: suggestionText, suggestionId: definitionResponse.data.suggestionId })
               pendingAISuggestions.value = new Map(pendingAISuggestions.value)
@@ -527,7 +535,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
 
   async function generateAIExamples(entry: Entry) {
     if (!entry.headword?.display || !entry.senses?.[0]?.definition) {
-      alert('請先填寫詞條文本和釋義')
+      notifyAI('請先填寫詞條文本和釋義', 'warning')
       return
     }
     aiLoadingFor.value = { entryKey: getEntryKey(entry), action: 'examples' }
@@ -538,7 +546,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
         body: {
           expression: entry.headword!.display,
           definition: entry.senses[0].definition,
-          region: 'hongkong',
+          region: entry.dialect?.name || 'hongkong',
           clientEntryKey: entryKey,
           entryId: getRealEntryId(entry),
           field: 'senses.0.examples',
@@ -552,11 +560,11 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
         if (firstSense) {
           if (!firstSense.examples) firstSense.examples = []
           const examples = firstSense.examples
-          const acceptedExamples = examplesData.map((ex: any) => ({
-            text: ex.sentence || ex.text,
+          const acceptedExamples: Example[] = examplesData.map((ex: any) => ({
+            text: ex.sentence || ex.text || '',
             translation: ex.explanation || ex.translation,
             scenario: ex.scenario,
-            source: 'ai_generated'
+            source: 'ai_generated' as const
           }))
           examples.push(...acceptedExamples)
           const acceptedContent = [...examples]
@@ -581,7 +589,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
       }
     } catch (error) {
       console.error('AI examples generation error:', error)
-      alert('生成例句失敗')
+      notifyAI('生成例句失敗')
     } finally {
       aiLoadingFor.value = null
     }
@@ -589,7 +597,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
 
   async function generateAIDefinition(entry: Entry) {
     if (!entry.headword?.display) {
-      alert('請先填寫詞條文本')
+      notifyAI('請先填寫詞條文本', 'warning')
       return
     }
     const key = getEntryKey(entry)
@@ -600,7 +608,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
         method: 'POST',
         body: {
           expression: entry.headword.display,
-          region: 'hongkong',
+          region: entry.dialect?.name || 'hongkong',
           clientEntryKey: entryKey,
           entryId: getRealEntryId(entry),
           field: 'senses.0.definition',
@@ -617,12 +625,12 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
         })
         definitionAISuggestions.value = new Map(definitionAISuggestions.value)
       } else {
-        alert('AI 未能生成釋義，請檢查服務端日誌')
+        notifyAI('AI 未能生成釋義，請稍後重試')
       }
     } catch (error: any) {
       console.error('[Frontend] AI definition generation error:', error)
-      const errMsg = error?.data?.message || error?.message || JSON.stringify(error)
-      alert(`生成釋義失敗: ${errMsg}`)
+      const errMsg = error?.data?.message || error?.message || '未知錯誤'
+      notifyAI(`生成釋義失敗：${errMsg}`)
     } finally {
       aiLoadingFor.value = null
     }
@@ -630,7 +638,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
 
   async function generateAICategorization(entry: Entry) {
     if (!entry.headword?.display) {
-      alert('請先填寫詞條文本')
+      notifyAI('請先填寫詞條文本', 'warning')
       return
     }
     aiLoadingFor.value = { entryKey: getEntryKey(entry), action: 'theme' }
@@ -669,11 +677,11 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
           themeAISuggestions.value = new Map(themeAISuggestions.value)
         }
       } else {
-        alert('AI 未能生成分類，請重試或手動選擇')
+        notifyAI('AI 未能生成分類，請重試或手動選擇', 'warning')
       }
     } catch (error: any) {
       console.error('AI categorization error:', error)
-      alert(`AI分類失敗: ${error?.data?.message || error?.message || '未知錯誤'}`)
+      notifyAI(`AI 分類失敗：${error?.data?.message || error?.message || '未知錯誤'}`)
     } finally {
       aiLoadingFor.value = null
     }
@@ -681,7 +689,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
 
   async function generateAIRegister(entry: Entry) {
     if (!entry.headword?.display) {
-      alert('請先填寫詞條文本')
+      notifyAI('請先填寫詞條文本', 'warning')
       return
     }
     const key = getEntryKey(entry)
@@ -711,11 +719,11 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
         })
         registerAISuggestions.value = new Map(registerAISuggestions.value)
       } else {
-        alert('AI 未能生成語域建議，請重試或手動選擇')
+        notifyAI('AI 未能生成語域建議，請重試或手動選擇', 'warning')
       }
     } catch (error: any) {
       console.error('AI register generation error:', error)
-      alert(`AI語域建議失敗: ${error?.data?.message || error?.message || '未知錯誤'}`)
+      notifyAI(`AI 語域建議失敗：${error?.data?.message || error?.message || '未知錯誤'}`)
     } finally {
       aiLoadingFor.value = null
     }
@@ -998,6 +1006,40 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
     definitionAISuggestions.value = new Map(definitionAISuggestions.value)
   }
 
+  function pruneTransientSuggestions(activeEntryKeys: Set<string>) {
+    const pruneMap = <T>(source: Ref<Map<string, T>>, keyExtractor?: (k: string) => string) => {
+      let changed = false
+      const next = new Map<string, T>()
+      source.value.forEach((value, key) => {
+        const entryKey = keyExtractor ? keyExtractor(key) : key
+        if (activeEntryKeys.has(entryKey)) {
+          next.set(key, value)
+        } else {
+          changed = true
+        }
+      })
+      if (changed) source.value = next
+    }
+    pruneMap(themeAISuggestions)
+    pruneMap(definitionAISuggestions)
+    pruneMap(registerAISuggestions)
+    pruneMap(pendingAISuggestions, (k) => {
+      const idx = k.lastIndexOf('-')
+      return idx > 0 ? k.slice(0, idx) : k
+    })
+  }
+
+  onUnmounted(() => {
+    if (aiDebounceTimer.value) {
+      clearTimeout(aiDebounceTimer.value)
+      aiDebounceTimer.value = null
+    }
+    if (aiSuggestAbortController.value) {
+      aiSuggestAbortController.value.abort()
+      aiSuggestAbortController.value = null
+    }
+  })
+
   return {
     aiSuggestion,
     aiSuggestionId,
@@ -1031,6 +1073,7 @@ export function useEntriesAISuggestions(options: UseEntriesAISuggestionsOptions)
     markModifiedAISuggestionsForEntry,
     clearAcceptedAITrackersForEntry,
     migrateAcceptedAITrackersEntryId,
+    pruneTransientSuggestions,
     // ignored 佇列管理
     enqueueIgnoredAISuggestion,
     flushPendingIgnored,

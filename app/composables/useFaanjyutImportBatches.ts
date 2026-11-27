@@ -1,9 +1,10 @@
 import type { FaanJyutImportBatchSummary } from '~/types/faanjyut'
 import type { PaginatedResponse } from '~/types'
+import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 /**
- * 泛粵導入批次列表（FaanjyutV1Design §10.1：GET /api/faanjyut/import-batches）。
- * 分頁參數 page/perPage；響應信封 { success, data, total, page, perPage, totalPages }。
+ * 泛粵導入批次列表（GET /api/faanjyut/import-batches）。
+ * 僅在請求成功時同步 page，失敗保持原頁並顯示錯誤。
  */
 export function useFaanjyutImportBatches() {
   const batches = ref<FaanJyutImportBatchSummary[]>([])
@@ -14,7 +15,15 @@ export function useFaanjyutImportBatches() {
   const loading = ref(false)
   const errorMessage = ref<string | null>(null)
 
-  async function fetchBatches(options: { page?: number; perPage?: number } = {}): Promise<void> {
+  let requestSeq = 0
+  let controller: AbortController | null = null
+
+  async function fetchBatches(options: { page?: number; perPage?: number } = {}): Promise<boolean> {
+    controller?.abort()
+    const seq = ++requestSeq
+    const localController =
+      typeof AbortController !== 'undefined' ? new AbortController() : null
+    controller = localController
     loading.value = true
     errorMessage.value = null
     try {
@@ -22,19 +31,37 @@ export function useFaanjyutImportBatches() {
       params.set('page', String(options.page ?? page.value))
       params.set('perPage', String(options.perPage ?? perPage.value))
       const response = await $fetch<PaginatedResponse<FaanJyutImportBatchSummary>>(
-        `/api/faanjyut/import-batches?${params.toString()}`
+        `/api/faanjyut/import-batches?${params.toString()}`,
+        {
+          ...(localController ? { signal: localController.signal } : {}),
+        },
       )
+      if (seq !== requestSeq) return false
       batches.value = response.data
       total.value = response.total
       page.value = response.page
       perPage.value = response.perPage
       totalPages.value = response.totalPages
+      return true
     } catch (error: any) {
-      errorMessage.value = error?.data?.message || error?.message || '獲取導入批次列表失敗'
+      const aborted =
+        error?.name === 'AbortError' || localController?.signal.aborted
+      if (!aborted && seq === requestSeq) {
+        errorMessage.value = extractFaanJyutError(error, '獲取導入批次列表失敗')
+      }
+      return false
     } finally {
-      loading.value = false
+      if (seq === requestSeq) {
+        loading.value = false
+        if (controller === localController) controller = null
+      }
     }
   }
+
+  onBeforeUnmount(() => {
+    controller?.abort()
+    controller = null
+  })
 
   return { batches, total, page, perPage, totalPages, loading, errorMessage, fetchBatches }
 }

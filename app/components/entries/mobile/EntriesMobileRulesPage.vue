@@ -38,11 +38,15 @@
               <p class="text-xs text-gray-500 dark:text-gray-400">
                 {{ rule.kind === 'formatting' ? '格式化' : '驗證' }}
                 · {{ rule.condition.kind === 'formula' ? '公式' : '正則' }}
-                · 欄位：{{ rule.targetFields.join(', ') }}
+                · 欄位：{{ formatTargetFields(rule.targetFields) }}
               </p>
             </div>
             <div class="flex items-center gap-2 shrink-0">
               <button
+                type="button"
+                role="switch"
+                :aria-checked="rule.enabled"
+                :aria-label="`${rule.enabled ? '停用' : '啟用'}規則 ${rule.name}`"
                 class="relative w-10 h-5 rounded-full transition-colors"
                 :class="rule.enabled ? 'bg-primary' : 'bg-gray-300 dark:bg-gray-600'"
                 @click="$emit('toggle-rule', rule.id)"
@@ -57,6 +61,7 @@
                 color="error"
                 variant="ghost"
                 size="xs"
+                :aria-label="`移除規則 ${rule.name}`"
                 @click="$emit('remove-rule', rule.id)"
               />
             </div>
@@ -68,6 +73,8 @@
 </template>
 
 <script setup lang="ts">
+import { ADVANCED_FILTER_FIELD_LABELS } from '~/utils/entriesTableConstants'
+
 interface RuleOverlay {
   id: string
   name: string
@@ -88,6 +95,12 @@ defineEmits<{
   'toggle-rule': [ruleId: string]
   'remove-rule': [ruleId: string]
 }>()
+
+function formatTargetFields(fields: string[]): string {
+  return fields
+    .map(field => (ADVANCED_FILTER_FIELD_LABELS as Record<string, string>)[field] || field)
+    .join('、')
+}
 
 function presetColor(preset: string): string {
   const colors: Record<string, string> = {

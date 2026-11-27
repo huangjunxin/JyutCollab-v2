@@ -18,15 +18,15 @@
           </div>
         </div>
         <div v-if="!readOnly" class="flex items-center gap-1 shrink-0">
-          <UButton icon="i-heroicons-ellipsis-vertical" variant="ghost" color="neutral" size="sm" @click="showMoreMenu = !showMoreMenu" />
+          <UButton icon="i-heroicons-ellipsis-vertical" variant="ghost" color="neutral" size="sm" @click="() => { showMoreMenu = !showMoreMenu }" />
         </div>
       </div>
       <!-- More menu -->
       <div v-if="showMoreMenu && !readOnly" class="mt-2 py-1 border-t border-gray-200 dark:border-gray-700 space-y-0.5">
         <UButton v-if="!entry._isNew" icon="i-heroicons-document-duplicate" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('duplicate', entry); showMoreMenu = false">複製詞條</UButton>
-        <UButton v-if="!entry._isNew" icon="i-heroicons-folder-plus" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('make-new-lexeme', entry); showMoreMenu = false">拆出成新詞語</UButton>
-        <UButton v-if="!entry._isNew" icon="i-heroicons-arrows-right-left" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('join-lexeme', entry); showMoreMenu = false">加入其他詞語組</UButton>
-        <UButton v-if="!entry._isNew && entry.lexemeId" icon="i-heroicons-globe-asia-australia" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('open-external-etymons', entry); showMoreMenu = false">域外方音</UButton>
+        <UButton v-if="!entry._isNew && canEditExternalEtymons" icon="i-heroicons-folder-plus" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('make-new-lexeme', entry); showMoreMenu = false">拆出成新詞語</UButton>
+        <UButton v-if="!entry._isNew && canEditExternalEtymons" icon="i-heroicons-arrows-right-left" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('join-lexeme', entry); showMoreMenu = false">加入其他詞語組</UButton>
+        <UButton v-if="!entry._isNew && entry.lexemeId && canEditExternalEtymons" icon="i-heroicons-globe-asia-australia" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('open-external-etymons', entry); showMoreMenu = false">域外方音</UButton>
         <UButton v-if="!entry._isNew" icon="i-heroicons-trash" variant="ghost" color="error" size="sm" block class="justify-start" @click="$emit('delete', entry); showMoreMenu = false">刪除詞條</UButton>
       </div>
     </div>
@@ -36,9 +36,9 @@
       <!-- ===== 基本 ===== -->
       <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2 mt-1">基本</h3>
 
-      <EntriesMobileFieldRow label="詞頭" icon="i-heroicons-language" :value="entry.headword?.display || entry.text || ''" type="text" :is-editing="editingField === 'headword'" :disabled="readOnly" @click="!readOnly && startEdit('headword')" @update:model-value="(v: string) => updateField('headword', v)" @finish="finishEdit" />
+      <EntriesMobileFieldRow label="詞頭" icon="i-heroicons-language" :value="formatHeadwordWithVariants(entry)" type="text" :is-editing="editingField === 'headword'" :disabled="readOnly" @click="!readOnly && startEdit('headword')" @update:model-value="(v: string) => updateField('headword', v)" @finish="finishEdit" />
       <EntriesMobileFieldRow label="方言" icon="i-heroicons-map-pin" :value="getDialectLabel(entry.dialect?.name || '') || entry.dialect?.name || ''" type="select" :options="dialectOptions" :disabled="readOnly" @click="!readOnly && openSelectSheet('dialect')" />
-      <EntriesMobileFieldRow label="粵拼" icon="i-heroicons-speaker-wave" :value="entry.phonetic?.jyutping?.join('; ') || ''" type="text" :is-editing="editingField === 'phonetic'" :disabled="readOnly" @click="!readOnly && startEdit('phonetic')" @update:model-value="(v: string) => updateField('phonetic', v)" @finish="finishEdit" />
+      <EntriesMobileFieldRow label="粵拼" icon="i-heroicons-speaker-wave" :value="formatJyutpingReadings(entry)" type="text" :is-editing="editingField === 'phonetic'" :disabled="readOnly" @click="!readOnly && startEdit('phonetic')" @update:model-value="(v: string) => updateField('phonetic', v)" @finish="finishEdit" />
       <!-- Jyutdict 粵拼建議 -->
       <div v-if="jyutdictVisible && jyutdictSuggested && !readOnly" class="p-2 bg-blue-50/50 dark:bg-blue-900/20 border border-blue-200 dark:border-blue-800">
         <p class="text-xs text-blue-700 dark:text-blue-300 mb-1">泛粵典建議</p>
@@ -195,7 +195,7 @@
       </div>
       <div v-else-if="entry._isNew" class="flex gap-2">
         <UButton color="neutral" variant="soft" size="sm" block @click="$emit('cancel', entry)">取消</UButton>
-        <UButton color="primary" size="sm" block :loading="isSaving" @click="$emit('save', entry)">儲存草稿</UButton>
+        <UButton color="primary" size="sm" block :loading="isSaving" @click="$emit('save', entry)">儲存詞條</UButton>
       </div>
       <div v-else class="flex gap-2">
         <UButton v-if="entry._isDirty" color="neutral" variant="soft" size="sm" block @click="$emit('cancel', entry)">取消更改</UButton>
@@ -223,6 +223,12 @@ import type { Entry } from '~/types'
 import { getDialectLabel } from '~/utils/dialects'
 import { STATUS_LABELS, ENTRY_TYPE_LABELS } from '~/utils/entriesTableConstants'
 import { getThemeNameById } from '~/composables/useThemeData'
+import {
+  formatHeadwordWithVariants,
+  parseHeadwordWithVariants,
+  formatJyutpingReadings,
+  parseJyutpingReadings
+} from '~/utils/entriesHelpers'
 
 interface ThemeAISuggestion { level1Name: string; level2Name: string; level3Name: string; level1Id: number; level2Id: number; level3Id: number }
 interface DefinitionAISuggestion { definition: string; usageNotes?: string }
@@ -230,11 +236,12 @@ interface RegisterAISuggestion { register: string; confidence?: number; explanat
 interface FormattedDuplicateEntry { id: string; headwordDisplay: string; dialectLabel: string; statusLabel: string }
 interface JyutjyuRefFormattedItem { id: string; headwordDisplay: string; jyutping: string }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   entry: Entry
   dialectOptions: Array<{ value: string; label: string }>
   statusOptions: Array<{ value: string; label: string }>
   canChangeStatus: boolean
+  canEditExternalEtymons?: boolean
   readOnly?: boolean
   isSaving: boolean
 
@@ -255,7 +262,13 @@ const props = defineProps<{
   // Jyutdict suggestion
   jyutdictSuggested?: string
   jyutdictVisible?: boolean
-}>()
+}>(), {
+  canEditExternalEtymons: false,
+  readOnly: false,
+  duplicateEntries: () => [],
+  otherDialectEntries: () => [],
+  jyutjyuResults: () => []
+})
 
 const emit = defineEmits<{
   'back': []
@@ -356,31 +369,23 @@ function startEdit(field: string) {
 function updateField(field: string, value: string) {
   const entry = props.entry
   switch (field) {
-    case 'headword':
+    case 'headword': {
+      const { main, variants } = parseHeadwordWithVariants(value)
       if (!entry.headword) entry.headword = { display: '', normalized: '', isPlaceholder: false, variants: [] }
-      // 桌面端相同的 bracket parsing：「主詞頭 [異形1; 異形2]」
-      const raw = (value || '').trim()
-      let outside = raw
-      let inside = ''
-      const bracketMatch = raw.match(/^(.*?)(?:[\[［](.*)[\]］])\s*$/)
-      if (bracketMatch) {
-        outside = (bracketMatch[1] || '').trim()
-        inside = (bracketMatch[2] || '').trim()
-      }
-      const main = outside.trim()
-      const variants = inside
-        ? [...new Set(inside.split(/[;,，；]/).map(t => t.trim()).filter(t => t && t !== main))]
-        : []
       entry.headword.display = main
       entry.headword.normalized = main
       entry.headword.isPlaceholder = main.includes('□')
       entry.headword.variants = variants
       entry.text = main
       break
-    case 'phonetic':
+    }
+    case 'phonetic': {
+      const jyutping = parseJyutpingReadings(value)
       if (!entry.phonetic) entry.phonetic = { jyutping: [] }
-      entry.phonetic.jyutping = value.split(/[;,]/).map(s => s.trim()).filter(Boolean)
+      entry.phonetic.jyutping = jyutping
+      entry.phoneticNotation = jyutping[0] ?? ''
       break
+    }
   }
   entry._isDirty = true
   emit('update:entry', entry)

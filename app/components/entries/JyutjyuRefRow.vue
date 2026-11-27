@@ -2,14 +2,14 @@
   <tr
     class="bg-emerald-50/80 dark:bg-emerald-900/20 border-b border-gray-200 dark:border-gray-700"
     role="region"
-    aria-labelledby="jyutjyu-ref-title"
+    :aria-labelledby="headingId"
   >
     <td :colspan="colspan" class="px-3 py-2 align-top">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
             <UIcon name="i-heroicons-book-open" class="w-4 h-4 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />
-            <h3 id="jyutjyu-ref-title" class="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
+            <h3 :id="headingId" class="text-sm font-semibold text-emerald-700 dark:text-emerald-300">
               粵語詞叢參考
             </h3>
             <span v-if="isLoading" class="text-xs text-emerald-700 dark:text-emerald-300">查詢中...</span>
@@ -115,6 +115,7 @@ defineEmits<{
   'open-reference': []
 }>()
 
+const headingId = useId()
 const showDetail = ref(false)
 const detailModalOpen = ref(false)
 const detailJyutjyuRaw = ref<Record<string, any> | null>(null)

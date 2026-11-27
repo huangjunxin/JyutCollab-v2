@@ -3,13 +3,16 @@ import { STATUS_LABELS, ENTRY_TYPE_LABELS } from '~/utils/entriesTableConstants'
 import type { Entry } from '~/types'
 
 function formatJyutping(entry: Entry): string {
-  return entry.phonetic?.jyutping?.map(s => (s || '').trim()).filter(Boolean).join('; ') ?? ''
+  const arr = entry.phonetic?.jyutping?.map(s => (s || '').trim()).filter(Boolean)
+  if (arr && arr.length > 0) return arr.join('; ')
+  return (entry.phoneticNotation || '').trim()
 }
 
 /** 聚合組列顯示：粵拼（首條或「多種」） */
 export function getGroupPhonetic(group: { entries: Entry[] }): string {
+  if (!group.entries.length) return '—'
   const first = formatJyutping(group.entries[0]!)
-  if (!first) return '—'
+  if (!first) return group.entries.some(e => formatJyutping(e)) ? '多種' : '—'
   const allSame = group.entries.every(e => formatJyutping(e) === first)
   return allSame ? first : '多種'
 }

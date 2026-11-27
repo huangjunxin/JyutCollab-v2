@@ -1,31 +1,59 @@
 <script setup lang="ts">
-import { formatFaanJyutDateTime, formatFaanJyutNumber } from '~/utils/faanjyutFormat'
+import {
+  extractFaanJyutError,
+  formatFaanJyutDateTime,
+  formatFaanJyutNumber,
+} from '~/utils/faanjyutFormat'
 import type { FaanJyutExportOptions } from '~/types/faanjyut'
 
 definePageMeta({
   layout: 'default',
-  middleware: ['admin']
+  middleware: ['admin'],
 })
 
 const {
-  batches, total, totalPages, page, perPage, loading, errorMessage,
-  pendingExportId, createExport, fetchBatches, startPolling, stopPolling
+  batches,
+  total,
+  totalPages,
+  page,
+  perPage,
+  loading,
+  errorMessage,
+  pendingExportId,
+  createExport,
+  fetchBatches,
+  startPolling,
+  stopPolling,
 } = useFaanjyutExport()
 const toast = useToast()
 
-// 三個開關（FaanjyutV1Design §10.2：includeDrafts 默認關 / includeAudit 僅 admin / includeStyles）
 const includeDrafts = ref(false)
 const includeAudit = ref(false)
 const includeStyles = ref(false)
+const writeEnabled = ref(true)
 
 const generating = computed(() => pendingExportId.value !== null)
 
+async function checkWriteEnabled() {
+  try {
+    const res = await $fetch<{ success: boolean; data?: { writeEnabled?: boolean } }>(
+      '/api/faanjyut/matrix',
+      { query: { page: 1, perPage: 1 } },
+    )
+    if (typeof res.data?.writeEnabled === 'boolean') {
+      writeEnabled.value = res.data.writeEnabled
+    }
+  } catch {
+    // 保留默認狀態，啟動時由 POST /api/faanjyut/export 響應確認
+  }
+}
+
 async function onGenerate() {
-  if (generating.value) return
+  if (generating.value || !writeEnabled.value) return
   const options: FaanJyutExportOptions = {
     includeDrafts: includeDrafts.value,
     includeAudit: includeAudit.value,
-    includeStyles: includeStyles.value
+    includeStyles: includeStyles.value,
   }
   try {
     const batch = await createExport(options)
@@ -33,60 +61,89 @@ async function onGenerate() {
     toast.add({
       title: 'backup 導出已開始',
       description: batch.fileName,
-      icon: 'i-heroicons-arrow-up-tray'
+      icon: 'i-heroicons-arrow-up-tray',
     })
     startPolling()
     await fetchBatches({ page: 1 })
   } catch (error: any) {
+    const status = error?.statusCode ?? error?.status ?? error?.response?.status
+    if (status === 409) {
+      toast.add({
+        title: '已有正在進行中的導出任務',
+        description: '已為您刷新導出列表並繼續追蹤進度。',
+        color: 'warning',
+        icon: 'i-heroicons-arrow-path',
+      })
+      await fetchBatches({ page: 1 })
+      return
+    }
+    if (status === 503) {
+      writeEnabled.value = false
+    }
     toast.add({
       title: '啟動導出失敗',
-      description: error?.data?.message || error?.message || '請稍後重試',
+      description: extractFaanJyutError(error, '請稍後重試'),
       color: 'error',
-      icon: 'i-heroicons-exclamation-triangle'
+      icon: 'i-heroicons-exclamation-triangle',
     })
   }
 }
 
-// 輪詢結果：pending 批次出現終態 → toast + 停止輪詢
-watch([pendingExportId, batches], () => {
-  const id = pendingExportId.value
-  if (!id) return
-  const target = batches.value.find((b) => b.id === id)
-  if (!target) return
-  if (target.status === 'completed') {
-    toast.add({
-      title: 'backup 已生成',
-      description: `${target.fileName}（${formatFileSize(target.fileSize)}）`,
-      color: 'success',
-      icon: 'i-heroicons-check-circle'
-    })
-    pendingExportId.value = null
-    stopPolling()
-  } else if (target.status === 'failed') {
-    toast.add({
-      title: '導出失敗',
-      description: target.error || '請查看批次狀態',
-      color: 'error',
-      icon: 'i-heroicons-exclamation-triangle'
-    })
-    pendingExportId.value = null
-    stopPolling()
-  }
-})
+watch(
+  batches,
+  (list) => {
+    if (!pendingExportId.value) {
+      const running = list.find((b) => b.status === 'running')
+      if (running) {
+        pendingExportId.value = running.id
+        startPolling()
+      }
+      return
+    }
+    const id = pendingExportId.value
+    const target = list.find((b) => b.id === id)
+    if (!target) {
+      if (page.value === 1 && !list.some((b) => b.status === 'running')) {
+        pendingExportId.value = null
+        stopPolling()
+      }
+      return
+    }
+    if (target.status === 'completed') {
+      toast.add({
+        title: 'backup 已生成',
+        description: `${target.fileName}（${formatFileSize(target.fileSize)}）`,
+        color: 'success',
+        icon: 'i-heroicons-check-circle',
+      })
+      pendingExportId.value = null
+      stopPolling()
+    } else if (target.status === 'failed') {
+      toast.add({
+        title: '導出失敗',
+        description: target.error || '請查看批次狀態',
+        color: 'error',
+        icon: 'i-heroicons-exclamation-triangle',
+      })
+      pendingExportId.value = null
+      stopPolling()
+    }
+  },
+  { immediate: true },
+)
 
 async function onPageChange(newPage: number) {
   await fetchBatches({ page: newPage })
 }
 
 onMounted(() => {
-  fetchBatches({ page: 1 })
+  void Promise.all([fetchBatches({ page: 1 }), checkWriteEnabled()])
 })
 
 onBeforeUnmount(() => {
   stopPolling()
 })
 
-/** 字節數 → 可讀大小（B/KB/MB） */
 function formatFileSize(bytes: number | null): string {
   if (typeof bytes !== 'number' || !Number.isFinite(bytes)) return '—'
   if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
@@ -94,18 +151,15 @@ function formatFileSize(bytes: number | null): string {
   return `${bytes} B`
 }
 
-/** 開關狀態簡標：含=✓ / 不含=✗ */
 function switchText(flag: boolean): string {
   return flag ? '含 ✓' : '不含 ✗'
 }
 </script>
 
 <template>
-  <!-- 通欄容器（2026-08-06 統一）：與全局其他頁面一致，繼承 default.vue main 的 padding -->
   <div>
-    <!-- 模塊內子導航（矩陣/導入報告/導出三頁互通） -->
     <FaanjyutModuleNav />
-    <!-- ============ 頁頭 ============ -->
+
     <div class="flex flex-wrap items-start gap-4 mb-4">
       <div class="flex items-start gap-3 flex-1 min-w-[300px]">
         <span class="w-10 h-10 shrink-0 flex items-center justify-center border border-[var(--jc-accent)] bg-[var(--jc-accent-soft-strong)]">
@@ -121,7 +175,6 @@ function switchText(flag: boolean): string {
       </div>
     </div>
 
-    <!-- 說明條 -->
     <div class="jc-card border-l-4 border-l-[#3B82F6] p-3 mb-5 text-sm text-[var(--jc-body)] dark:text-slate-300">
       <strong>使用説明：</strong>v1 只有 backup 一種 scope——全部詞條組＋全部格＋註釋/鏈接/域外。
       <code class="jc-mono">includeDrafts</code> 默認關（排除草稿詞條及其關聯）；
@@ -130,21 +183,26 @@ function switchText(flag: boolean): string {
       下載為流式 ZIP，manifest 自身即包內證據（每文件記錄數 + SHA-256 可復算）。
     </div>
 
-    <!-- ============ 生成表單 ============ -->
     <section class="mb-8">
       <h2 class="jc-serif text-lg font-bold text-[var(--jc-ink-strong)] dark:text-white mb-2">生成 backup</h2>
+      <div
+        v-if="!writeEnabled"
+        class="jc-card border-l-4 border-l-amber-500 p-3 mb-3 text-sm text-amber-700 dark:text-amber-300"
+      >
+        泛粵寫入開關目前處於關閉（唯讀）狀態，無法啟動新的導出任務；仍可下載既有導出檔案。
+      </div>
       <div class="jc-card p-4">
         <div class="flex flex-wrap items-center gap-x-8 gap-y-3">
           <label class="flex items-center gap-2 text-sm text-[var(--jc-body)] dark:text-slate-300">
-            <USwitch v-model="includeDrafts" size="md" :disabled="generating" />
+            <USwitch v-model="includeDrafts" size="md" :disabled="generating || !writeEnabled" />
             含草稿詞條（<code class="jc-mono">includeDrafts</code>）
           </label>
           <label class="flex items-center gap-2 text-sm text-[var(--jc-body)] dark:text-slate-300">
-            <USwitch v-model="includeAudit" size="md" :disabled="generating" />
+            <USwitch v-model="includeAudit" size="md" :disabled="generating || !writeEnabled" />
             含編輯歷史（<code class="jc-mono">includeAudit</code>）
           </label>
           <label class="flex items-center gap-2 text-sm text-[var(--jc-body)] dark:text-slate-300">
-            <USwitch v-model="includeStyles" size="md" :disabled="generating" />
+            <USwitch v-model="includeStyles" size="md" :disabled="generating || !writeEnabled" />
             保留列樣式（<code class="jc-mono">includeStyles</code>）
           </label>
           <div class="ml-auto">
@@ -152,7 +210,7 @@ function switchText(flag: boolean): string {
               color="primary"
               icon="i-heroicons-arrow-up-tray"
               :loading="generating"
-              :disabled="generating"
+              :disabled="generating || !writeEnabled"
               @click="onGenerate"
             >
               {{ generating ? '生成中…' : '生成 backup' }}
@@ -165,7 +223,6 @@ function switchText(flag: boolean): string {
       </div>
     </section>
 
-    <!-- ============ 導出歷史 ============ -->
     <section class="mb-8">
       <h2 class="jc-serif text-lg font-bold text-[var(--jc-ink-strong)] dark:text-white mb-2">導出歷史</h2>
 
@@ -236,8 +293,9 @@ function switchText(flag: boolean): string {
         </p>
         <UPagination
           v-if="totalPages > 1"
-          v-model:page="page"
-          :total="totalPages"
+          :page="page"
+          :total="total"
+          :items-per-page="perPage"
           size="sm"
           @update:page="onPageChange"
         />

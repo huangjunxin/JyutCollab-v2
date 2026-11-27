@@ -57,7 +57,7 @@ describe('shared/dialects 泛粵新增 DialectId', () => {
     expect(getDialectLabelByRegionCode('JMBS')).toBe('江門 白沙')
     expect(getDialectLabelByRegionCode('jmbs')).toBe('江門 白沙')
     expect(getDialectColor('jiangmen_baisha')).not.toBe('')
-    expect(getDialectColor('other')).toBe('gray')
+    expect(getDialectColor('other')).toBe('neutral')
   })
 
   it('審計 M35：混合大小寫 regionCode 亦可查（高州 GZhou / 廉州 LZhou / 賀州 HZhou / 儋州 DZhou）', () => {

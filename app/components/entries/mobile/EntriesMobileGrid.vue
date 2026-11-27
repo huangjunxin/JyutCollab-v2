@@ -115,7 +115,7 @@
             }"
             :style="{ minHeight: density === 'compact' ? '36px' : '48px' }"
             @click="handleEntryClick($event, row.entry)"
-            @touchstart="handleRowTouchStart($event, row.entry)"
+            @touchstart.passive="handleRowTouchStart($event, row.entry)"
           >
             <!-- First column (headword + optional checkbox) -->
             <td
@@ -193,6 +193,7 @@
 
 <script setup lang="ts">
 import type { Entry } from '~/types'
+import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
 import { getDialectLabel } from '~/utils/dialects'
 import { isFaanJyutEntry } from '~shared/faanjyut'
 import { STATUS_LABELS } from '~/utils/entriesTableConstants'
@@ -203,7 +204,7 @@ type MobileRow =
   | { type: 'group'; group: MobileGroup; groupIndex: number }
   | { type: 'entry'; entry: Entry; groupIndex: number; entryIndexInGroup?: number }
 
-type MobileColumnDef = { key: string; label: string; width: string; type: string; get: (e: Entry) => unknown }
+type MobileColumnDef = EditableColumnDef
 
 const props = defineProps<{
   rows: MobileRow[]
@@ -261,12 +262,14 @@ onMounted(() => {
   scrollContainer.value?.addEventListener('touchstart', onTouchStart, { passive: true })
   scrollContainer.value?.addEventListener('touchmove', onTouchMove, { passive: true })
   scrollContainer.value?.addEventListener('touchend', onTouchEnd, { passive: true })
+  scrollContainer.value?.addEventListener('touchcancel', onTouchEnd, { passive: true })
 })
 
 onUnmounted(() => {
   scrollContainer.value?.removeEventListener('touchstart', onTouchStart)
   scrollContainer.value?.removeEventListener('touchmove', onTouchMove)
   scrollContainer.value?.removeEventListener('touchend', onTouchEnd)
+  scrollContainer.value?.removeEventListener('touchcancel', onTouchEnd)
   clearLongPressTimer()
 })
 
@@ -279,15 +282,19 @@ function clearLongPressTimer() {
 }
 
 function onTouchStart(e: TouchEvent) {
-  touchStartX = e.touches[0].clientX
-  touchStartY = e.touches[0].clientY
+  const touch = e.touches[0]
+  if (!touch) return
+  touchStartX = touch.clientX
+  touchStartY = touch.clientY
   touchMoved = false
 }
 
 function onTouchMove(e: TouchEvent) {
-  const dx = Math.abs(e.touches[0].clientX - touchStartX)
-  const dy = Math.abs(e.touches[0].clientY - touchStartY)
-  if (dx > 10 || dx > dy) {
+  const touch = e.touches[0]
+  if (!touch) return
+  const dx = Math.abs(touch.clientX - touchStartX)
+  const dy = Math.abs(touch.clientY - touchStartY)
+  if (dx > 10 || dy > 10) {
     touchMoved = true
     clearLongPressTimer()
   }
@@ -361,7 +368,7 @@ const STATUS_CLASSES: Record<string, string> = {
 }
 
 function getStatusClass(status?: string): string {
-  return STATUS_CLASSES[status || 'draft'] || STATUS_CLASSES.draft
+  return STATUS_CLASSES[status || 'draft'] ?? STATUS_CLASSES.draft!
 }
 
 function getStatusLabel(status?: string): string {

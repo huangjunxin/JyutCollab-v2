@@ -1,8 +1,13 @@
 <script setup lang="ts">
 import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
+import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
 import {
   faanJyutActionLabel,
+  faanJyutCellDisplayText,
   faanJyutDisplayValue,
+  faanJyutFieldLabel,
+  faanJyutHistoryActorLabel,
+  faanJyutTargetTypeLabel,
   formatFaanJyutDateTime,
   resolveFaanJyutFieldPath,
 } from '~/utils/faanjyutFormat'
@@ -12,9 +17,28 @@ import {
 } from '~/utils/faanjyutMatrixNavigation'
 
 definePageMeta({ layout: 'default', middleware: ['auth'] })
+
+const TABS = [
+  { id: 'pronunciations', label: '方音' },
+  { id: 'external', label: '域外材料' },
+  { id: 'links', label: '關係' },
+  { id: 'comments', label: '批註' },
+  { id: 'history', label: '歷史' },
+] as const
+type DetailTab = (typeof TABS)[number]['id']
+const VALID_TABS = new Set<string>(TABS.map((t) => t.id))
+
+function resolveTab(raw: unknown): DetailTab {
+  return typeof raw === 'string' && VALID_TABS.has(raw)
+    ? (raw as DetailTab)
+    : 'pronunciations'
+}
+
 const route = useRoute()
 const router = useRouter()
-const { data, loading, errorMessage, fetchLexeme } = useFaanjyutLexemeDetail()
+const { isAdmin } = useAuth()
+const { data, loading, errorMessage, writeEnabled, fetchLexeme } =
+  useFaanjyutLexemeDetail()
 const matrixReturnPath = ref('/faanjyut')
 const lexemeId = computed(() => String(route.params.id ?? ''))
 const header = computed(() => data.value?.header)
@@ -34,53 +58,115 @@ const publication = computed(() =>
       ? '草稿'
       : header.value?.publicationStatus || '—',
 )
-watch(lexemeId, (id) => fetchLexeme(id))
+
+watch(lexemeId, (id) => {
+  void fetchLexeme(id)
+})
+
 onMounted(() => {
   matrixReturnPath.value =
     getFaanjyutMatrixReturnPath(window.history.state) ?? '/faanjyut'
-  fetchLexeme(lexemeId.value)
+  void fetchLexeme(lexemeId.value)
 })
+
 function returnToMatrix() {
   const state = window.history.state as Record<string, unknown> | null
   if (
     getFaanjyutMatrixReturnPath({ back: state?.back }) ===
     matrixReturnPath.value
-  )
+  ) {
     router.back()
-  else void navigateTo(matrixReturnPath.value)
+  } else {
+    void navigateTo(matrixReturnPath.value)
+  }
 }
+
 function lexemeDetailTarget(id: string) {
   return {
     path: `/faanjyut/lexemes/${id}`,
     state: { [FAANJYUT_MATRIX_RETURN_STATE_KEY]: matrixReturnPath.value },
   }
 }
+
 useHead(() => ({ title: `${repCharDisplay.value} · 詞條詳情 · 泛粵字表` }))
-const tab = ref<
-  'pronunciations' | 'external' | 'links' | 'comments' | 'history'
->(route.query.tab === 'comments' ? 'comments' : 'pronunciations')
+
+const tab = ref<DetailTab>(resolveTab(route.query.tab))
+watch(
+  () => route.query.tab,
+  (next) => {
+    tab.value = resolveTab(next)
+  },
+)
+
 const commentColumnId = computed(() =>
-  typeof route.query.column === 'string' ? route.query.column : null,
+  typeof route.query.column === 'string' && route.query.column.trim()
+    ? route.query.column.trim()
+    : null,
 )
 const commentsOpen = ref(true)
 const showEmpty = ref(false)
 const senses = computed(() =>
   parseFaanjyutSenses(header.value?.definitionRaw ?? ''),
 )
+
+const mappedColumns = computed<WorkspaceColumn[]>(() =>
+  (data.value?.pronunciations ?? []).map((p) => ({
+    id: p.columnId,
+    label: p.label,
+    shortLabel: p.shortLabel ?? undefined,
+    sourceRole: p.sourceRole ?? 'domestic',
+    dialectId: p.dialectId ?? undefined,
+    languageCode: p.languageCode ?? undefined,
+    canEdit: false,
+  })),
+)
+
+const activeCommentColumnLabel = computed(() => {
+  if (!commentColumnId.value) return null
+  return (
+    data.value?.pronunciations.find((p) => p.columnId === commentColumnId.value)
+      ?.label ?? commentColumnId.value
+  )
+})
+
+/** 格級／域外用戶批註：未指定列時補充顯示非 lexeme 級的平台用戶批註；指定列時保留詞條/其他用戶批註 */
+const extraUserComments = computed(() =>
+  (data.value?.comments ?? []).filter((comment) => {
+    if (comment.source !== 'user_comment') return false
+    return commentColumnId.value
+      ? comment.targetType !== 'cell'
+      : comment.targetType !== 'lexeme'
+  }),
+)
+
 const originalComments = computed(() =>
   (data.value?.comments ?? []).filter(
     (comment) => comment.source !== 'user_comment',
   ),
 )
+
 const shownPronunciations = computed(() =>
   (data.value?.pronunciations ?? []).filter(
     (p) => showEmpty.value || p.cell.state !== 'null',
   ),
 )
-function cellValue(cell: { state: string; raw?: string | null }) {
-  if (cell.state === 'absent') return '_'
-  if (cell.state === 'cleared') return '∅'
-  return cell.raw || '—'
+
+function clearCommentColumn() {
+  void router.replace({
+    query: { ...route.query, tab: 'comments', column: undefined },
+  })
+}
+
+function onTabKeydown(event: KeyboardEvent, index: number) {
+  if (event.key !== 'ArrowRight' && event.key !== 'ArrowLeft') return
+  event.preventDefault()
+  const delta = event.key === 'ArrowRight' ? 1 : -1
+  const next = TABS[(index + delta + TABS.length) % TABS.length]!
+  tab.value = next.id
+  const buttons = (event.currentTarget as HTMLElement)
+    ?.closest('[role="tablist"]')
+    ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+  buttons?.[TABS.indexOf(next)]?.focus()
 }
 </script>
 
@@ -97,7 +183,7 @@ function cellValue(cell: { state: string; raw?: string | null }) {
     <p v-if="loading">載入中…</p>
     <div v-else-if="errorMessage" class="error">
       {{ errorMessage }}
-      <button class="link" @click="fetchLexeme(lexemeId)">重試</button>
+      <button type="button" class="link" @click="fetchLexeme(lexemeId)">重試</button>
     </div>
     <template v-else-if="data && header">
       <div
@@ -112,22 +198,38 @@ function cellValue(cell: { state: string; raw?: string | null }) {
             )
           "
           class="link"
-          >查看目標詞條</NuxtLink
-        >
+        >查看目標詞條</NuxtLink>
       </div>
       <section class="summary">
         <div class="summary-fields">
           <div>
-            <span class="label">綜合音</span
-            >{{
+            <span class="label">綜合音</span>{{
               compositePronunciation?.display ||
               compositePronunciation?.raw ||
               '—'
             }}
           </div>
           <div>
-            <span class="label">候選字</span
-            >{{ header.commonCharCandidates || '—' }}
+            <span class="label">候選字</span>{{ header.commonCharCandidates || '—' }}
+          </div>
+          <div class="trace-line">
+            <span class="label">來源追溯</span>
+            <span class="trace-meta">
+              {{ data.importTrace.sourceWorkbook || '平台新增' }}
+              <template v-if="data.importTrace.sourceSheet">
+                · {{ data.importTrace.sourceSheet }}
+                <template v-if="data.importTrace.sourceRow">第 {{ data.importTrace.sourceRow }} 行</template>
+              </template>
+              <template v-if="data.importTrace.importBatchId">
+                ·
+                <NuxtLink
+                  v-if="isAdmin"
+                  :to="`/faanjyut/import-batches/${encodeURIComponent(data.importTrace.importBatchId)}`"
+                  class="link"
+                >{{ data.importTrace.importBatchId }}</NuxtLink>
+                <span v-else>{{ data.importTrace.importBatchId }}</span>
+              </template>
+            </span>
           </div>
         </div>
         <div class="definition">
@@ -145,138 +247,217 @@ function cellValue(cell: { state: string; raw?: string | null }) {
           </div>
         </div>
       </section>
-      <nav class="tabs" aria-label="詞條資料">
+      <nav class="tabs" role="tablist" aria-label="詞條資料">
         <button
-          v-for="item in [
-            { id: 'pronunciations', label: '方音' },
-            { id: 'external', label: '域外材料' },
-            { id: 'links', label: '關係' },
-            { id: 'comments', label: '批註' },
-            { id: 'history', label: '歷史' },
-          ]"
+          v-for="(item, index) in TABS"
+          :id="`tab-${item.id}`"
           :key="item.id"
+          type="button"
+          role="tab"
+          :aria-selected="tab === item.id"
+          :aria-controls="`panel-${item.id}`"
+          :tabindex="tab === item.id ? 0 : -1"
           :class="{ active: tab === item.id }"
-          @click="tab = item.id as typeof tab"
+          @click="tab = item.id"
+          @keydown="onTabKeydown($event, index)"
         >
           {{ item.label }}
         </button>
       </nav>
-      <section v-if="tab === 'pronunciations'" class="tab-content">
-        <label class="show-empty"
-          ><input v-model="showEmpty" type="checkbox" /> 顯示空白列</label
-        >
+      <section
+        v-if="tab === 'pronunciations'"
+        id="panel-pronunciations"
+        role="tabpanel"
+        aria-labelledby="tab-pronunciations"
+        class="tab-content"
+      >
+        <label class="show-empty">
+          <input v-model="showEmpty" type="checkbox" /> 顯示空白列
+        </label>
         <dl class="pronunciation-grid">
           <div v-for="p in shownPronunciations" :key="p.columnId" class="pronunciation-item">
             <dt>{{ p.label }}</dt>
-            <dd class="value">{{ cellValue(p.cell) }}</dd>
+            <dd class="value">{{ faanJyutCellDisplayText(p.cell) }}</dd>
           </div>
         </dl>
         <p v-if="!shownPronunciations.length" class="empty">沒有方音記錄</p>
       </section>
-      <section v-else-if="tab === 'external'" class="tab-content">
-        <table>
-          <thead>
-            <tr>
-              <th>語言</th>
-              <th>材料</th>
-              <th>釋義及來源</th>
-            </tr>
-          </thead>
-          <tbody>
-            <template
-              v-for="group in data.externalMaterials"
-              :key="group.languageCode"
-              ><tr v-for="item in group.items" :key="item.id">
-                <td>{{ group.languageLabel }}</td>
-                <td>
-                  {{
-                    [item.scriptForm, item.phonetic, item.raw]
-                      .filter(
-                        (value, index, all) =>
-                          value && all.indexOf(value) === index,
-                      )
-                      .join(' · ') || '—'
-                  }}
-                </td>
-                <td>
-                  {{
-                    [item.gloss, item.sourceType, item.sourceDetail, item.note]
-                      .filter(Boolean)
-                      .join(' · ') || '—'
-                  }}
-                </td>
-              </tr></template
-            >
-          </tbody>
-        </table>
+      <section
+        v-else-if="tab === 'external'"
+        id="panel-external"
+        role="tabpanel"
+        aria-labelledby="tab-external"
+        class="tab-content"
+      >
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>語言</th>
+                <th>材料</th>
+                <th>釋義及來源</th>
+              </tr>
+            </thead>
+            <tbody>
+              <template
+                v-for="group in data.externalMaterials"
+                :key="group.languageCode"
+              >
+                <tr v-for="item in group.items" :key="item.id">
+                  <td>{{ group.languageLabel }}</td>
+                  <td>
+                    {{
+                      [item.scriptForm, item.phonetic, item.raw]
+                        .filter(
+                          (value, index, all) =>
+                            value && all.indexOf(value) === index,
+                        )
+                        .join(' · ') || '—'
+                    }}
+                  </td>
+                  <td>
+                    {{
+                      [item.gloss, item.sourceType, item.sourceDetail, item.note]
+                        .filter(Boolean)
+                        .join(' · ') || '—'
+                    }}
+                  </td>
+                </tr>
+              </template>
+            </tbody>
+          </table>
+        </div>
         <p v-if="!data.externalMaterials.length" class="empty">沒有域外材料</p>
       </section>
-      <section v-else-if="tab === 'links'" class="tab-content">
-        <table>
-          <thead>
-            <tr>
-              <th>類型</th>
-              <th>目標</th>
-              <th>原文</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="link in data.links" :key="link.id">
-              <td>{{ link.type || '—' }}</td>
-              <td>
-                <NuxtLink
-                  v-if="link.targetLexeme"
-                  :to="lexemeDetailTarget(link.targetLexeme.id)"
-                  class="link"
+      <section
+        v-else-if="tab === 'links'"
+        id="panel-links"
+        role="tabpanel"
+        aria-labelledby="tab-links"
+        class="tab-content"
+      >
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>類型</th>
+                <th>目標</th>
+                <th>原文</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="link in data.links" :key="link.id">
+                <td>{{ link.type || '—' }}</td>
+                <td>
+                  <NuxtLink
+                    v-if="link.targetLexeme"
+                    :to="lexemeDetailTarget(link.targetLexeme.id)"
+                    class="link"
                   >{{
                     link.targetLexeme.representativeChar?.display ||
                     link.targetLexeme.sourceKey
-                  }}</NuxtLink
-                ><span v-else>{{
-                  link.targetKey || link.targetRaw || '—'
-                }}</span>
-              </td>
-              <td>{{ link.rawValue || link.rawSource || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+                  }}</NuxtLink>
+                  <span v-else>{{
+                    link.targetKey || link.targetRaw || '—'
+                  }}</span>
+                </td>
+                <td>{{ link.rawValue || link.rawSource || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
         <p v-if="!data.links.length" class="empty">沒有關係記錄</p>
       </section>
-      <section v-else-if="tab === 'comments'" class="tab-content">
+      <section
+        v-else-if="tab === 'comments'"
+        id="panel-comments"
+        role="tabpanel"
+        aria-labelledby="tab-comments"
+        class="tab-content"
+      >
+        <div v-if="commentColumnId" class="column-scope-bar">
+          <span>正在查看格批註：{{ activeCommentColumnLabel }}</span>
+          <button type="button" class="link" @click="clearCommentColumn">
+            切換至詞條批註
+          </button>
+        </div>
         <FaanjyutWorkspacePanels
           :open="commentsOpen"
           tab="comments"
           :target="{ lexemeId, columnId: commentColumnId }"
-          :columns="[]"
+          :columns="mappedColumns"
+          :write-enabled="writeEnabled"
           @update:open="commentsOpen = $event"
-        /><button
+          @changed="fetchLexeme(lexemeId)"
+        />
+        <button
           v-if="!commentsOpen"
+          type="button"
           class="link"
           @click="commentsOpen = true"
         >
           開啟批註
         </button>
-        <h2 v-if="originalComments.length" class="record-meta">原表批註</h2>
-        <article
-          v-for="comment in originalComments"
-          :key="comment.id"
-          class="record"
-        >
-          <div class="record-meta">
-            {{ comment.author || '原表用戶' }} ·
-            {{ formatFaanJyutDateTime(comment.originalTimestamp) }}
-            <span v-if="comment.sourceCell">· {{ comment.sourceCell }}</span>
-          </div>
-          <div>{{ comment.content }}</div>
-        </article>
+
+        <template v-if="extraUserComments.length">
+          <h2 class="section-subtitle">
+            {{ commentColumnId ? '其他用戶批註' : '格級與域外用戶批註' }}
+          </h2>
+          <article
+            v-for="comment in extraUserComments"
+            :key="comment.id"
+            class="record"
+          >
+            <div class="record-meta">
+              <span>{{ comment.author || '協作者' }}</span>
+              <span> · {{ faanJyutTargetTypeLabel(comment.targetType) }}</span>
+              <span v-if="comment.sourceColumn"> · {{ comment.sourceColumn }}</span>
+              <span v-if="comment.sourceCell">（{{ comment.sourceCell }}）</span>
+              <span v-if="comment.cellValue !== null"> · 值：{{ comment.cellValue }}</span>
+              <span v-if="comment.originalTimestamp">
+                · {{ formatFaanJyutDateTime(comment.originalTimestamp) }}
+              </span>
+            </div>
+            <div>{{ comment.content }}</div>
+          </article>
+        </template>
+
+        <template v-if="originalComments.length">
+          <h2 class="section-subtitle">原表批註</h2>
+          <article
+            v-for="comment in originalComments"
+            :key="comment.id"
+            class="record"
+          >
+            <div class="record-meta">
+              {{ comment.author || '原表用戶' }} ·
+              {{ formatFaanJyutDateTime(comment.originalTimestamp) }}
+              <span v-if="comment.sourceColumn"> · {{ comment.sourceColumn }}</span>
+              <span v-if="comment.sourceCell">（{{ comment.sourceCell }}）</span>
+              <span v-if="comment.cellValue !== null"> · 值：{{ comment.cellValue }}</span>
+              <span v-if="comment.threadedPlaceholder" class="badge">串接佔位</span>
+            </div>
+            <div>{{ comment.content }}</div>
+          </article>
+        </template>
       </section>
-      <section v-else class="tab-content">
+      <section
+        v-else
+        id="panel-history"
+        role="tabpanel"
+        aria-labelledby="tab-history"
+        class="tab-content"
+      >
         <article v-for="item in data.editHistory" :key="item.id" class="record">
           <div class="record-meta">
-            {{ item.userId }} · {{ formatFaanJyutDateTime(item.createdAt) }} ·
+            {{ faanJyutHistoryActorLabel(item.userId) }} ·
+            {{ formatFaanJyutDateTime(item.createdAt) }} ·
             {{ faanJyutActionLabel(item.action) }}
+            <span v-if="item.isReverted" class="badge">已還原</span>
           </div>
+          <div v-if="item.comment" class="record-meta">備註：{{ item.comment }}</div>
           <div v-for="field in item.changedFields" :key="field">
+            <span class="field-tag">{{ faanJyutFieldLabel(field) }}：</span>
             {{
               faanJyutDisplayValue(
                 resolveFaanJyutFieldPath(item.beforeSnapshot, field),
@@ -315,6 +496,12 @@ function cellValue(cell: { state: string; raw?: string | null }) {
 .link {
   margin-left: 0.4rem;
 }
+.back:focus-visible,
+.link:focus-visible,
+.tabs button:focus-visible {
+  outline: 2px solid var(--jc-accent);
+  outline-offset: 2px;
+}
 .headline {
   display: flex;
   align-items: center;
@@ -329,12 +516,13 @@ function cellValue(cell: { state: string; raw?: string | null }) {
 }
 .key,
 .label,
-.record-meta {
+.record-meta,
+.trace-meta {
   color: var(--ui-text-muted);
 }
 .summary {
   display: grid;
-  grid-template-columns: minmax(200px, 1fr) minmax(0, 4fr);
+  grid-template-columns: minmax(220px, 1.2fr) minmax(0, 3.8fr);
   gap: 0.75rem;
   padding: 0.4rem 0;
   flex-shrink: 0;
@@ -342,11 +530,15 @@ function cellValue(cell: { state: string; raw?: string | null }) {
 .summary-fields {
   display: grid;
   align-content: start;
-  gap: 0.2rem;
+  gap: 0.25rem;
+}
+.trace-line {
+  font-size: 0.85rem;
+  overflow-wrap: anywhere;
 }
 .label {
   display: inline-block;
-  min-width: 4rem;
+  min-width: 4.5rem;
 }
 .definition-heading {
   display: flex;
@@ -358,25 +550,17 @@ function cellValue(cell: { state: string; raw?: string | null }) {
   max-height: 7rem;
   overflow-y: auto;
 }
-.field {
-  border: 1px solid var(--ui-border);
-  background: transparent;
-  padding: 0.3rem;
-  max-width: 100%;
-}
-textarea.field {
-  width: 100%;
-}
 .tabs {
   display: flex;
   gap: 1rem;
-  overflow: auto;
+  overflow-x: auto;
   border-bottom: 1px solid var(--ui-border);
   flex-shrink: 0;
 }
 .tabs button {
   padding: 0.35rem 0.1rem;
   white-space: nowrap;
+  cursor: pointer;
 }
 .tabs .active {
   color: var(--jc-accent);
@@ -391,6 +575,10 @@ textarea.field {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+.table-wrap {
+  width: 100%;
+  overflow-x: auto;
 }
 .pronunciation-grid {
   display: grid;
@@ -414,12 +602,38 @@ textarea.field {
   color: var(--ui-text-muted);
 }
 .tab-content :deep(.panel) {
+  position: static;
   width: 100%;
   max-width: none;
   height: auto;
   overflow: visible;
   border-left: 0;
+  box-shadow: none;
   padding: 0.5rem 0;
+}
+.column-scope-bar {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.4rem 0;
+  font-size: 0.85rem;
+  color: var(--ui-text-muted);
+}
+.section-subtitle {
+  margin-top: 1rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--ui-text-muted);
+}
+.badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--ui-border);
+  font-size: 0.75rem;
+}
+.field-tag {
+  color: var(--ui-text-muted);
 }
 table {
   width: 100%;
@@ -443,24 +657,27 @@ th {
   border-bottom: 1px solid var(--ui-border);
   white-space: pre-wrap;
 }
-.record pre {
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
 .record-meta {
   margin-bottom: 0.25rem;
+  font-size: 0.85rem;
 }
 .empty {
   color: var(--ui-text-muted);
   padding: 1rem 0;
 }
 .error {
-  color: var(--ui-error);
+  color: #dc2626;
+}
+:global(.dark) .error {
+  color: #f87171;
 }
 .row-notice {
   padding: 0.6rem;
-  border: 1px solid var(--ui-warning);
+  border: 1px solid #d97706;
   background: var(--ui-bg-elevated);
+}
+:global(.dark) .row-notice {
+  border-color: #fbbf24;
 }
 @media (max-width: 640px) {
   .summary {

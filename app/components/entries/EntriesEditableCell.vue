@@ -20,6 +20,7 @@
           class="cell-inline-input flex flex-col gap-0.5 w-full min-h-[2rem] px-2 py-1 text-sm rounded bg-white dark:bg-gray-900 border border-primary/80 focus:outline-none focus:border-primary focus:ring-2 focus:ring-primary/40 focus:ring-inset"
           tabindex="-1"
           @keydown="$emit('keydown', $event)"
+          @blur="$emit('blur')"
         >
           <div class="flex gap-1 items-center min-h-[24px]">
             <UTooltip
@@ -41,7 +42,7 @@
             </div>
             <div class="flex items-center gap-1 flex-shrink-0" @click.stop>
               <UButton
-                v-if="showAiTheme"
+                v-if="canEdit && showAiTheme"
                 color="primary"
                 variant="ghost"
                 size="xs"
@@ -171,6 +172,8 @@
             <div
               v-else
               class="flex-1 px-2 py-1 text-sm text-gray-400 min-h-[24px] cursor-text rounded hover:bg-[var(--jc-accent-soft)] dark:hover:bg-red-950/10 transition-colors"
+              :class="[cellClass, overlayClassNames]"
+              :title="overlayTitle"
             >
               選擇分類
             </div>
@@ -218,7 +221,7 @@
               />
             </UTooltip>
             <UButton
-              v-if="showAiDefinition"
+              v-if="canEdit && showAiDefinition"
               color="primary"
               variant="ghost"
               size="xs"
@@ -229,7 +232,7 @@
               @click="$emit('ai-definition')"
             />
             <UButton
-              v-if="showAiTheme"
+              v-if="canEdit && showAiTheme"
               color="primary"
               variant="ghost"
               size="xs"
@@ -240,7 +243,7 @@
               @click="$emit('ai-theme')"
             />
             <UButton
-              v-if="showAiRegister"
+              v-if="canEdit && showAiRegister"
               color="primary"
               variant="ghost"
               size="xs"
@@ -427,15 +430,7 @@ watch(
   }
 )
 
-const cellStyle = computed(() => {
-  const w = props.col.width
-  return w ? { minWidth: w, maxWidth: w } : {}
-})
-
-const cellContainerStyle = computed(() => ({
-  ...cellStyle.value,
-  ...(props.cellMeta?.style ?? {})
-}))
+const cellContainerStyle = computed(() => props.cellMeta?.style ?? {})
 
 const overlayClassNames = computed(() => props.cellMeta?.classNames ?? [])
 const overlayTitle = computed(() => props.cellMeta?.tooltipText || undefined)
@@ -456,6 +451,7 @@ function onTextareaInput(event: Event) {
     target.style.height = 'auto'
     const h = Math.min(target.scrollHeight, MAX_TEXTAREA_HEIGHT_PX)
     target.style.height = `${h}px`
+    target.style.overflowY = target.scrollHeight > MAX_TEXTAREA_HEIGHT_PX ? 'auto' : 'hidden'
   }
 }
 

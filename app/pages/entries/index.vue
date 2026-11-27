@@ -173,12 +173,27 @@
         v-if="sharedViewBanner"
         class="mt-3"
         :kind="sharedViewBanner.kind"
-        :view-name="sharedViewBanner.viewName"
-        :creator-name="sharedViewBanner.creatorName"
+        :view-name="sharedViewBanner.kind === 'named' ? sharedViewBanner.viewName : ''"
+        :creator-name="sharedViewBanner.kind === 'named' ? sharedViewBanner.creatorName : ''"
+        :reason="sharedViewErrorReason"
         @apply="applySharedViewBannerState"
         @save-as-own="saveSharedViewBannerAsOwn"
         @close="clearSharedViewQuery"
       />
+      <UAlert
+        v-if="fetchError && !loading"
+        class="mt-3"
+        color="error"
+        variant="soft"
+        title="載入詞條失敗"
+        :description="fetchError"
+      >
+        <template #actions>
+          <UButton size="xs" color="error" variant="soft" @click="hasActiveAdvancedFilters ? fetchAllEntries() : fetchEntries()">
+            重試
+          </UButton>
+        </template>
+      </UAlert>
     </template>
 
     <!-- Loading state -->
@@ -243,7 +258,6 @@
       :pagination="pagination"
       :expanded-group-keys="expandedGroupKeys"
       :editing-cell="editingCell"
-      :edit-value="editValue"
       :focused-cell="focusedCell"
       :expanded-entry-id="expandedEntryId"
       :expanded-morpheme-refs-entry-id="expandedMorphemeRefsEntryId"
@@ -342,19 +356,19 @@
       @apply-jyutjyu-template="(entry: any, sourceId: string) => applyJyutjyuTemplate(entry, sourceId)"
       @retry-inline-ai="(entry: any) => retryInlineAISuggestion(entry)"
       @clear-inline-error="aiInlineError = null"
-      @close-senses="(entry: any) => toggleSensesExpand(entry)"
+      @close-senses="(entry: any) => { toggleSensesExpand(entry); persistDirtyDrafts() }"
       @ai-definition-expand="(entry: any) => generateAIDefinition(entry)"
-      @accept-definition-ai="(entry: any) => acceptDefinitionAI(entry)"
+      @accept-definition-ai="(entry: any) => { acceptDefinitionAI(entry); persistDirtyDrafts() }"
       @dismiss-definition-ai="(entry: any) => dismissDefinitionAI(entry)"
       @ai-examples="(entry: any) => generateAIExamples(entry)"
-      @add-sense="(entry: any) => addSense(entry)"
-      @remove-sense="(entry: any, senseIdx: number) => removeSense(entry, senseIdx)"
-      @add-example="(entry: any, senseIdx: number) => addExample(entry, senseIdx)"
-      @remove-example="(entry: any, senseIdx: number, exIdx: number) => removeExample(entry, senseIdx, exIdx)"
-      @add-sub-sense="(entry: any, senseIdx: number) => addSubSense(entry, senseIdx)"
-      @remove-sub-sense="(entry: any, senseIdx: number, subIdx: number) => removeSubSense(entry, senseIdx, subIdx)"
-      @add-sub-sense-example="(entry: any, senseIdx: number, subIdx: number) => addSubSenseExample(entry, senseIdx, subIdx)"
-      @remove-sub-sense-example="(entry: any, senseIdx: number, subIdx: number, exIdx: number) => removeSubSenseExample(entry, senseIdx, subIdx, exIdx)"
+      @add-sense="(entry: any) => { addSense(entry); persistDirtyDrafts() }"
+      @remove-sense="(entry: any, senseIdx: number) => { removeSense(entry, senseIdx); persistDirtyDrafts() }"
+      @add-example="(entry: any, senseIdx: number) => { addExample(entry, senseIdx); persistDirtyDrafts() }"
+      @remove-example="(entry: any, senseIdx: number, exIdx: number) => { removeExample(entry, senseIdx, exIdx); persistDirtyDrafts() }"
+      @add-sub-sense="(entry: any, senseIdx: number) => { addSubSense(entry, senseIdx); persistDirtyDrafts() }"
+      @remove-sub-sense="(entry: any, senseIdx: number, subIdx: number) => { removeSubSense(entry, senseIdx, subIdx); persistDirtyDrafts() }"
+      @add-sub-sense-example="(entry: any, senseIdx: number, subIdx: number) => { addSubSenseExample(entry, senseIdx, subIdx); persistDirtyDrafts() }"
+      @remove-sub-sense-example="(entry: any, senseIdx: number, subIdx: number, exIdx: number) => { removeSubSenseExample(entry, senseIdx, subIdx, exIdx); persistDirtyDrafts() }"
       @close-theme-expand="(entry: any) => toggleThemeExpand(entry)"
       @update:theme="(entry: any, theme: any) => onThemeUpdate(entry, theme)"
       @dismiss-theme-ai-expand="(entry: any) => dismissThemeAI(entry)"
@@ -362,8 +376,8 @@
       @ai-categorize="(entry: any) => generateAICategorization(entry)"
       @open-morpheme-search="(entry: any) => openMorphemeSearch(entry)"
       @open-unlinked-morpheme-form="(entry: any) => openUnlinkedMorphemeForm(entry)"
-      @remove-morpheme-ref="(entry: any, refIdx: number) => removeMorphemeRef(entry, refIdx)"
-      @confirm-unlinked-morpheme="(entry: any) => confirmUnlinkedMorphemeRefs(entry)"
+      @remove-morpheme-ref="(entry: any, refIdx: number) => { removeMorphemeRef(entry, refIdx); persistDirtyDrafts() }"
+      @confirm-unlinked-morpheme="(entry: any) => { confirmUnlinkedMorphemeRefs(entry); persistDirtyDrafts() }"
       @close-unlinked-morpheme-form="closeUnlinkedMorphemeForm"
       @toggle-group-expanded="(key: string) => toggleGroupExpanded(key)"
       @open-external-etymons="(groupKey: string, groupLabel: string, entries: any[]) => openExternalEtymonsForGroup(groupKey, groupLabel, entries)"
@@ -372,6 +386,7 @@
     <!-- Mobile workbench -->
     <EntriesMobileWorkbench
       v-else
+      ref="mobileWorkbenchRef"
       :filtered-entries="filteredEntries"
       :table-rows="tableRows"
       :view-mode="viewMode"
@@ -389,13 +404,17 @@
       :filter-dialect-options="dialectOptions"
       :status-options="statusOptionsForTable"
       :can-change-status="isReviewerOrAdmin"
+      :can-edit-external-etymons="canEditExternalEtymons"
       :can-edit-entry="canEditEntry"
       :is-entry-saving="isEntrySaving"
       :filter-dialect="filters.dialect"
       :filter-status="filters.status"
       :filter-theme="filters.theme"
-      :theme-filter-options="themeFilterOptions"
+      :theme-filter-options="mobileThemeFilterOptions"
       :status-filter-options="statusOptions"
+      :has-active-advanced-filters="hasActiveAdvancedFilters"
+      :advanced-empty-state-active="advancedEmptyStateActive"
+      :shared-view-banner="mobileSharedViewBanner"
       :saved-views="savedViews.views.value"
       :selected-view-id="selectedViewId"
       :expanded-group-keys="expandedGroupKeys"
@@ -420,7 +439,7 @@
       @search="(q: string) => { searchQuery = q; handleSearch() }"
       @add-new="addNewRow"
       @save-all="saveAllChanges"
-      @row-click="(entry: any) => {}"
+      @row-click="handleMobileRowClick"
       @update:entry="onMobileEntryUpdate"
       @update:currentPage="(p: number) => { currentPage = p }"
       @update:viewMode="(v: string) => setViewMode(v)"
@@ -437,6 +456,9 @@
       @toggle-group-expanded="(key: string) => toggleGroupExpanded(key)"
       @save-current-view="openSaveCurrentViewModal"
       @manage-views="openManageViewsModal"
+      @apply-shared-view="applySharedViewBannerState"
+      @save-shared-view-as-own="saveSharedViewBannerAsOwn"
+      @close-shared-view-banner="clearSharedViewQuery"
       @ai-definition="(entry: any) => generateAIDefinition(entry)"
       @ai-examples="(entry: any) => generateAIExamples(entry)"
       @ai-categorize="(entry: any) => generateAICategorization(entry)"
@@ -464,12 +486,14 @@
       @batch-status-change="(ids: string[], status: string) => mobileBatchStatusChange(ids, status)"
       @toggle-rule="(id: string) => ruleOverlays.toggleRule(id)"
       @remove-rule="(id: string) => ruleOverlays.removeRule(id)"
+      @clear-advanced-filters="advancedFilters.clearAdvancedFilters"
     />
     </div>
 
   <EntriesSaveViewModal
     v-model:open="saveViewModalOpen"
     :state="saveViewModalState"
+    :current-state="currentSharedViewState"
     :id="saveViewModalId"
     :initial-name="saveViewModalName"
     :initial-visibility="saveViewModalVisibility"
@@ -506,6 +530,7 @@
     :source-lexeme-id="mergeSourceLexemeId"
     :source-label="mergeSourceLabel"
     :is-group-merge="mergeIsGroupMerge"
+    :merging="lexemeMerging"
     @update:open="(v: boolean) => { lexemeMergeModalOpen = v }"
     @merged="handleLexemeMerge"
   />
@@ -522,7 +547,7 @@
               variant="ghost"
               size="sm"
               icon="i-heroicons-x-mark"
-              @click="morphemeSearchModalOpen = false"
+              @click="() => { morphemeSearchModalOpen = false }"
             />
           </div>
         </template>
@@ -547,7 +572,7 @@
               v-for="item in morphemeSearchResults"
               :key="item.id"
               class="flex items-start justify-between gap-3 p-3 rounded-lg border border-gray-200 dark:border-gray-700 hover:bg-gray-50 dark:hover:bg-gray-800/40 cursor-pointer transition-colors"
-              @click="addMorphemeRef(item.id, { headword: item.headword, jyutping: item.jyutping })"
+              @click="addMorphemeRef(item.id, { headword: item.headword, jyutping: item.jyutping }); persistDirtyDrafts()"
             >
               <div class="min-w-0 flex-1">
                 <div class="flex items-center gap-2 mb-1">
@@ -571,9 +596,37 @@
 
         <template #footer>
           <div class="flex items-center justify-end w-full">
-            <UButton color="neutral" variant="soft" size="sm" @click="morphemeSearchModalOpen = false">
+            <UButton color="neutral" variant="soft" size="sm" @click="() => { morphemeSearchModalOpen = false }">
               關閉
             </UButton>
+          </div>
+        </template>
+      </UCard>
+    </template>
+  </UModal>
+
+  <!-- 通用操作確認對話框 -->
+  <UModal :open="confirmDialogOpen" class="max-w-md" @update:open="(v: boolean) => { if (!v) resolveConfirm(false) }">
+    <template #content>
+      <UCard class="jc-modal-card w-full rounded-none [&>*]:rounded-none">
+        <template #header>
+          <div class="flex items-center gap-2">
+            <UIcon
+              :name="confirmDialogDanger ? 'i-heroicons-exclamation-triangle' : 'i-heroicons-question-mark-circle'"
+              :class="confirmDialogDanger ? 'w-5 h-5 text-red-500' : 'w-5 h-5 text-primary'"
+            />
+            <h3 class="text-lg font-semibold text-gray-900 dark:text-gray-100">{{ confirmDialogTitle }}</h3>
+          </div>
+        </template>
+
+        <p class="text-sm text-gray-600 dark:text-gray-400">
+          {{ confirmDialogMessage }}
+        </p>
+
+        <template #footer>
+          <div class="flex justify-end gap-3 w-full">
+            <UButton color="neutral" variant="ghost" @click="resolveConfirm(false)">取消</UButton>
+            <UButton :color="confirmDialogDanger ? 'error' : 'primary'" @click="resolveConfirm(true)">{{ confirmDialogConfirmText }}</UButton>
           </div>
         </template>
       </UCard>
@@ -610,7 +663,7 @@
     v-if="isMobile"
     :open="mobileBatchDeleteSheetOpen"
     side="bottom"
-    :ui="{ wrapper: 'max-h-[40vh]', base: 'bg-white dark:bg-slate-800 rounded-t-none' }"
+    :ui="{ content: 'max-h-[40vh] bg-white dark:bg-slate-800 rounded-t-none' }"
     @update:open="(v: boolean) => { if (!v) { mobileBatchDeleteSheetOpen = false; mobileBatchDeletePendingIds = [] } }"
   >
     <template #header>
@@ -660,10 +713,11 @@ import { useEntryMorphemeRefs } from '~/composables/useEntryMorphemeRefs'
 import { useEntriesTableEdit } from '~/composables/useEntriesTableEdit'
 import { useEntriesAISuggestions } from '~/composables/useEntriesAISuggestions'
 import { useEntriesRowHints } from '~/composables/useEntriesRowHints'
-import type { DialectId } from '~shared/dialects'
+import { useEntriesWorkbenchMutations } from '~/composables/useEntriesWorkbenchMutations'
+import { isImeComposing } from '~/utils/entriesHelpers'
 import { isFaanJyutEntry } from '~shared/faanjyut'
-import { saveEntriesToLocalStorage, restoreEntriesFromLocalStorage, clearEntriesLocalStorage, removeEntryFromLocalStorage } from '~/composables/useEntriesLocalStorage'
-import type { Entry, Register } from '~/types'
+import { saveEntriesToLocalStorage, removeEntryFromLocalStorage } from '~/composables/useEntriesLocalStorage'
+import type { Entry } from '~/types'
 import type { AdvancedFilterFieldKey } from '~/utils/entriesAdvancedFilter'
 import { DialogDescription, DialogTitle } from 'reka-ui'
 import EntriesDesktopTable from '~/components/entries/EntriesDesktopTable.vue'
@@ -691,12 +745,6 @@ definePageMeta({
   name: 'entries-index'
 })
 
-useHead({
-  link: [
-    { rel: 'stylesheet', href: '/fonts/jyutcollab-headword-rare.css' }
-  ]
-})
-
 const { isAuthenticated, user, refreshUser } = useAuth()
 const profileUpdatedUser = useProfileUpdatedUser()
 
@@ -704,146 +752,6 @@ const canEditExternalEtymons = computed(() => {
   const r = user.value?.role
   return r === 'reviewer' || r === 'admin'
 })
-
-const externalEtymonModalOpen = ref(false)
-const activeExternalEtymonLexemeId = ref<string | null>(null)
-const activeExternalEtymonLexemeLabel = ref<string>('')
-
-async function openExternalEtymonsForGroup(groupKey: string, groupLabel: string, groupEntries?: Entry[]) {
-  if (!groupKey) return
-  
-  // 如果是未綁定組（__unassigned__:*），先為該組的所有 entry 創建 lexemeId
-  if (groupKey.startsWith('__unassigned__:')) {
-    if (!groupEntries || groupEntries.length === 0) {
-      alert('無法為空組創建詞語')
-      return
-    }
-    // 域外方音需先有已保存的詞條（有真實 id）才能調 PATCH；未保存詞條無法綁定 lexeme
-    const savedEntries = groupEntries.filter(e => !(e as any)._isNew)
-    if (savedEntries.length === 0) {
-      alert('此組僅含未保存詞條，請先保存詞條後再操作域外方音。')
-      return
-    }
-    if (!confirm(`此組尚未綁定詞語。是否為 ${groupEntries.length} 條詞條創建新詞語組？`)) {
-      return
-    }
-    try {
-      // 用第一個「已保存」的詞條創建 lexemeId（未保存的沒有資料庫 id，無法 PATCH）
-      const firstEntry = savedEntries[0]!
-      const entryId = String(firstEntry.id ?? (firstEntry as any)._tempId ?? '')
-      if (!entryId) {
-        alert('無法獲取詞條 ID')
-        return
-      }
-      const response = await $fetch<{ success: boolean; data?: { lexemeId?: string } }>(`/api/entries/${entryId}/lexeme`, {
-        method: 'PATCH',
-        body: { action: 'new' }
-      })
-      const newLexemeId = response.data?.lexemeId
-      if (!newLexemeId) {
-        alert('創建詞語組失敗')
-        return
-      }
-      
-      // 將該組其他「已保存」的 entry 也加入同一個 lexemeId；未保存的僅在本地寫入 lexemeId，保存時會帶上
-      const othersSaved = savedEntries.slice(1)
-      if (othersSaved.length > 0) {
-        await Promise.all(
-          othersSaved.map((entry) =>
-            $fetch(`/api/entries/${entry.id}/lexeme`, {
-              method: 'PATCH',
-              body: { action: 'set', lexemeId: newLexemeId }
-            })
-          )
-        )
-      }
-      // 未保存的詞條：本地寫入 lexemeId，保存新詞條時 POST body 會帶上
-      groupEntries.filter(e => (e as any)._isNew).forEach((e) => {
-        ;(e as any).lexemeId = newLexemeId
-      })
-      
-      // 重新拉取列表以更新 lexemeId
-      await fetchEntries()
-      
-      // 使用新創建的 lexemeId 打開 modal
-      activeExternalEtymonLexemeId.value = newLexemeId
-      activeExternalEtymonLexemeLabel.value = groupLabel || ''
-      externalEtymonModalOpen.value = true
-    } catch (e: any) {
-      console.error('Failed to create lexeme for unassigned group:', e)
-      alert(e?.data?.message || e?.message || '創建詞語組失敗')
-    }
-    return
-  }
-  
-  // 正常情況：直接打開 modal
-  activeExternalEtymonLexemeId.value = groupKey
-  activeExternalEtymonLexemeLabel.value = groupLabel || ''
-  externalEtymonModalOpen.value = true
-}
-
-const lexemeMergeModalOpen = ref(false)
-const mergeSourceLexemeId = ref<string | null>(null)
-const mergeSourceLabel = ref<string>('')
-const mergeIsGroupMerge = ref(false)
-const mergeTargetEntryIds = ref<string[]>([])
-
-function openMergeModalForGroup(groupKey: string, groupLabel: string, entryIds: string[]) {
-  if (!groupKey || groupKey.startsWith('__unassigned__:')) return
-  mergeSourceLexemeId.value = groupKey
-  mergeSourceLabel.value = groupLabel || ''
-  mergeIsGroupMerge.value = true
-  mergeTargetEntryIds.value = entryIds
-  lexemeMergeModalOpen.value = true
-}
-
-function openMergeModalForEntry(entry: Entry) {
-  const currentLexemeId = (entry as any).lexemeId
-  // 即使沒有 lexemeId 或係 __unassigned__，都允許加入其他組（會用 action: 'set' 直接設定目標 lexemeId）
-  mergeSourceLexemeId.value = currentLexemeId && !String(currentLexemeId).startsWith('__unassigned__:') ? currentLexemeId : null
-  mergeSourceLabel.value = entry.headword?.display || entry.text || ''
-  mergeIsGroupMerge.value = false
-  mergeTargetEntryIds.value = [String(entry.id || (entry as any)._tempId || '')]
-  lexemeMergeModalOpen.value = true
-}
-
-async function handleLexemeMerge(targetLexemeId: string) {
-  if (!mergeTargetEntryIds.value.length || !targetLexemeId) return
-  try {
-    await Promise.all(
-      mergeTargetEntryIds.value.map((entryId) =>
-        $fetch(`/api/entries/${entryId}/lexeme`, {
-          method: 'PATCH',
-          body: { action: 'set', lexemeId: targetLexemeId }
-        })
-      )
-    )
-    lexemeMergeModalOpen.value = false
-    fetchEntries()
-  } catch (e: any) {
-    console.error('Failed to merge lexeme:', e)
-    alert(e?.data?.message || e?.message || '合併失敗')
-  }
-}
-
-async function makeEntryNewLexeme(entry: Entry) {
-  const id = getEntryIdString(entry)
-  if (!id) return
-  if (!confirm(`確定要將「${entry.headword?.display || entry.text || id}」拆出成獨立詞語？`)) {
-    return
-  }
-  try {
-    await $fetch<{ success: boolean; data?: { lexemeId?: string } }>(`/api/entries/${id}/lexeme`, {
-      method: 'PATCH',
-      body: { action: 'new' }
-    })
-    // 操作後重新拉取列表，以反映最新詞語聚合狀態
-    fetchEntries()
-  } catch (e: any) {
-    console.error('Failed to make new lexeme:', e)
-    alert(e?.data?.message || e?.message || '操作失敗')
-  }
-}
 
 // 主題選項列表（用於搜尋下拉）
 const themeOptions = getFlatThemeList().map(t => ({
@@ -867,6 +775,10 @@ const {
   isReviewerOrAdmin
 } = useSearchFilters()
 
+const mobileThemeFilterOptions = computed(() =>
+  themeFilterOptions.map(o => ({ value: String(o.value), label: o.label }))
+)
+
 const advancedFilterFieldOptions = computed(() =>
   Object.entries(ADVANCED_FILTER_FIELD_LABELS).map(([value, label]) => ({ value: value as AdvancedFilterFieldKey, label: `${label} (${value})` }))
 )
@@ -876,7 +788,6 @@ function isAdvancedFilterFieldKey(field: string): field is AdvancedFilterFieldKe
 }
 
 // State
-// Mobile detection via matchMedia (responsive, updates on orientation change)
 const { isMobile } = useMobileBreakpoint()
 
 /** 詞條 baseline（用於「取消編輯」回滾，避免刷新整個頁面誤傷其他未保存內容）。key: entry.id */
@@ -888,25 +799,26 @@ const viewMode = ref<'flat' | 'aggregated' | 'lexeme'>('flat')
 const viewModeEntityLabel = computed(() => ({ flat: '詞條', aggregated: '詞形', lexeme: '詞語' }[viewMode.value] ?? '詞條'))
 /** 聚合視圖下已展開的詞形（headwordNormalized），用 Set 便於切換 */
 const expandedGroupKeys = ref<Set<string>>(new Set())
-const savingAll = ref(false)
-const savingEntryKeys = ref<Set<string>>(new Set())
-const isAnyEntrySaving = computed(() => savingEntryKeys.value.size > 0)
 const sortBy = ref('createdAt')
 const sortOrder = ref<'asc' | 'desc'>('desc')
 /** 2026-08-06：顯示泛粵字表詞條（默認 false——導入詞條默認排除，§9）；進階篩選面板開關 */
 const includeFaanjyut = ref(false)
-const { entries, aggregatedGroups, lexemeGroups, loading, isAllFetched, currentPage, pagination, fetchEntries, fetchAllEntries, handleSearch, handleSort, invalidateCache } = useEntriesList(viewMode, searchQuery, filters, sortBy, sortOrder, includeFaanjyut, entryBaselineById, makeBaselineSnapshot, applyDraftOntoEntry)
+const { entries, aggregatedGroups, lexemeGroups, loading, fetchError, isAllFetched, currentPage, pagination, fetchEntries, fetchAllEntries, handleSearch, handleSort, invalidateCache } = useEntriesList(viewMode, searchQuery, filters, sortBy, sortOrder, includeFaanjyut, entryBaselineById, makeBaselineSnapshot, applyDraftOntoEntry)
+
+const isInitializing = ref(true)
+const suppressAutoFetch = ref(false)
 
 // 開關變化 → 失效緩存並重取（含 all 模式）
 watch(includeFaanjyut, () => {
+  if (isInitializing.value || suppressAutoFetch.value) return
   invalidateCache()
-  void fetchEntries()
+  if (hasActiveAdvancedFilters.value) void fetchAllEntries()
+  else void fetchEntries()
 })
 
 // Handle URL parameters - will be processed in onMounted before fetchEntries
 const route = useRoute()
 const toast = useToast()
-/** API 僅支援以下欄位排序 */
 
 // Inline editing state
 const editingCell = ref<{ entryId: string; field: string } | null>(null)
@@ -916,6 +828,7 @@ const inputRefs = ref<Map<string, HTMLInputElement | HTMLSelectElement | HTMLTex
 // 唯一焦點格：未編輯時表示「選中格」（方向鍵/Enter/Tab 目標），編輯時即正在編輯的格
 const focusedCell = ref<{ rowIndex: number; colIndex: number } | null>(null)
 const desktopTableRef = ref<InstanceType<typeof EntriesDesktopTable> | null>(null)
+const mobileWorkbenchRef = ref<InstanceType<typeof EntriesMobileWorkbench> | null>(null)
 // 從 EntriesDesktopTable 的 exposed refs 取得真實 DOM 參考
 const tableWrapperRef = computed(() => desktopTableRef.value?.tableWrapperRef ?? null)
 const tableRef = computed(() => desktopTableRef.value?.tableRef ?? null)
@@ -952,15 +865,14 @@ function autoExpandGroupForEntry(entry: any) {
   expandedGroupKeys.value = next
 }
 
-function createLocalEntryId(prefix: 'new' | 'dup'): string {
-  if (typeof crypto?.randomUUID === 'function') return `${prefix}-${crypto.randomUUID()}`
-  return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`
-}
-
 function setViewMode(v: string) {
   const mode = v === 'aggregated' ? 'aggregated' : (v === 'lexeme' ? 'lexeme' : 'flat')
   viewMode.value = mode
   currentPage.value = 1
+  if (!suppressAutoFetch.value) {
+    selectedViewId.value = null
+  }
+  if (isInitializing.value || suppressAutoFetch.value) return
   if (hasActiveAdvancedFilters.value) fetchAllEntries()
   else fetchEntries()
 }
@@ -989,16 +901,6 @@ const isEmpty = computed(() => {
   const base = viewMode.value === 'lexeme' ? filteredLexemeGroups.value : filteredAggregatedGroups.value
   return base.length === 0 && !filteredEntries.value.some(e => (e as any)._isNew)
 })
-
-// Notion 風格：所有列在瀏覽態自動換行顯示（Wrap column），最多 4 行
-function useWrapForField(_field: string) {
-  return true
-}
-
-function isSelected(rowIndex: number, colIndex: number) {
-  const f = focusedCell.value
-  return f != null && f.rowIndex === rowIndex && f.colIndex === colIndex
-}
 
 // Options（方言選項由統一常數提供）
 /** 狀態值 → 中文標籤（用於表格顯示，與角色無關，避免貢獻者看到 approved/rejected 時顯示英文） */
@@ -1150,7 +1052,8 @@ function findNextEntryTableRow(startIndex: number, direction: -1 | 1): number {
   while (nextIndex + direction >= 0 && nextIndex + direction < tableRows.value.length) {
     nextIndex += direction
     // 泛粵詞條整行只讀（§9）：方向鍵導航跳過
-    if (tableRows.value[nextIndex]?.type === 'entry' && !isFaanJyutEntry(tableRows.value[nextIndex].entry)) return nextIndex
+    const row = tableRows.value[nextIndex]
+    if (row?.type === 'entry' && !isFaanJyutEntry(row.entry)) return nextIndex
   }
   return startIndex
 }
@@ -1201,6 +1104,22 @@ type SharedViewBannerState =
   | { kind: 'not-found'; state?: undefined }
 
 const sharedViewBanner = ref<SharedViewBannerState | null>(null)
+const sharedViewErrorReason = ref('')
+
+const mobileSharedViewBanner = computed(() => {
+  if (!sharedViewBanner.value) return null
+  if (sharedViewBanner.value.kind === 'named') {
+    return {
+      kind: 'named' as const,
+      viewName: sharedViewBanner.value.viewName,
+      creatorName: sharedViewBanner.value.creatorName
+    }
+  }
+  if (sharedViewBanner.value.kind === 'anonymous') {
+    return { kind: 'anonymous' as const }
+  }
+  return { kind: 'not-found' as const, reason: sharedViewErrorReason.value }
+})
 
 const currentSharedViewState = computed<EntriesSharedViewState>(() => ({
   version: ENTRIES_SHARED_VIEW_VERSION,
@@ -1209,12 +1128,31 @@ const currentSharedViewState = computed<EntriesSharedViewState>(() => ({
   rules: ruleOverlays.exportRuleOverlayState()
 }))
 
-const sharedViewSummary = computed(() => summarizeEntriesSharedView(currentSharedViewState.value))
+// 手動更改進階篩選或規則時解除已選命名視圖標記
+watch(
+  [() => advancedFilters.appliedFormula.value, () => advancedFilters.appliedRegexRows.value, () => ruleOverlays.rules.value],
+  () => {
+    if (isInitializing.value || suppressAutoFetch.value) return
+    selectedViewId.value = null
+  },
+  { deep: true }
+)
 
 function restoreSharedViewState(state: EntriesSharedViewState) {
-  if (state.viewMode) setViewMode(state.viewMode)
-  advancedFilters.restoreAdvancedFilterState(state.filters)
-  ruleOverlays.replaceRuleOverlayState(state.rules)
+  const prevSuppress = suppressAutoFetch.value
+  suppressAutoFetch.value = true
+  try {
+    advancedFilters.restoreAdvancedFilterState(state.filters)
+    ruleOverlays.replaceRuleOverlayState(state.rules)
+    if (state.viewMode) setViewMode(state.viewMode)
+  } finally {
+    suppressAutoFetch.value = prevSuppress
+  }
+  if (!isInitializing.value && !suppressAutoFetch.value) {
+    currentPage.value = 1
+    if (hasActiveAdvancedFilters.value) void fetchAllEntries()
+    else void fetchEntries()
+  }
   summarizeEntriesSharedView(state)
 }
 
@@ -1258,11 +1196,16 @@ async function handleSaveView(payload: { id?: string; name: string; visibility: 
 async function applySavedView(view: SavedViewRecord) {
   restoreSharedViewState(view.state)
   selectedViewId.value = view.id
-  sharedViewBanner.value = {
-    kind: 'named',
-    viewName: view.name,
-    creatorName: view.creatorName || '未知用戶',
-    state: view.state
+  sharedViewErrorReason.value = ''
+  if (view.creatorId && view.creatorId === user.value?.id) {
+    sharedViewBanner.value = null
+  } else {
+    sharedViewBanner.value = {
+      kind: 'named',
+      viewName: view.name,
+      creatorName: view.creatorName || '未知用戶',
+      state: view.state
+    }
   }
 }
 
@@ -1298,6 +1241,14 @@ function copySavedViewAsOwn(view: SavedViewRecord) {
 }
 
 async function shareSavedView(view: SavedViewRecord) {
+  if (view.visibility !== 'public') {
+    toast.add({
+      title: '僅公開視圖支援分享連結',
+      description: '請先在管理視圖中將此視圖設為公開。',
+      color: 'warning'
+    })
+    return
+  }
   const url = import.meta.client
     ? new URL(window.location.href)
     : new URL('/entries', 'http://localhost')
@@ -1305,7 +1256,12 @@ async function shareSavedView(view: SavedViewRecord) {
   url.searchParams.set(ENTRIES_SHARED_VIEW_QUERY_PARAM, view.id)
   const shareUrl = import.meta.client ? url.toString() : `/entries?${ENTRIES_SHARED_VIEW_QUERY_PARAM}=${view.id}`
   if (import.meta.client && navigator.clipboard?.writeText) {
-    await navigator.clipboard.writeText(shareUrl).catch(() => {})
+    try {
+      await navigator.clipboard.writeText(shareUrl)
+      toast.add({ title: '已複製分享連結', color: 'success' })
+    } catch {
+      toast.add({ title: '複製連結失敗，請手動複製網址', color: 'warning' })
+    }
   }
 }
 
@@ -1327,6 +1283,7 @@ function saveSharedViewBannerAsOwn() {
 async function applySharedViewQuery(): Promise<boolean> {
   const sharedViewParam = route.query[ENTRIES_SHARED_VIEW_QUERY_PARAM]
   if (typeof sharedViewParam !== 'string') {
+    sharedViewErrorReason.value = ''
     sharedViewBanner.value = null
     lastAppliedSharedView.value = null
     return false
@@ -1336,10 +1293,12 @@ async function applySharedViewQuery(): Promise<boolean> {
   if (sharedViewParam.startsWith('eyJ')) {
     const result = decodeEntriesSharedView(sharedViewParam)
     if (!result.ok) {
+      sharedViewErrorReason.value = result.reason || '分享連結格式無效或已損壞'
       sharedViewBanner.value = { kind: 'not-found' }
       lastAppliedSharedView.value = sharedViewParam
       return false
     }
+    sharedViewErrorReason.value = ''
     restoreSharedViewState(result.data)
     sharedViewBanner.value = { kind: 'anonymous', state: result.data }
     selectedViewId.value = null
@@ -1349,6 +1308,7 @@ async function applySharedViewQuery(): Promise<boolean> {
 
   try {
     const view = await savedViews.getViewById(sharedViewParam)
+    sharedViewErrorReason.value = ''
     restoreSharedViewState(view.state)
     selectedViewId.value = view.id
     sharedViewBanner.value = {
@@ -1360,6 +1320,7 @@ async function applySharedViewQuery(): Promise<boolean> {
     lastAppliedSharedView.value = sharedViewParam
     return true
   } catch {
+    sharedViewErrorReason.value = '視圖可能已被刪除或設為私人'
     sharedViewBanner.value = { kind: 'not-found' }
     lastAppliedSharedView.value = sharedViewParam
     return false
@@ -1369,6 +1330,7 @@ async function applySharedViewQuery(): Promise<boolean> {
 function clearSharedViewQuery() {
   const query = { ...route.query }
   delete query[ENTRIES_SHARED_VIEW_QUERY_PARAM]
+  sharedViewErrorReason.value = ''
   sharedViewBanner.value = null
   lastAppliedSharedView.value = null
   navigateTo({ path: route.path, query }, { replace: true })
@@ -1445,16 +1407,12 @@ const {
   markModifiedAISuggestionsForEntry,
   clearAcceptedAITrackersForEntry,
   migrateAcceptedAITrackersEntryId,
+  pruneTransientSuggestions,
   enqueueIgnoredAISuggestion,
   flushPendingIgnored,
   markUninteractedSuggestionsIgnored,
   extractInlineSuggestedValue
 } = useEntriesAISuggestions({ editingCell, editValue, currentPageEntries })
-
-// Provide reactive state directly to EntriesDesktopTable to bypass prop-chain reactivity issues
-provide('entryTableFocusedCell', computed(() => focusedCell.value))
-provide('entryTableThemeAISuggestions', computed(() => themeAISuggestions.value))
-provide('entryTableRegisterAISuggestions', computed(() => registerAISuggestions.value))
 
 function generateAIDefinitionFromDesktopCell(entry: Entry) {
   expandedEntryId.value = getEntryIdString(entry)
@@ -1462,32 +1420,22 @@ function generateAIDefinitionFromDesktopCell(entry: Entry) {
   generateAIDefinition(entry)
 }
 
-/** 將 ThemeAISuggestion 的 alternatives 轉為 AISuggestionRow 需要的格式 */
-function getThemeAlternativesForRow(entry: Entry) {
-  const suggestion = themeAISuggestions.value.get(getEntryIdString(entry))
-  if (!suggestion?.alternatives || suggestion.alternatives.length === 0) return undefined
-  return suggestion.alternatives.map(alt => ({
-    text: formatThemeSuggestion(alt),
-    confidence: alt.confidence
-  }))
-}
-
 /** 處理展開面板的 AI 接受事件（區分主建議與候選） */
 function onThemeExpandAcceptAI(entry: Entry, suggestion: any) {
   const stored = themeAISuggestions.value.get(getEntryIdString(entry))
   if (!stored) return
-  // 檢查是否為候選
   if (stored.alternatives) {
     const altIndex = stored.alternatives.findIndex(
       (alt: any) => alt.level3Id === suggestion.level3Id
     )
     if (altIndex >= 0) {
       acceptThemeAI(entry, altIndex)
+      persistDirtyDrafts()
       return
     }
   }
-  // 預設：接受主建議
   acceptThemeAI(entry)
+  persistDirtyDrafts()
 }
 
 const {
@@ -1527,7 +1475,6 @@ const runJyutjyuRef = rowHints.runJyutjyuRef
 const queryJyutdictForEntry = rowHints.queryJyutdictForEntry
 const runDuplicateCheck = rowHints.runDuplicateCheck
 const formatDuplicateEntries = rowHints.formatDuplicateEntries
-const formatOtherDialectsEntries = rowHints.formatOtherDialectsEntries
 const getDuplicateCheckEntriesFormatted = rowHints.getDuplicateCheckEntriesFormatted
 const getOtherDialectsFormatted = rowHints.getOtherDialectsFormatted
 const getReferenceSearchLoading = rowHints.getReferenceSearchLoading
@@ -1544,6 +1491,7 @@ const getOtherDialectsRowVisible = rowHints.getOtherDialectsRowVisible
 const acceptJyutdict = rowHints.acceptJyutdict
 const dismissJyutdict = rowHints.dismissJyutdict
 const dismissJyutjyuRef = rowHints.dismissJyutjyuRef
+const pruneRowHints = rowHints.pruneRowHints
 
 const referenceHeadwordVisibleEntryId = ref<string | null>(null)
 
@@ -1578,7 +1526,20 @@ const jyutjyuResultsMap = computed(() => {
   return map
 })
 
-const morphemeSearchQuery = ref('')
+// 列表切換或分頁時清理已離開頁面的提示與建議快取，避免長時間操作累積記憶體
+watch(
+  () => allLoadedPageEntries.value.map(e => getEntryIdString(e)).join(','),
+  () => {
+    const activeIds = new Set(allLoadedPageEntries.value.map(e => getEntryIdString(e)))
+    pruneRowHints(activeIds)
+    pruneTransientSuggestions(activeIds)
+  }
+)
+
+function persistDirtyDrafts() {
+  const dirtyOrNew = allLoadedPageEntries.value.filter(e => (e as any)._isNew || e._isDirty)
+  saveEntriesToLocalStorage(dirtyOrNew)
+}
 
 function dismissTopHintForEntry(entry: Entry, colIndex?: number): boolean {
   const entryId = getEntryIdString(entry)
@@ -1624,31 +1585,12 @@ const hasUnsavedChanges = computed(() => {
 })
 
 // Helper functions
-function isEditing(entryId: string | number, field: string) {
-  return editingCell.value != null && String(editingCell.value.entryId) === String(entryId) && editingCell.value.field === field
-}
-
-function getEntrySavingKey(entry: Entry): string {
-  return String((entry as any)._tempId || entry.id || getEntryKey(entry) || '')
-}
-
-function isEntrySaving(entry: Entry): boolean {
-  const key = getEntrySavingKey(entry)
-  return !!key && savingEntryKeys.value.has(key)
-}
-
-function setEntrySaving(entry: Entry, value: boolean) {
-  const key = getEntrySavingKey(entry)
-  if (!key) return
-  const next = new Set(savingEntryKeys.value)
-  if (value) next.add(key)
-  else next.delete(key)
-  savingEntryKeys.value = next
-}
-
 function setInputRef(el: any, entryId: string, field: string) {
+  const key = `${entryId}-${field}`
   if (el) {
-    inputRefs.value.set(`${entryId}-${field}`, el)
+    inputRefs.value.set(key, el)
+  } else {
+    inputRefs.value.delete(key)
   }
 }
 
@@ -1738,42 +1680,6 @@ function migrateSavedEntryTransientState(prevId: string, nextId: string) {
   jyutjyuRefHandled.value = nextHandled
 }
 
-/** 釋義列展開區旁的數量提示：多義項或例句時顯示「N義項 · M例」 */
-function getDefinitionExpandHint(entry: Entry): string {
-  const senses = entry.senses ?? []
-  const senseCount = senses.length
-  let exampleCount = 0
-  senses.forEach((s: any) => {
-    exampleCount += (s.examples?.length ?? 0)
-    s.subSenses?.forEach((sub: any) => {
-      exampleCount += (sub.examples?.length ?? 0)
-    })
-  })
-  const parts: string[] = []
-  if (senseCount > 1) parts.push(`${senseCount} 義項`)
-  if (exampleCount > 0) parts.push(`${exampleCount} 例`)
-  return parts.join(' · ')
-}
-
-/** 詞頭列提示：有其他詞形時顯示「N異形」 */
-function getHeadwordExpandHint(entry: Entry): string {
-  const variants = entry.headword?.variants || []
-  const count = variants.filter(v => v && v.trim() !== '').length
-  if (count > 0) {
-    return `${count} 異形`
-  }
-  return ''
-}
-
-/** 粵拼列提示：有多個讀音時顯示「N 其他讀音」 */
-function getPhoneticHint(entry: Entry): string {
-  const arr = entry.phonetic?.jyutping?.map(s => (s || '').trim()).filter(Boolean)
-  if (!Array.isArray(arr) || arr.length <= 1) return ''
-
-  const othersCount = arr.length - 1
-  return `${othersCount} 其他讀音`
-}
-
 function toggleSensesExpand(entry: Entry) {
   const key = getEntryIdString(entry)
   const opening = expandedEntryId.value !== key
@@ -1805,7 +1711,6 @@ const {
 })
 
 function handleMobileMorphemeSearch(entry: Entry, query: string) {
-  morphemeSearchQuery.value = query
   morphemeSearchTargetEntry.value = entry
   searchMorphemes(entry, query)
 }
@@ -1818,15 +1723,6 @@ function handleMobileMorphemePageMounted(entry: Entry) {
 function toggleThemeExpand(entry: Entry) {
   const key = getEntryIdString(entry)
   expandedThemeEntryId.value = expandedThemeEntryId.value === key ? null : key
-}
-
-function getThemeExpandHint(entry: Entry): string {
-  const key = getEntryKey(entry)
-  const suggestion = themeAISuggestions.value.get(String(key))
-  if (suggestion) {
-    return `AI 建議: ${suggestion.level3Name} (${suggestion.level1Name})`
-  }
-  return ''
 }
 
 function onThemeUpdate(entry: Entry, theme: {
@@ -1848,32 +1744,19 @@ function onThemeUpdate(entry: Entry, theme: {
   if (editingCell.value && editingCell.value.entryId === getEntryIdString(entry) && editingCell.value.field === 'theme') {
     editValue.value = theme.level3Id
   }
-  // 清除 AI 建議
   clearThemeSuggestionForEntry(entry)
+  persistDirtyDrafts()
 }
 
-// Typed payload handlers for EntrySensesExpand emits (avoid implicit any in template)
-function senseRemoveHandler(entry: Entry) {
-  return (senseIdx: number) => removeSense(entry, senseIdx)
-}
-function exampleAddHandler(entry: Entry) {
-  return (senseIdx: number) => addExample(entry, senseIdx)
-}
-function exampleRemoveHandler(entry: Entry) {
-  return (payload: { senseIdx: number; exIdx: number }) => removeExample(entry, payload.senseIdx, payload.exIdx)
-}
-function subSenseAddHandler(entry: Entry) {
-  return (senseIdx: number) => addSubSense(entry, senseIdx)
-}
-function subSenseRemoveHandler(entry: Entry) {
-  return (payload: { senseIdx: number; subIdx: number }) => removeSubSense(entry, payload.senseIdx, payload.subIdx)
-}
-function subSenseExampleAddHandler(entry: Entry) {
-  return (payload: { senseIdx: number; subIdx: number }) => addSubSenseExample(entry, payload.senseIdx, payload.subIdx)
-}
-function subSenseExampleRemoveHandler(entry: Entry) {
-  return (payload: { senseIdx: number; subIdx: number; exIdx: number }) =>
-    removeSubSenseExample(entry, payload.senseIdx, payload.subIdx, payload.exIdx)
+function handleMobileRowClick(entry: Entry) {
+  if (isFaanJyutEntry(entry)) {
+    toast.add({
+      title: '泛粵字表數據',
+      description: '請前往泛粵模組編輯',
+      color: 'neutral',
+      duration: 3000
+    })
+  }
 }
 
 /** 貢獻者只能編輯自己創建的詞條；審核員/管理員可編輯任意詞條。新建詞條（_isNew）視為可編輯。 */
@@ -1982,14 +1865,33 @@ function handleCellClick(entry: Entry, field: string, event: MouseEvent | Keyboa
   })
 }
 
+let blurTimer: ReturnType<typeof setTimeout> | null = null
+
+function clearBlurTimer() {
+  if (blurTimer) {
+    clearTimeout(blurTimer)
+    blurTimer = null
+  }
+}
+
+watch(editValue, (nextVal, prevVal) => {
+  if (nextVal === prevVal) return
+  if (!editingCell.value || editingCell.value.field !== 'phonetic') return
+  const entry = currentPageEntries.value.find(e => getEntryIdString(e) === String(editingCell.value!.entryId))
+  if (entry && entry.headword?.display?.trim()) {
+    triggerAISuggestion(entry, 'phonetic', String(nextVal ?? ''))
+  }
+})
+
 function handleKeydown(event: KeyboardEvent, entry: Entry, field: string) {
+  // 輸入法組字期間不攔截任何導航／確認按鍵（Enter/Tab/Escape）
+  if (isImeComposing(event)) return
+
   const col = editableColumns.value.find(c => c.key === field)
   if (!col) return
 
   switch (event.key) {
     case 'Enter':
-      // 中文等輸入法組合中（如選字上屏）時不要攔截 Enter，交給 IME 處理
-      if (event.isComposing) return
       // Shift+Enter = 單元格內換行（文本/粵拼/釋義/分類 textarea）；Enter = 保存並退出編輯
       if (event.shiftKey) {
         if (col.type === 'text' || col.type === 'phonetic') return
@@ -1999,19 +1901,16 @@ function handleKeydown(event: KeyboardEvent, entry: Entry, field: string) {
       event.preventDefault()
       saveCellEdit({ focusWrapper: true })
       break
-    case 'Tab':
+    case 'Tab': {
       event.preventDefault()
-      // 如果有 AI 釋義建議，採納它
       if (aiSuggestion.value) {
         acceptAISuggestion()
       }
-      // 如果有粵拼建議，採納它（與顯示條件一致：getJyutdictVisible）
       const entryId = getEntryIdString(entry)
       const jyutSuggestion = jyutdictSuggested.value.get(entryId)
       if (jyutSuggestion && getJyutdictVisible(entryId)) {
         acceptJyutdict(entry, jyutSuggestion)
       }
-      // 如果在分類列且有待採納的 AI 分類建議，採納它
       if (field === 'theme' && themeAISuggestions.value.get(entryId)) {
         acceptThemeAI(entry)
       }
@@ -2024,25 +1923,22 @@ function handleKeydown(event: KeyboardEvent, entry: Entry, field: string) {
         nextTick(() => tableWrapperRef.value?.focus())
       }
       break
+    }
     case 'Escape':
       event.preventDefault()
-      // 有多個提示時：Esc 逐個由上到下忽略（不要一次全關）
       if (dismissTopHintForEntry(entry, editableColumns.value.findIndex(c => c.key === field))) {
         return
       }
       cancelCellEdit()
       break
-    default:
-      // 僅在輸入粵拼時觸發生成釋義建議（詞頭已填好）
-      if (field === 'phonetic' && entry.headword?.display?.trim()) {
-        triggerAISuggestion(entry, field, editValue.value)
-      }
   }
 }
 
 function handleBlur(entry: Entry, field: string) {
+  clearBlurTimer()
   const entryId = entry?.id ?? (entry as any)?._tempId
-  setTimeout(() => {
+  blurTimer = setTimeout(() => {
+    blurTimer = null
     if (editingCell.value && String(editingCell.value.entryId) === String(entryId) && editingCell.value.field === field) {
       saveCellEdit()
     }
@@ -2050,17 +1946,20 @@ function handleBlur(entry: Entry, field: string) {
 }
 
 function saveCellEdit(options?: { focusWrapper?: boolean }) {
+  clearBlurTimer()
   if (!editingCell.value) return
 
   const { entryId, field } = editingCell.value
   const entry = currentPageEntries.value.find(e => String(e.id ?? (e as any)._tempId) === String(entryId))
   const col = editableColumns.value.find(c => c.key === field)
 
+  let didMutate = false
   if (entry && col) {
     const oldValue = col.get(entry)
     if (oldValue !== editValue.value) {
       ;(col.set as (e: Entry, v: string | number | undefined) => void)(entry, editValue.value)
       entry._isDirty = true
+      didMutate = true
     }
   }
 
@@ -2069,12 +1968,10 @@ function saveCellEdit(options?: { focusWrapper?: boolean }) {
   if (rowIndex >= 0 && colIndex >= 0) {
     focusedCell.value = { rowIndex, colIndex }
   }
-  // 未採納/忽略嘅建議暫存（按「建議目標列」存），等用戶點返該列時再顯示
   if (aiSuggestion.value && aiSuggestionForField.value) {
     const key = `${String(entryId)}-${aiSuggestionForField.value}`
     pendingAISuggestions.value.set(key, { entryId: String(entryId), field: aiSuggestionForField.value, text: aiSuggestion.value, suggestionId: aiSuggestionId.value || undefined })
     pendingAISuggestions.value = new Map(pendingAISuggestions.value)
-    // 標記為 ignored：用戶退出儲存格時未點接受或拒絕
     if (entry) {
       const suggestedValue = extractInlineSuggestedValue()
       const currentValue = editValue.value !== undefined ? String(editValue.value).trim() : ''
@@ -2088,14 +1985,13 @@ function saveCellEdit(options?: { focusWrapper?: boolean }) {
   aiSuggestion.value = null
   aiSuggestionId.value = null
   aiSuggestionForField.value = null
+  if (didMutate) persistDirtyDrafts()
   if ((field === 'headword' || field === 'dialect') && entry && entry.headword?.display?.trim() && entry.dialect?.name) {
     runDuplicateCheck(entry)
   }
-  // 新建詞條：離開詞頭格且已填寫詞頭時，做一次 Jyutjyu 參考查詢
   if (field === 'headword' && entry && (entry as any)._isNew && entry.headword?.display?.trim()) {
     runJyutjyuRef(entry)
   }
-  // 預設不主動把焦點移回整個表格 wrapper，避免在滑鼠點擊其他區域時觸發瀏覽器自動滾動造成「頁面跳動」感
   const focusWrapper = options?.focusWrapper === true
   if (focusWrapper) {
     nextTick(() => tableWrapperRef.value?.focus())
@@ -2103,6 +1999,7 @@ function saveCellEdit(options?: { focusWrapper?: boolean }) {
 }
 
 function cancelCellEdit() {
+  clearBlurTimer()
   if (editingCell.value) {
     const { entryId, field } = editingCell.value
     const rowIndex = tableRows.value.findIndex(r => r.type === 'entry' && getEntryIdString(r.entry) === String(entryId))
@@ -2167,6 +2064,7 @@ function moveToNextCell(entry: Entry, currentField: string, direction: number): 
 }
 
 function handleTableKeydown(event: KeyboardEvent) {
+  if (isImeComposing(event)) return
   // 若焦點在可編輯元素內（如展開區的 input/textarea），不攔截按鍵，讓用戶正常輸入
   // Phase 04: also guard when focus is inside toolbar, panels, popovers, alerts, color picker, or fallback URL controls
   const target = event.target as Node
@@ -2286,378 +2184,98 @@ function handleTableKeydown(event: KeyboardEvent) {
   focusedCell.value = { rowIndex: nextRow, colIndex: nextCol }
 }
 
-// Entry operations
-function addNewRow() {
-  const defaultDialect = getUserDefaultDialect()
-  const tempId = createLocalEntryId('new')
-  const newEntry: any = {
-    _tempId: tempId,
-    id: tempId,
-    headword: { display: '', normalized: '', isPlaceholder: false },
-    text: '',
-    dialect: { name: defaultDialect },
-    phonetic: { jyutping: [] },
-    entryType: 'word',
-    senses: [{ definition: '', examples: [] }],
-    theme: {},
-    meta: {},
-    status: 'draft',
-    _isNew: true,
-    _isDirty: false
+// Entry CRUD, lexeme operations, and mobile batch actions
+const {
+  savingAll,
+  isAnyEntrySaving,
+  isEntrySaving,
+  confirmDialogOpen,
+  confirmDialogTitle,
+  confirmDialogMessage,
+  confirmDialogConfirmText,
+  confirmDialogDanger,
+  resolveConfirm,
+  externalEtymonModalOpen,
+  activeExternalEtymonLexemeId,
+  activeExternalEtymonLexemeLabel,
+  lexemeMergeModalOpen,
+  lexemeMerging,
+  mergeSourceLexemeId,
+  mergeSourceLabel,
+  mergeIsGroupMerge,
+  mobileBatchDeleteSheetOpen,
+  mobileBatchDeletePendingIds,
+  mobileResetSelectionTrigger,
+  addNewRow,
+  duplicateEntry,
+  saveNewEntry,
+  saveEntryChanges,
+  saveAllChanges,
+  cancelEdit,
+  deleteEntry,
+  openExternalEtymonsForGroup,
+  openMergeModalForGroup,
+  openMergeModalForEntry,
+  handleLexemeMerge,
+  makeEntryNewLexeme,
+  mobileBatchDelete,
+  confirmMobileBatchDelete,
+  mobileBatchStatusChange
+} = useEntriesWorkbenchMutations({
+  user,
+  entries,
+  allLoadedPageEntries,
+  viewMode,
+  pagination,
+  expandedGroupKeys,
+  isAllFetched,
+  isMobile,
+  editingCell,
+  aiSuggestion,
+  aiSuggestionId,
+  aiSuggestionForField,
+  fetchEntries,
+  fetchAllEntries,
+  invalidateCache,
+  getUserDefaultDialect,
+  autoExpandGroupForEntry,
+  flushActiveCellEdit: () => {
+    clearBlurTimer()
+    if (editingCell.value) saveCellEdit({ focusWrapper: false })
+  },
+  cancelCellEdit,
+  focusNewRowHeadword: (entry: Entry) => {
+    handleCellClick(entry, 'headword', new MouseEvent('click'), undefined, 0, true)
+  },
+  migrateSavedEntryTransientState,
+  setBaselineForEntry,
+  restoreEntryFromBaseline,
+  applyDraftOntoEntry,
+  removeEntryFromLocalStorage,
+  persistDirtyDrafts,
+  markModifiedAISuggestionsForEntry,
+  clearAcceptedAITrackersForEntry,
+  markUninteractedSuggestionsIgnored,
+  enqueueIgnoredAISuggestion,
+  flushPendingIgnored,
+  onEntryIdMigrated: (prevId, nextId) => {
+    mobileWorkbenchRef.value?.migrateActiveEntryKey(prevId, nextId)
+  },
+  onEntryDeleted: () => {
+    mobileWorkbenchRef.value?.closeRowEditor()
   }
-  entries.value.unshift(newEntry)
-  autoExpandGroupForEntry(newEntry)
-
-  // 手機端：不自動進入單元格編輯，由 EntriesMobileWorkbench 開啟單行編輯頁
-  if (isMobile.value) return
-
-  // 桌面端：直接進入詞頭編輯（forceEdit: true）
-  nextTick(() => {
-    handleCellClick(newEntry, 'headword', new MouseEvent('click'), 0, 0, true)
-  })
-}
-
-/** 複製詞條：複製所有內容，方言改為當前用戶的母語/默認方言，插入為新行（草稿） */
-function duplicateEntry(entry: Entry) {
-  const defaultDialect = getUserDefaultDialect()
-  const tempId = createLocalEntryId('dup')
-  const clonedHeadword = entry.headword
-    ? deepCopy(entry.headword)
-    : { display: '', normalized: '', isPlaceholder: false }
-  const clonedPhonetic = entry.phonetic ? deepCopy(entry.phonetic) : { jyutping: [] }
-  const clonedSenses = entry.senses?.length
-    ? deepCopy(entry.senses)
-    : [{ definition: '', examples: [] }]
-  const clonedTheme = entry.theme ? deepCopy(entry.theme) : {}
-  const clonedMeta = entry.meta ? deepCopy(entry.meta) : {}
-  const clonedRefs = entry.refs?.length ? deepCopy(entry.refs) : undefined
-  const clonedMorphemeRefs = entry.morphemeRefs?.length ? deepCopy(entry.morphemeRefs) : undefined
-
-  const newEntry: any = {
-    _tempId: tempId,
-    id: tempId,
-    headword: clonedHeadword,
-    text: entry.text ?? clonedHeadword.display,
-    dialect: { name: defaultDialect },
-    phonetic: clonedPhonetic,
-    entryType: entry.entryType ?? 'word',
-    senses: clonedSenses,
-    refs: clonedRefs,
-    theme: clonedTheme,
-    meta: clonedMeta,
-    // 若原詞條已經屬於某個詞語（lexeme），沿用該 lexemeId，方便跨方言聚合
-    lexemeId: (entry as any).lexemeId,
-    // 詞素引用也一併複製
-    morphemeRefs: clonedMorphemeRefs,
-    status: 'draft',
-    _isNew: true,
-    _isDirty: false
-  }
-  entries.value.unshift(newEntry)
-  autoExpandGroupForEntry(newEntry)
-
-  // 手機端：不自動進入單元格編輯，由 EntriesMobileWorkbench 開啟單行編輯頁
-  if (isMobile.value) return
-
-  nextTick(() => {
-    handleCellClick(newEntry, 'headword', new MouseEvent('click'), 0, 0, true)
-  })
-}
-
-async function saveNewEntry(entry: Entry) {
-  if (!entry.headword?.display && !entry.text) {
-    alert('請輸入詞條文本')
-    return
-  }
-
-  if (isEntrySaving(entry)) return
-  setEntrySaving(entry, true)
-  try {
-    // 在 POST 之前送出所有 pending ignored 標記，確保服務端 auto-match 不會誤判
-    markUninteractedSuggestionsIgnored(entry)
-    await flushPendingIgnored()
-
-    // 審核員/管理員新建即為已發佈；貢獻者新建為待審核
-    const role = user.value?.role
-    const statusForNew = (role === 'reviewer' || role === 'admin') ? 'approved' : 'pending_review'
-
-    const body: Record<string, unknown> = {
-      headword: entry.headword,
-      text: entry.text,
-      dialect: entry.dialect,
-      phonetic: entry.phonetic,
-      entryType: entry.entryType,
-      senses: entry.senses,
-      theme: entry.theme,
-      meta: entry.meta,
-      status: statusForNew,
-      clientEntryKey: getEntryIdString(entry)
-    }
-    // 複製／用作範本時沿用原詞條的 lexemeId，方便按詞語聚合視圖自動歸類
-    const lexemeId = (entry as any).lexemeId
-    if (lexemeId && !String(lexemeId).startsWith('__unassigned__:')) {
-      body.lexemeId = lexemeId
-    }
-    // 詞素引用
-    if (entry.morphemeRefs && entry.morphemeRefs.length > 0) {
-      body.morphemeRefs = entry.morphemeRefs
-    }
-    const response = await $fetch('/api/entries', {
-      method: 'POST',
-      body
-    })
-
-    if (response.success) {
-      // Replace temp entry with real one and migrate transient UI state from temp id to server id.
-      const index = entries.value.findIndex(e => e.id === entry.id || (e as any)._tempId === (entry as any)._tempId)
-      if (index !== -1) {
-        const prev = entries.value[index] as any
-        const saved = { ...response.data, createdBy: response.data.createdBy ?? (prev as any).createdBy, _isNew: false, _isDirty: false } as unknown as Entry
-        const prevTempId = prev?._tempId ? String(prev._tempId) : ''
-        const savedId = String(saved.id || '')
-        if (prevTempId && savedId) {
-          migrateSavedEntryTransientState(prevTempId, savedId)
-        }
-        entries.value[index] = saved
-        // 從本地儲存中移除已保存嘅詞條
-        removeEntryFromLocalStorage(prev?._tempId || entry.id || '')
-        // 更新 baseline（之後「取消編輯」應回滾到最新已保存狀態）
-        setBaselineForEntry(saved)
-        // markModified 必須在 migrateTransientState 之後、clearTrackers 之前調用，
-        // 以確保 modified 請求攜帶真實 entryId（而非 tempId）
-        await markModifiedAISuggestionsForEntry(saved)
-        clearAcceptedAITrackersForEntry(saved)
-      }
-      pagination.total++
-      // 聚合／按詞語視圖下保存新條目後重新拉取，使新條目歸入對應詞形組或詞語組
-      if (viewMode.value === 'aggregated' || viewMode.value === 'lexeme') {
-        // 計算保存後該詞條所屬組的 key，以便拉取後自動展開
-        const savedData = response.data as any
-        const postSaveGroupKey = viewMode.value === 'lexeme'
-          ? (savedData?.lexemeId || savedData?.headword?.normalized || savedData?.headword?.display || '')
-          : (savedData?.headword?.normalized || savedData?.headword?.display || savedData?.text || '')
-        await fetchEntries()
-        if (postSaveGroupKey) {
-          const next = new Set(expandedGroupKeys.value)
-          next.add(postSaveGroupKey)
-          expandedGroupKeys.value = next
-        }
-      }
-    }
-  } catch (error: any) {
-    console.error('Failed to save entry:', error)
-    const msg = error.data?.message || error.data?.statusMessage || error.statusMessage || error.message
-    alert(msg || '保存失敗')
-  } finally {
-    setEntrySaving(entry, false)
-  }
-}
-
-async function saveAllChanges() {
-  if (savingAll.value || isAnyEntrySaving.value) return
-  savingAll.value = true
-  const dirtyEntries = allLoadedPageEntries.value.filter(e => e._isDirty && !(e as any)._isNew)
-
-  try {
-    // 先更新本地狀態（如審核員保存→已發佈），再發送請求，避免保存後仍顯示「有修改」
-    dirtyEntries.forEach(entry => {
-      entry.status = getStatusForSave(entry)
-    })
-    // 標記 modified + uninteracted ignored，並在 PUT 之前 flush
-    await Promise.all(dirtyEntries.map(entry => markModifiedAISuggestionsForEntry(entry)))
-    dirtyEntries.forEach(entry => markUninteractedSuggestionsIgnored(entry))
-    await flushPendingIgnored()
-    await Promise.all(dirtyEntries.map(entry => {
-      const putBody: Record<string, unknown> = {
-        baseVersion: entry.version ?? 0,
-        headword: entry.headword,
-        dialect: entry.dialect,
-        phonetic: entry.phonetic,
-        entryType: entry.entryType,
-        senses: entry.senses,
-        theme: entry.theme,
-        meta: entry.meta,
-        status: entry.status
-      }
-      const lexemeId = (entry as any).lexemeId
-      if (lexemeId !== undefined && lexemeId !== null && !String(lexemeId).startsWith('__unassigned__:')) {
-        putBody.lexemeId = lexemeId
-      }
-      if (entry.morphemeRefs !== undefined) {
-        putBody.morphemeRefs = entry.morphemeRefs || []
-      }
-      return $fetch<{ success: boolean; data?: { version?: number } }>(`/api/entries/${entry.id}`, {
-        method: 'PUT',
-        body: putBody
-      }).then(response => {
-        entry.version = response.data?.version ?? (entry.version ?? 0) + 1
-      })
-    }))
-
-    dirtyEntries.forEach(entry => {
-      entry._isDirty = false
-      removeEntryFromLocalStorage(entry.id || '')
-      setBaselineForEntry(entry)
-      clearAcceptedAITrackersForEntry(entry)
-    })
-  } catch (error: any) {
-    console.error('Failed to save changes:', error)
-    alert(error?.data?.message || '保存失敗，請重試')
-  } finally {
-    savingAll.value = false
-  }
-}
-
-/** 貢獻者保存：草稿/已拒絕 → 待審核。審核員/管理員保存：草稿/待審核 → 已發佈（無需再審）；已發佈/已拒絕按選擇保留。 */
-function getStatusForSave(entry: Entry): Entry['status'] {
-  const role = user.value?.role
-  const status = entry.status || 'draft'
-  // Reviewers/admins: keep original status when saving from entries table.
-  // Only the review page approve/reject endpoints should change review status.
-  if (role === 'reviewer' || role === 'admin') {
-    return status
-  }
-  // Contributors: draft/rejected → pending_review (auto-submit on save)
-  if (status === 'draft' || status === 'rejected') return 'pending_review'
-  return status
-}
-
-async function saveEntryChanges(entry: Entry) {
-  if (isEntrySaving(entry)) return
-  setEntrySaving(entry, true)
-  const statusToSave = getStatusForSave(entry)
-  // 先更新本地狀態（如審核員保存→已發佈），再發送請求，避免保存後比對仍顯示「有修改」
-  entry.status = statusToSave
-  try {
-    await markModifiedAISuggestionsForEntry(entry)
-    markUninteractedSuggestionsIgnored(entry)
-    // 在 PUT 之前送出所有 pending ignored 標記，避免服務端 auto-match 將它們誤判為 pending
-    await flushPendingIgnored()
-    const putBody: Record<string, unknown> = {
-      baseVersion: entry.version ?? 0,
-      headword: entry.headword,
-      dialect: entry.dialect,
-      phonetic: entry.phonetic,
-      entryType: entry.entryType,
-      senses: entry.senses,
-      theme: entry.theme,
-      meta: entry.meta,
-      status: statusToSave
-    }
-    // 用作範本時可能已寫入 lexemeId，一併提交以便按詞語聚合視圖歸類
-    const lexemeId = (entry as any).lexemeId
-    if (lexemeId !== undefined && lexemeId !== null && !String(lexemeId).startsWith('__unassigned__:')) {
-      putBody.lexemeId = lexemeId
-    }
-    // 詞素引用
-    if (entry.morphemeRefs !== undefined) {
-      putBody.morphemeRefs = entry.morphemeRefs || []
-    }
-    const response = await $fetch<{ success: boolean; data?: { status?: string; version?: number } }>(`/api/entries/${entry.id}`, {
-      method: 'PUT',
-      body: putBody
-    })
-
-    if (response.success) {
-      entry._isDirty = false
-      entry.version = response.data?.version ?? (entry.version ?? 0) + 1
-      if (response.data?.status) entry.status = response.data.status as Entry['status']
-      // 從本地儲存中移除已保存嘅詞條
-      removeEntryFromLocalStorage(entry.id || '')
-      // 更新 baseline（之後「取消編輯」應回滾到最新已保存狀態）
-      setBaselineForEntry(entry)
-      clearAcceptedAITrackersForEntry(entry)
-    }
-  } catch (error: any) {
-    console.error('Failed to save entry changes:', error)
-    alert(error?.data?.message || '保存失敗')
-  } finally {
-    setEntrySaving(entry, false)
-  }
-}
-
-async function cancelEdit(entry: Entry) {
-  // 若正在編輯同一條詞條，先退出單元格編輯，避免把 editValue 寫返去
-  if (editingCell.value && String(editingCell.value.entryId) === getEntryIdString(entry)) {
-    cancelCellEdit()
-  }
-
-  if (entry._isNew) {
-    // 標記所有未操作的 AI 建議為 ignored（詞條被取消，建議不再有用）
-    markUninteractedSuggestionsIgnored(entry)
-    // 內聯建議也一併標記
-    if (aiSuggestion.value && aiSuggestionId.value) {
-      enqueueIgnoredAISuggestion(aiSuggestionId.value, getEntryIdString(entry), entry.id || (entry as any)._tempId, 'senses.0.definition', 'entry_cancelled')
-      aiSuggestion.value = null
-      aiSuggestionId.value = null
-      aiSuggestionForField.value = null
-    }
-    // fire-and-forget：不阻塞 UI，即使失敗也不影響取消流程
-    void flushPendingIgnored()
-    // Remove new entry
-    const index = entries.value.findIndex(e => e.id === entry.id || e._tempId === entry.id)
-    if (index !== -1) {
-      entries.value.splice(index, 1)
-      // 從本地儲存中移除已取消嘅詞條
-      removeEntryFromLocalStorage((entry as any)._tempId || entry.id || '')
-    }
-  } else {
-    // 只回滾當前詞條（唔刷新整表，避免其他未保存詞條被沖走/本地草稿被覆寫）
-    const restored = restoreEntryFromBaseline(entry)
-    if (!restored) {
-      try {
-        const resp = await $fetch<{ success: boolean; data?: any }>(`/api/entries/${entry.id}`)
-        if (resp?.success && resp.data) {
-          applyDraftOntoEntry(entry, { ...resp.data, _isNew: false, _isDirty: false } as any)
-        }
-        entry._isDirty = false
-        setBaselineForEntry(entry)
-      } catch (e) {
-        console.error('Failed to restore entry from server:', e)
-        // 兜底：至少清除 dirty，避免一直顯示「有修改」
-        entry._isDirty = false
-      }
-    }
-    removeEntryFromLocalStorage(entry.id || '')
-  }
-}
-
-async function deleteEntry(entry: Entry) {
-  if (!confirm(`確定要刪除詞條「${entry.headword?.display || entry.text}」嗎？`)) {
-    return
-  }
-
-  try {
-    await $fetch<unknown>(`/api/entries/${entry.id}`, { method: 'DELETE' })
-    // 從本地儲存中移除已刪除嘅詞條
-    removeEntryFromLocalStorage(entry.id || '')
-
-    // 聚合／詞語視圖的表格數據來自 aggregatedGroups/lexemeGroups，須重新拉取才能更新；平鋪視圖直接從 entries 移除即可
-    if (viewMode.value === 'aggregated' || viewMode.value === 'lexeme') {
-      await fetchEntries()
-    } else {
-      const index = entries.value.findIndex(e => e.id === entry.id)
-      if (index !== -1) {
-        entries.value.splice(index, 1)
-        pagination.total--
-      }
-    }
-  } catch (error: any) {
-    console.error('Failed to delete entry:', error)
-    alert(error?.data?.message || '刪除失敗')
-  }
-}
+})
 
 /** 手機端詞條更新後觸發重複檢查、Jyutjyu 參考與 Jyutdict 建議（模擬桌面 handleBlur 行為） */
 function onMobileEntryUpdate(entry: Entry) {
+  persistDirtyDrafts()
   if (entry.headword?.display?.trim() && entry.dialect?.name) {
     runDuplicateCheck(entry)
   }
-  if (entry._isNew && entry.headword?.display?.trim()) {
+  if ((entry as any)._isNew && entry.headword?.display?.trim()) {
     runJyutjyuRef(entry)
   }
-  // 新建詞條：有詞頭和方言時觸發 Jyutdict 粵拼建議
-  if (entry._isNew && entry.headword?.display?.trim() && entry.dialect?.name) {
+  if ((entry as any)._isNew && entry.headword?.display?.trim() && entry.dialect?.name) {
     const entryIdStr = String(getEntryIdString(entry))
     if (!jyutdictHandled.value.has(entryIdStr)) {
       const existingData = rowHints.jyutdictData.value.get(entryIdStr)
@@ -2670,78 +2288,17 @@ function onMobileEntryUpdate(entry: Entry) {
   }
 }
 
-/** 手機端批量刪除（確認流程由 mobileBatchDeleteSheetOpen 控制） */
-const mobileBatchDeleteSheetOpen = ref(false)
-const mobileBatchDeletePendingIds = ref<string[]>([])
-const mobileResetSelectionTrigger = ref(0)
-
-async function mobileBatchDelete(entryIds: string[]) {
-  if (!entryIds.length) return
-  const savedIds = entryIds.filter(id => !id.startsWith('new-') && !id.startsWith('dup-'))
-  if (!savedIds.length) return
-  mobileBatchDeletePendingIds.value = savedIds
-  mobileBatchDeleteSheetOpen.value = true
-}
-
-async function confirmMobileBatchDelete() {
-  const savedIds = mobileBatchDeletePendingIds.value
-  if (!savedIds.length) return
-  mobileBatchDeleteSheetOpen.value = false
-  try {
-    await Promise.all(savedIds.map(id => $fetch(`/api/entries/${id}`, { method: 'DELETE' })))
-    savedIds.forEach(id => removeEntryFromLocalStorage(id))
-    mobileResetSelectionTrigger.value++
-    await fetchEntries()
-  } catch (error: any) {
-    console.error('Batch delete failed:', error)
-    alert(error?.data?.message || '批量刪除失敗')
-  } finally {
-    mobileBatchDeletePendingIds.value = []
-  }
-}
-
-/** 手機端批量修改狀態 */
-async function mobileBatchStatusChange(entryIds: string[], status: string) {
-  if (!entryIds.length || !status) return
-  try {
-    // 使用 allLoadedPageEntries 而非 entries.value，因為在聚合/詞語視圖下 entries.value 可能為空
-    const validEntries = allLoadedPageEntries.value.filter(e => {
-      const id = e.id || (e as any)._tempId || ''
-      return entryIds.includes(id)
-    })
-    await Promise.all(
-      validEntries.filter(e => !e._isNew).map(e => {
-        e.status = status as Entry['status']
-        e._isDirty = true
-        return saveEntryChanges(e)
-      })
-    )
-    validEntries.filter(e => e._isNew).forEach(e => {
-      e.status = status as Entry['status']
-      e._isDirty = true
-    })
-  } catch (error: any) {
-    console.error('Batch status change failed:', error)
-    alert(error?.data?.message || '批量修改狀態失敗')
-  }
-}
-
-// Flag to skip watch during initialization
-const isInitializing = ref(true)
-
 // Extract URL parameter handling into a function
 function applyUrlParams(): boolean {
   const query = route.query
   let changed = false
 
-  // Handle search parameter
   const newSearch = typeof query.search === 'string' ? query.search : ''
   if (newSearch !== searchQuery.value) {
     searchQuery.value = newSearch
     changed = true
   }
 
-  // Handle filter=mine parameter
   const shouldFilterMine = query.filter === 'mine' && user.value?.id
   const newCreatedBy = shouldFilterMine ? user.value.id : ''
   if (newCreatedBy !== filters.createdBy) {
@@ -2754,20 +2311,20 @@ function applyUrlParams(): boolean {
 
 // Watch for page changes
 watch(currentPage, () => {
-  if (isInitializing.value || isAllFetched.value) return
+  if (isInitializing.value || suppressAutoFetch.value || isAllFetched.value) return
   fetchEntries()
 })
 
 // Watch for filter changes (sidebar or page dropdowns) - reset to page 1 and fetch
 watch([() => filters.dialect, () => filters.status, () => filters.theme, () => filters.createdBy], () => {
-  if (isInitializing.value) return
+  if (isInitializing.value || suppressAutoFetch.value) return
   currentPage.value = 1
   if (hasActiveAdvancedFilters.value) fetchAllEntries()
   else fetchEntries()
 })
 
 watch(hasActiveAdvancedFilters, (active) => {
-  if (isInitializing.value) return
+  if (isInitializing.value || suppressAutoFetch.value) return
   currentPage.value = 1
   if (active) fetchAllEntries()
   else fetchEntries()
@@ -2788,8 +2345,8 @@ watch(
   { deep: true }
 )
 
-// Provide page context for AI agent
-provide('agentPageContext', computed(() => ({
+// Bind page context for AI agent via shared useState composable
+useAgentPageContext().bindPageContext(computed(() => ({
   route: route.fullPath,
   filters: {
     query: searchQuery.value || undefined,
@@ -2809,58 +2366,83 @@ provide('agentPageContext', computed(() => ({
 // Watch for agent local actions (from AI assistant panel)
 const agentFilterLabel = ref<string | null>(null)
 const { pending: agentActions, dequeue: dequeueAgentAction } = useAgentActions()
-watch(agentActions, async (queue) => {
-  if (!queue.length || isInitializing.value) return
-  const action = dequeueAgentAction()
-  if (!action) return
 
-  if (action.label) agentFilterLabel.value = action.label
+async function consumePendingAgentActions() {
+  if (isInitializing.value) return
+  let action = dequeueAgentAction(route.path)
+  while (action) {
+    if (action.label) agentFilterLabel.value = action.label
 
-  switch (action.kind) {
-    case 'apply_filters':
-      if (action.filters?.query !== undefined) searchQuery.value = action.filters.query
-      if (action.filters?.dialect) filters.dialect = action.filters.dialect
-      if (action.filters?.status) {
-        const statusMap: Record<string, string> = {
-          draft: 'draft', pending_review: 'pending_review', approved: 'approved', rejected: 'rejected'
+    switch (action.kind) {
+      case 'apply_filters': {
+        const prevSuppress = suppressAutoFetch.value
+        suppressAutoFetch.value = true
+        try {
+          if (action.filters?.clearAll) {
+            searchQuery.value = ''
+            filters.dialect = ALL_FILTER_VALUE
+            filters.status = ALL_FILTER_VALUE
+            filters.theme = ALL_FILTER_VALUE
+            filters.createdBy = ''
+            advancedFilters.clearAdvancedFilters()
+          }
+          if (action.filters?.query !== undefined) searchQuery.value = action.filters.query
+          if (action.filters?.dialect) filters.dialect = action.filters.dialect
+          if (action.filters?.status) {
+            const statusMap: Record<string, string> = {
+              draft: 'draft', pending_review: 'pending_review', approved: 'approved', rejected: 'rejected'
+            }
+            filters.status = statusMap[action.filters.status] || action.filters.status
+          }
+          if (action.filters?.theme !== undefined) filters.theme = action.filters.theme || ALL_FILTER_VALUE
+          if (action.filters?.createdBy !== undefined) filters.createdBy = action.filters.createdBy
+          if (action.filters?.view) setViewMode(action.filters.view)
+          if (action.filters?.formula || action.filters?.regexRows?.length) {
+            advancedFilters.formulaInput.value = action.filters.formula || ''
+            if (action.filters.regexRows?.length) {
+              advancedFilters.regexRows.value = action.filters.regexRows.map(row => ({
+                id: crypto.randomUUID(),
+                field: row.field as any,
+                pattern: row.pattern,
+                flags: row.flags || 'i'
+              }))
+            }
+            if (action.filters.openAdvancedFilter) advancedFilters.advancedFilterExpanded.value = true
+            advancedFilters.applyAdvancedFilters()
+          }
+        } finally {
+          suppressAutoFetch.value = prevSuppress
         }
-        filters.status = statusMap[action.filters.status] || action.filters.status
-      }
-      if (action.filters?.view) setViewMode(action.filters.view as 'flat' | 'aggregated' | 'lexeme')
-      if (action.filters?.formula || action.filters?.regexRows?.length) {
-        advancedFilters.formulaInput.value = action.filters.formula || ''
-        if (action.filters.regexRows?.length) {
-          advancedFilters.regexRows.value = action.filters.regexRows.map(row => ({
-            id: crypto.randomUUID(),
-            field: row.field as any,
-            pattern: row.pattern,
-            flags: row.flags || 'i'
-          }))
-        }
-        if (action.filters.openAdvancedFilter) advancedFilters.advancedFilterExpanded.value = true
-        advancedFilters.applyAdvancedFilters()
-      }
-      currentPage.value = 1
-      await handleSearch()
-      break
-
-    case 'switch_view':
-      if (action.view) setViewMode(action.view as 'flat' | 'aggregated' | 'lexeme')
-      break
-
-    case 'toggle_advanced_filter':
-      advancedFilters.advancedFilterExpanded.value = action.open ?? true
-      break
-
-    case 'open_entry':
-      if (action.entryId) {
-        searchQuery.value = action.entryId
         currentPage.value = 1
-        await handleSearch()
+        if (hasActiveAdvancedFilters.value) await fetchAllEntries()
+        else await handleSearch()
+        break
       }
-      break
+
+      case 'switch_view':
+        if (action.view) setViewMode(action.view)
+        break
+
+      case 'toggle_advanced_filter':
+        advancedFilters.advancedFilterExpanded.value = action.open ?? true
+        break
+
+      case 'open_entry':
+        if (action.entryId) {
+          searchQuery.value = action.entryId
+          currentPage.value = 1
+          await handleSearch()
+        }
+        break
+    }
+
+    action = dequeueAgentAction(route.path)
   }
-}, { deep: true })
+}
+
+watch(agentActions, () => {
+  void consumePendingAgentActions()
+}, { immediate: true, deep: true })
 
 function dismissAgentFilterNotice() {
   agentFilterLabel.value = null
@@ -2868,61 +2450,34 @@ function dismissAgentFilterNotice() {
 
 function clearAgentFilter() {
   agentFilterLabel.value = null
-  searchQuery.value = ''
-  filters.dialect = ALL_FILTER_VALUE
-  filters.status = ALL_FILTER_VALUE
-  filters.theme = ALL_FILTER_VALUE
-  filters.createdBy = ''
-  advancedFilters.clearAdvancedFilters()
+  const prevSuppress = suppressAutoFetch.value
+  suppressAutoFetch.value = true
+  try {
+    searchQuery.value = ''
+    filters.dialect = ALL_FILTER_VALUE
+    filters.status = ALL_FILTER_VALUE
+    filters.theme = ALL_FILTER_VALUE
+    filters.createdBy = ''
+    advancedFilters.clearAdvancedFilters()
+  } finally {
+    suppressAutoFetch.value = prevSuppress
+  }
   currentPage.value = 1
   fetchEntries()
 }
 
-// 監聽 entries / 聚合 groups 變化，即時保存到本地儲存
-watch(
-  [() => entries.value, () => aggregatedGroups.value, () => lexemeGroups.value],
-  () => {
-    // 收集所有需要保存嘅詞條（新建或已修改）
-    const allEntries: Entry[] = []
-    
-    // 從 entries 中收集
-    entries.value.forEach(e => {
-      if ((e as any)._isNew || e._isDirty) {
-        allEntries.push(e)
-      }
-    })
-    
-    // 從 aggregatedGroups 中收集
-    aggregatedGroups.value.forEach(g => {
-      g.entries.forEach(e => {
-        if ((e as any)._isNew || e._isDirty) {
-          allEntries.push(e)
-        }
-      })
-    })
-
-    // 從 lexemeGroups 中收集
-    lexemeGroups.value.forEach(g => {
-      g.entries.forEach(e => {
-        if ((e as any)._isNew || e._isDirty) {
-          allEntries.push(e)
-        }
-      })
-    })
-    
-    saveEntriesToLocalStorage(allEntries)
-  },
-  { deep: true }
-)
-
-// Initial fetch - process URL params first, then fetch
+// Initial fetch - process URL params first, then fetch once
 onMounted(async () => {
+  if (import.meta.client) {
+    window.addEventListener('beforeunload', persistDirtyDrafts)
+  }
+
   // Google OAuth merge notification
   if (route.query.google_merged === '1') {
     toast.add({ title: '已連結 Google 帳號', description: '之後可以使用 Google 或密碼登錄', color: 'success', icon: 'i-heroicons-check-circle' })
   }
 
-  // Apply URL parameters (search, filter=mine)
+  // Apply URL parameters (shared view, search, filter=mine)
   await applySharedViewQuery()
   applyUrlParams()
 
@@ -2941,14 +2496,21 @@ onMounted(async () => {
     return
   }
 
-  await fetchEntries()
-
-  // Mark initialization complete so watches can trigger normally
-  isInitializing.value = false
-
-  // If advanced filters were restored from a saved view, switch to all-fetch
   if (hasActiveAdvancedFilters.value) {
     await fetchAllEntries()
+  } else {
+    await fetchEntries()
+  }
+
+  // Mark initialization complete so watches and queued agent actions can run
+  isInitializing.value = false
+  await consumePendingAgentActions()
+})
+
+onUnmounted(() => {
+  clearBlurTimer()
+  if (import.meta.client) {
+    window.removeEventListener('beforeunload', persistDirtyDrafts)
   }
 })
 </script>

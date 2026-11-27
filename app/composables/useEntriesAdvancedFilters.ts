@@ -1,5 +1,5 @@
 import type { ComputedRef, Ref } from 'vue'
-import { computed, reactive, ref } from 'vue'
+import { computed, reactive, ref, shallowRef } from 'vue'
 import type { Entry } from '~/types'
 import type { EditableColumnDef } from '~/composables/useEntriesTableColumns'
 import { ADVANCED_FILTER_FIELDS } from '~/utils/entriesTableConstants'
@@ -96,11 +96,9 @@ export function useEntriesAdvancedFilters(args: {
   const appliedRegexRows = ref<AdvancedFilterRegexConditionPayload[]>([])
   const advancedFilterErrors = reactive<AdvancedFilterErrors>({ formula: null, regex: null, regexRows: {} })
 
-  // Performance optimization: cache parsed formula AST
-  let cachedFormulaAst: { formula: string; ast: FormulaNode } | null = null
-
-  // Performance optimization: cache compiled regexes
-  const cachedRegexes = new Map<string, RegExp>()
+  // Performance optimization: eagerly compiled applied AST & regexes (keeps computed pure and reactive)
+  const compiledAppliedFormula = shallowRef<{ formula: string; ast: FormulaNode | null }>({ formula: '', ast: null })
+  const compiledAppliedRegexes = shallowRef<Array<{ field: AdvancedFilterFieldKey | 'any'; regex: RegExp | null }>>([])
 
   function isAdvancedFilterField(key: string): key is AdvancedFilterFieldKey {
     return ADVANCED_FILTER_FIELDS.includes(key as AdvancedFilterFieldKey)
@@ -131,7 +129,18 @@ export function useEntriesAdvancedFilters(args: {
     const context = createEmptyRowContext()
     for (const col of args.editableColumns.value) {
       if (!isAdvancedFilterField(col.key)) continue
-      context[col.key] = args.getCellDisplay(entry, col).trim()
+      let display = args.getCellDisplay(entry, col).trim()
+      // ENT-23: 保留完整異形詞與多讀音，讓進階篩選與規則覆蓋可命中次要詞形與讀音
+      if (col.key === 'headword' && entry.headword?.variants?.length) {
+        const variants = entry.headword.variants.map(v => v.trim()).filter(Boolean)
+        if (variants.length > 0 && !display.includes(variants[0]!)) {
+          display = `${display} [${variants.join('; ')}]`
+        }
+      } else if (col.key === 'phonetic' && Array.isArray(entry.phonetic?.jyutping) && entry.phonetic.jyutping.length > 1) {
+        const allReadings = entry.phonetic.jyutping.map(s => (s || '').trim()).filter(Boolean).join('; ')
+        if (allReadings) display = allReadings
+      }
+      context[col.key] = display
     }
     return context
   }
@@ -161,57 +170,49 @@ export function useEntriesAdvancedFilters(args: {
     if (!hasAppliedRegex.value) clearRegexRowErrors()
   }
 
-  function getCachedRegex(row: AdvancedFilterRegexConditionPayload): RegExp | AdvancedFilterError {
-    const key = JSON.stringify([row.field, row.pattern, row.flags])
-    const cached = cachedRegexes.get(key)
-    if (cached) return cached
-
-    const compiled = compileAdvancedRegex(row.pattern, row.flags)
-    if (!compiled.ok) return compiled.error
-    cachedRegexes.set(key, compiled.regex)
-    return compiled.regex
-  }
-
-  function matchEntry(entry: Entry): boolean {
-    clearInactiveAppliedFilterErrors()
-    const context = buildRowContext(entry)
-
-    if (hasAppliedFormula.value) {
-      // Performance: use cached AST instead of parsing repeatedly
-      let ast: FormulaNode
-      if (cachedFormulaAst && cachedFormulaAst.formula === appliedFormula.value) {
-        ast = cachedFormulaAst.ast
+  function syncCompiledAppliedFilters() {
+    const formulaText = appliedFormula.value.trim()
+    if (!formulaText) {
+      compiledAppliedFormula.value = { formula: '', ast: null }
+    } else {
+      const parsed = parseAdvancedFormula(appliedFormula.value)
+      if (parsed.ok) {
+        compiledAppliedFormula.value = { formula: appliedFormula.value, ast: parsed.ast }
       } else {
-        const parsed = parseAdvancedFormula(appliedFormula.value)
-        if (!parsed.ok) {
-          advancedFilterErrors.formula = parsed.error
-          return false
-        }
-        ast = parsed.ast
-        cachedFormulaAst = { formula: appliedFormula.value, ast }
-      }
-
-      const result = evaluateAdvancedFormulaAst(ast, context)
-      if (!result.ok) {
-        advancedFilterErrors.formula = result.error
-      } else {
-        advancedFilterErrors.formula = null
-        if (!result.value) return false
+        compiledAppliedFormula.value = { formula: appliedFormula.value, ast: null }
+        advancedFilterErrors.formula = parsed.error
       }
     }
 
+    const nextCompiledRegexes: Array<{ field: AdvancedFilterFieldKey | 'any'; regex: RegExp | null }> = []
     for (const row of appliedRegexRows.value) {
       if (!row.pattern.trim()) continue
-      const regex = getCachedRegex(row)
-      if (regex instanceof RegExp) {
-        advancedFilterErrors.regex = null
-        const value = row.field === 'any' ? buildSearchableRowText(context) : context[row.field]
-        if (!testAdvancedRegex(regex, value)) return false
-        continue
+      const compiled = compileAdvancedRegex(row.pattern, row.flags)
+      if (compiled.ok) {
+        nextCompiledRegexes.push({ field: row.field, regex: compiled.regex })
+      } else {
+        nextCompiledRegexes.push({ field: row.field, regex: null })
+        advancedFilterErrors.regex ??= compiled.error
       }
+    }
+    compiledAppliedRegexes.value = nextCompiledRegexes
+  }
 
-      advancedFilterErrors.regex = regex
-      return false
+  function matchEntry(entry: Entry): boolean {
+    const context = buildRowContext(entry)
+
+    if (hasAppliedFormula.value) {
+      const compiled = compiledAppliedFormula.value
+      const ast = compiled.formula === appliedFormula.value ? compiled.ast : null
+      if (!ast) return false
+      const result = evaluateAdvancedFormulaAst(ast, context)
+      if (!result.ok || !result.value) return false
+    }
+
+    for (const item of compiledAppliedRegexes.value) {
+      if (!item.regex) return false
+      const value = item.field === 'any' ? buildSearchableRowText(context) : context[item.field]
+      if (!testAdvancedRegex(item.regex, value)) return false
     }
 
     return true
@@ -286,9 +287,8 @@ export function useEntriesAdvancedFilters(args: {
       .filter(row => row.pattern.trim().length > 0)
       .map(cloneRegexPayload)
 
-    // Invalidate caches when applying new filters
-    cachedFormulaAst = null
-    cachedRegexes.clear()
+    // Eagerly compile applied filters so computed matchers remain pure
+    syncCompiledAppliedFilters()
 
     clearInactiveAppliedFilterErrors()
     return true
@@ -301,9 +301,9 @@ export function useEntriesAdvancedFilters(args: {
     appliedRegexRows.value = []
     clearAdvancedFilterErrors()
 
-    // Clear caches when clearing filters
-    cachedFormulaAst = null
-    cachedRegexes.clear()
+    // Clear compiled filter caches
+    compiledAppliedFormula.value = { formula: '', ast: null }
+    compiledAppliedRegexes.value = []
   }
 
   function addRegexRow() {
@@ -386,9 +386,8 @@ export function useEntriesAdvancedFilters(args: {
       }
     }
 
-    cachedFormulaAst = null
-    cachedRegexes.clear()
     clearAdvancedFilterErrors()
+    syncCompiledAppliedFilters()
   }
 
   return {

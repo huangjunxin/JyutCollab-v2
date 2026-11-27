@@ -34,6 +34,7 @@
 import { computed, h, onMounted, ref, resolveComponent } from 'vue'
 import type { AdvancedFilterError } from '~/utils/entriesAdvancedFilter'
 import type { AdvancedFilterRegexRowState, AdvancedFilterRegexConditionPayload } from '~/composables/useEntriesAdvancedFilters'
+import { isImeComposing } from '~/utils/entriesHelpers'
 
 const emit = defineEmits<{
   'update:expanded': [value: boolean]
@@ -111,7 +112,7 @@ const panelBody = computed(() => ({
           'aria-describedby': 'advanced-filter-helpers advanced-formula-error',
           'onUpdate:modelValue': (value: unknown) => emit('update:formulaInput', String(value ?? '')),
           onKeyup: (event: KeyboardEvent) => {
-            if (event.key === 'Enter') emit('apply')
+            if (event.key === 'Enter' && !isImeComposing(event)) emit('apply')
           }
         }),
         props.formulaError
@@ -158,7 +159,7 @@ const panelBody = computed(() => ({
               'aria-describedby': `advanced-regex-error-${row.id}`,
               'onUpdate:modelValue': (value: unknown) => emit('update-regex-row', row.id, { pattern: String(value ?? '') }),
               onKeyup: (event: KeyboardEvent) => {
-                if (event.key === 'Enter') emit('apply')
+                if (event.key === 'Enter' && !isImeComposing(event)) emit('apply')
               }
             }),
             h(UInput, {
@@ -169,7 +170,7 @@ const panelBody = computed(() => ({
               'aria-label': `第 ${index + 1} 個正則條件旗標`,
               'onUpdate:modelValue': (value: unknown) => emit('update-regex-row', row.id, { flags: String(value ?? '') }),
               onKeyup: (event: KeyboardEvent) => {
-                if (event.key === 'Enter') emit('apply')
+                if (event.key === 'Enter' && !isImeComposing(event)) emit('apply')
               }
             }),
             h(UButton, {

@@ -2,14 +2,14 @@
   <tr
     class="bg-blue-50/60 dark:bg-blue-900/10 border-b border-gray-200 dark:border-gray-700"
     role="region"
-    aria-labelledby="reference-headword-title"
+    :aria-labelledby="headingId"
   >
     <td :colspan="colspan" class="px-3 py-2 align-top">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
             <UIcon name="i-heroicons-sparkles" class="w-4 h-4 text-blue-500 flex-shrink-0" />
-            <h3 id="reference-headword-title" class="text-sm font-semibold text-blue-700 dark:text-blue-400">
+            <h3 :id="headingId" class="text-sm font-semibold text-blue-700 dark:text-blue-400">
               我要參考另一個詞條
             </h3>
           </div>
@@ -23,7 +23,7 @@
               size="xs"
               class="w-40 sm:w-56"
               placeholder="輸入參考詞頭，例如：星星"
-              @keyup.enter="handleSearch"
+              @keyup.enter="handleEnterKey"
             />
             <UButton
               size="xs"
@@ -51,6 +51,9 @@
 </template>
 
 <script setup lang="ts">
+import { isImeComposing } from '~/utils/entriesHelpers'
+
+const headingId = useId()
 const props = defineProps<{
   colspan: number
   query: string
@@ -67,6 +70,12 @@ const innerQuery = computed({
   get: () => props.query,
   set: (val: string) => emit('update:query', val)
 })
+
+function handleEnterKey(event: KeyboardEvent) {
+  if (isImeComposing(event)) return
+  handleSearch()
+}
+
 function handleSearch() {
   const q = innerQuery.value.trim()
   if (!q) return

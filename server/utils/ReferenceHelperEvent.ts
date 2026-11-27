@@ -1,24 +1,19 @@
 import mongoose from 'mongoose'
+import {
+  REFERENCE_HELPER_TYPES,
+  REFERENCE_HELPER_LABELS,
+  type ReferenceHelperType,
+  type ReferenceHelperProvider,
+  type ReferenceHelperAction
+} from '../../shared/reference-helpers'
 
-export type ReferenceHelperType =
-  | 'jyutdict_pronunciation'
-  | 'jyutjyu_template'
-  | 'internal_dialect_template'
-  | 'manual_reference_search'
-  | 'morpheme_search'
-  | 'morpheme_linked'
-  | 'morpheme_unlinked'
-  | 'external_etymon'
-
-export type ReferenceHelperProvider =
-  | 'jyutdict'
-  | 'jyutjyu'
-  | 'internal'
-  | 'manual'
-  | 'morpheme'
-  | 'external_etymon'
-
-export type ReferenceHelperAction = 'accepted' | 'rejected' | 'modified' | 'pending'
+export {
+  REFERENCE_HELPER_TYPES,
+  REFERENCE_HELPER_LABELS,
+  type ReferenceHelperType,
+  type ReferenceHelperProvider,
+  type ReferenceHelperAction
+}
 
 export interface IReferenceHelperEvent {
   _id: string
@@ -45,28 +40,6 @@ export interface IReferenceHelperEvent {
   metadata?: unknown
   createdAt: Date
   updatedAt: Date
-}
-
-export const REFERENCE_HELPER_TYPES: ReferenceHelperType[] = [
-  'jyutdict_pronunciation',
-  'jyutjyu_template',
-  'internal_dialect_template',
-  'manual_reference_search',
-  'morpheme_search',
-  'morpheme_linked',
-  'morpheme_unlinked',
-  'external_etymon'
-]
-
-export const REFERENCE_HELPER_LABELS: Record<ReferenceHelperType, string> = {
-  jyutdict_pronunciation: '泛粵典粵拼',
-  jyutjyu_template: 'Jyutjyu 參考',
-  internal_dialect_template: '其他方言參考',
-  manual_reference_search: '手動參考搜尋',
-  morpheme_search: '語素搜尋',
-  morpheme_linked: '已連結語素',
-  morpheme_unlinked: '未連結語素',
-  external_etymon: '域外方音'
 }
 
 const ReferenceHelperEventSchema = new mongoose.Schema<IReferenceHelperEvent>({

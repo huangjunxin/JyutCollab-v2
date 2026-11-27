@@ -1,6 +1,12 @@
 import type { Ref, ComputedRef } from 'vue'
 import { computed } from 'vue'
 import { getThemeById } from '~/composables/useThemeData'
+import {
+  formatHeadwordWithVariants,
+  parseHeadwordWithVariants,
+  formatJyutpingReadings,
+  parseJyutpingReadings
+} from '~/utils/entriesHelpers'
 import type { Entry } from '~/types'
 
 export interface EditableColumnDef {
@@ -31,27 +37,9 @@ export function useEntriesTableColumns(
       label: '詞頭',
       width: '120px',
       type: 'text',
-      get: (entry: Entry) => {
-        const hw = entry.headword
-        const main = hw?.display || entry.text || ''
-        const variants = (hw?.variants || []).map(v => v.trim()).filter(Boolean)
-        if (!main) return ''
-        if (!variants.length) return main
-        return `${main} [${variants.join('; ')}]`
-      },
+      get: (entry: Entry) => formatHeadwordWithVariants(entry),
       set: (entry: Entry, value: string) => {
-        const raw = (value || '').trim()
-        let outside = raw
-        let inside = ''
-        const bracketMatch = raw.match(/^(.*?)(?:[\[\uFF3B](.*)[\]\uFF3D])\s*$/)
-        if (bracketMatch) {
-          outside = (bracketMatch[1] || '').trim()
-          inside = (bracketMatch[2] || '').trim()
-        }
-        const main = outside.trim()
-        const variants = inside
-          ? [...new Set(inside.split(/[;,，；]/).map(token => token.trim()).filter(token => token && token !== main))]
-          : []
+        const { main, variants } = parseHeadwordWithVariants(value)
         if (!entry.headword) {
           entry.headword = { display: '', normalized: '', isPlaceholder: false, variants: [] }
         }
@@ -80,17 +68,10 @@ export function useEntriesTableColumns(
       label: '粵拼',
       width: '100px',
       type: 'phonetic',
-      get: (entry: Entry) => {
-        const arr = entry.phonetic?.jyutping
-        if (Array.isArray(arr) && arr.length > 0) {
-          return arr.map(s => (s || '').trim()).filter(Boolean).join('; ')
-        }
-        return entry.phoneticNotation || ''
-      },
+      get: (entry: Entry) => formatJyutpingReadings(entry),
       set: (entry: Entry, value: string) => {
-        const raw = (value || '').trim()
         if (!entry.phonetic) entry.phonetic = { jyutping: [] }
-        const readings = raw.split(/[;,，；]/).map(s => s.trim()).filter(Boolean)
+        const readings = parseJyutpingReadings(value)
         entry.phonetic.jyutping = readings
         entry.phoneticNotation = readings.join('; ')
       }

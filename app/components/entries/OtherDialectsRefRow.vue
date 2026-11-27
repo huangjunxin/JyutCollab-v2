@@ -2,14 +2,14 @@
   <tr
     class="bg-blue-50/80 dark:bg-blue-900/20 border-b border-gray-200 dark:border-gray-700"
     role="region"
-    aria-labelledby="other-dialects-ref-title"
+    :aria-labelledby="headingId"
   >
     <td :colspan="colspan" class="px-3 py-2 align-top">
       <div class="flex items-start justify-between gap-3">
         <div class="min-w-0 flex-1">
           <div class="flex items-center gap-2 mb-1">
             <UIcon name="i-heroicons-information-circle" class="w-4 h-4 text-blue-500 flex-shrink-0" />
-            <h3 id="other-dialects-ref-title" class="text-sm font-semibold text-blue-700 dark:text-blue-400">
+            <h3 :id="headingId" class="text-sm font-semibold text-blue-700 dark:text-blue-400">
               其他方言點已有該詞條，可參考
             </h3>
           </div>
@@ -90,6 +90,7 @@ defineEmits<{
   'open-reference': []
 }>()
 
+const headingId = useId()
 const showDetail = ref(false)
 const detailModalOpen = ref(false)
 const detailEntryId = ref<string | null>(null)

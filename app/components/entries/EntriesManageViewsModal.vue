@@ -56,7 +56,7 @@
                   </UButton>
                 </template>
                 <template v-else>
-                  <UButton color="neutral" variant="ghost" size="sm" icon="i-heroicons-eye" @click="emit('apply', view)">
+                  <UButton color="neutral" variant="ghost" size="sm" icon="i-heroicons-eye" @click="handleApplyView(view)">
                     檢視
                   </UButton>
                   <UButton color="primary" variant="ghost" size="sm" icon="i-heroicons-document-duplicate" @click="emit('copy-as-own', view)">
@@ -84,7 +84,7 @@
 
         <template #footer>
           <div class="flex justify-end gap-2">
-            <UButton color="neutral" variant="ghost" :disabled="deleting" @click="deleteOpen = false">
+            <UButton color="neutral" variant="ghost" :disabled="deleting" @click="() => { deleteOpen = false }">
               取消
             </UButton>
             <UButton color="error" :loading="deleting" @click="confirmDelete">
@@ -100,7 +100,7 @@
 <script setup lang="ts">
 import type { SavedViewRecord } from '~/composables/useEntriesSavedViews'
 
-withDefaults(defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   views: SavedViewRecord[]
   currentUserId: string
@@ -125,6 +125,21 @@ const emit = defineEmits<{
 const deleteOpen = ref(false)
 const deleteError = ref(false)
 const pendingDeleteView = ref<SavedViewRecord | null>(null)
+const deleteInFlight = ref(false)
+
+watch(
+  () => props.deleting,
+  (deleting, prevDeleting) => {
+    if (!deleteInFlight.value || deleting || !prevDeleting) return
+    deleteInFlight.value = false
+    if (props.error) {
+      deleteError.value = true
+      return
+    }
+    deleteOpen.value = false
+    pendingDeleteView.value = null
+  }
+)
 
 function handleOpenChange(value: boolean) {
   emit('update:open', value)
@@ -136,9 +151,15 @@ function close() {
   emit('close')
 }
 
+function handleApplyView(view: SavedViewRecord) {
+  emit('apply', view)
+  close()
+}
+
 function requestDelete(view: SavedViewRecord) {
   pendingDeleteView.value = view
   deleteError.value = false
+  deleteInFlight.value = false
   deleteOpen.value = true
 }
 
@@ -147,8 +168,9 @@ function confirmDelete() {
     deleteError.value = true
     return
   }
+  deleteError.value = false
+  deleteInFlight.value = true
   emit('delete', pendingDeleteView.value)
-  deleteOpen.value = false
 }
 
 function formattedDate(value?: string): string {

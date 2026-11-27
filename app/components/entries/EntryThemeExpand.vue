@@ -15,13 +15,13 @@
     </div>
 
     <!-- 手動選擇區域 -->
-    <div class="space-y-3" :class="aiSuggestion ? 'mb-4' : ''">
+    <div class="space-y-3" :class="aiSuggestion && !readOnly ? 'mb-4' : ''">
       <div class="flex items-center justify-between">
         <div class="text-xs text-gray-500 dark:text-gray-400">
-          選擇分類：
+          {{ readOnly ? '當前分類：' : '選擇分類：' }}
         </div>
         <UButton
-          v-if="entry.headword?.display"
+          v-if="!readOnly && entry.headword?.display"
           color="primary"
           variant="ghost"
           size="xs"
@@ -34,7 +34,7 @@
       </div>
 
       <!-- 搜索框 -->
-      <div class="relative">
+      <div v-if="!readOnly" class="relative">
         <UInput
           v-model="searchQuery"
           placeholder="搜索主題分類..."
@@ -47,7 +47,7 @@
       </div>
 
       <!-- 搜索結果列表 -->
-      <div v-if="searchQuery.trim() && searchResults.length > 0" class="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg divide-y divide-gray-100 dark:divide-gray-700 bg-white dark:bg-gray-900">
+      <div v-if="!readOnly && searchQuery.trim() && searchResults.length > 0" class="max-h-64 overflow-y-auto border border-gray-200 dark:border-gray-600 rounded-lg divide-y divide-gray-100 dark:divide-gray-700 bg-white dark:bg-gray-900">
         <div
           v-for="result in searchResults"
           :key="result.theme.id"
@@ -62,17 +62,18 @@
           </div>
         </div>
       </div>
-      <div v-else-if="searchQuery.trim() && searchResults.length === 0" class="text-xs text-gray-400 dark:text-gray-500 text-center py-3">
+      <div v-else-if="!readOnly && searchQuery.trim() && searchResults.length === 0" class="text-xs text-gray-400 dark:text-gray-500 text-center py-3">
         無匹配結果
       </div>
 
       <!-- 分隔線 + 瀏覽切換 -->
-      <div class="relative my-2">
+      <div v-if="!readOnly" class="relative my-2">
         <div class="absolute inset-0 flex items-center">
           <div class="w-full border-t border-gray-200 dark:border-gray-600"></div>
         </div>
         <div class="relative flex justify-center">
           <button
+            type="button"
             class="px-2 text-xs text-gray-400 dark:text-gray-500 bg-gray-50 dark:bg-gray-800/50 hover:text-gray-600 dark:hover:text-gray-300 transition-colors"
             @click="showBrowser = !showBrowser"
           >
@@ -82,7 +83,7 @@
       </div>
 
       <!-- 三級選擇器（折疊） -->
-      <div v-if="showBrowser" class="grid grid-cols-3 gap-3">
+      <div v-if="!readOnly && showBrowser" class="grid grid-cols-3 gap-3">
         <!-- 一級分類 -->
         <div>
           <label class="block text-xs text-gray-500 dark:text-gray-400 mb-1">一級分類</label>
@@ -121,8 +122,7 @@
             size="sm"
             class="w-full"
             :disabled="!selectedLevel2"
-            searchable
-            searchable-placeholder="搜索..."
+            :search-input="{ placeholder: '搜索...' }"
             @update:model-value="onLevel3Select"
           />
         </div>
@@ -132,10 +132,13 @@
       <div v-if="selectedThemePreview" class="text-xs text-gray-500 dark:text-gray-400">
         已選擇: {{ selectedThemePreview }}
       </div>
+      <div v-else-if="readOnly" class="text-xs text-gray-400 dark:text-gray-500">
+        尚未選擇分類
+      </div>
     </div>
 
     <!-- AI 建議區域 -->
-    <div v-if="aiSuggestion" class="space-y-2">
+    <div v-if="aiSuggestion && !readOnly" class="space-y-2">
       <!-- 第一候選（最高信心度） -->
       <div class="p-3 rounded-lg border border-blue-200 dark:border-blue-800 bg-blue-50 dark:bg-blue-900/20 overflow-hidden">
         <div class="flex items-start gap-2">
@@ -238,11 +241,16 @@ interface AISuggestion {
   alternatives?: AISuggestion[]
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   entry: any
+  readOnly?: boolean
   aiSuggestion?: AISuggestion | null
   aiLoading?: boolean
-}>()
+}>(), {
+  readOnly: false,
+  aiSuggestion: null,
+  aiLoading: false
+})
 
 const emit = defineEmits<{
   close: []

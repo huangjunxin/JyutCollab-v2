@@ -2,7 +2,7 @@
   <USlideover
     :open="open"
     side="bottom"
-    :ui="{ wrapper: 'max-h-[70vh]', base: 'bg-white dark:bg-slate-800 rounded-t-none' }"
+    :ui="{ content: 'max-h-[70vh] bg-white dark:bg-slate-800 rounded-t-none' }"
     @update:open="$emit('update:open', $event)"
   >
     <template #header>

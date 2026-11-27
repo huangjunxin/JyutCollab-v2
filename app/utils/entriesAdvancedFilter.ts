@@ -1,29 +1,56 @@
-import { ADVANCED_FILTER_FIELDS } from '~/utils/entriesTableConstants'
+import {
+  ADVANCED_REGEX_MAX_PATTERN_LENGTH,
+  ADVANCED_REGEX_MAX_INPUT_LENGTH,
+  ADVANCED_FORMULA_MAX_LENGTH,
+  ADVANCED_FORMULA_MAX_PAREN_DEPTH,
+  ADVANCED_FORMULA_MAX_TOKENS,
+  getAdvancedFilterErrorMessage,
+  isSafeRegexPattern,
+  checkFormulaComplexity,
+  testAdvancedRegex,
+  buildSearchableRowText,
+  type AdvancedFilterFieldKey,
+  type RowFilterContext,
+  type AdvancedFilterRegexConditionPayload,
+  type AdvancedFormulaErrorCode,
+  type AdvancedRegexErrorCode,
+  type FormulaFunctionName,
+  type FormulaNode,
+  type AdvancedFilterError,
+  type RegexCompileResult,
+  type FormulaParseResult,
+  type FormulaEvaluationResult
+} from '~shared/entriesAdvancedFilter'
+import { ADVANCED_FILTER_FIELDS } from '~shared/entriesTableConstants'
 
-export const ADVANCED_REGEX_MAX_PATTERN_LENGTH = 200
-export const ADVANCED_REGEX_MAX_INPUT_LENGTH = 2000
-
-export type AdvancedFilterFieldKey = (typeof ADVANCED_FILTER_FIELDS)[number]
-export type RowFilterContext = Record<AdvancedFilterFieldKey, string>
-export type AdvancedFormulaErrorCode = 'empty_formula' | 'unsupported_token' | 'unknown_field' | 'unknown_function' | 'wrong_argument_count' | 'non_boolean_result' | 'evaluation_error' | 'unexpected_end'
-export type AdvancedRegexErrorCode = 'empty_pattern' | 'pattern_too_long' | 'invalid_flags' | 'invalid_pattern' | 'unsafe_pattern'
-export type FormulaFunctionName = 'AND' | 'OR' | 'NOT' | 'LEN' | 'ISBLANK' | 'REGEXMATCH' | 'CONTAINS' | 'STARTSWITH' | 'ENDSWITH'
-export type FormulaNode =
-  | { type: 'literal'; value: string | number | boolean }
-  | { type: 'field'; key: AdvancedFilterFieldKey }
-  | { type: 'call'; name: FormulaFunctionName; args: FormulaNode[] }
-  | { type: 'comparison'; operator: '=' | '<>' | '>' | '>=' | '<' | '<='; left: FormulaNode; right: FormulaNode }
-
-export interface AdvancedFilterError {
-  code: AdvancedRegexErrorCode | AdvancedFormulaErrorCode
-  message: string
-  detail?: string
+export {
+  ADVANCED_REGEX_MAX_PATTERN_LENGTH,
+  ADVANCED_REGEX_MAX_INPUT_LENGTH,
+  ADVANCED_FORMULA_MAX_LENGTH,
+  ADVANCED_FORMULA_MAX_PAREN_DEPTH,
+  ADVANCED_FORMULA_MAX_TOKENS,
+  getAdvancedFilterErrorMessage,
+  isSafeRegexPattern,
+  checkFormulaComplexity,
+  testAdvancedRegex,
+  buildSearchableRowText
 }
 
-export type RegexCompileResult = { ok: true; regex: RegExp } | { ok: false; error: AdvancedFilterError }
-export type FormulaParseResult = { ok: true; ast: FormulaNode } | { ok: false; error: AdvancedFilterError }
+export type {
+  AdvancedFilterFieldKey,
+  RowFilterContext,
+  AdvancedFilterRegexConditionPayload,
+  AdvancedFormulaErrorCode,
+  AdvancedRegexErrorCode,
+  FormulaFunctionName,
+  FormulaNode,
+  AdvancedFilterError,
+  RegexCompileResult,
+  FormulaParseResult,
+  FormulaEvaluationResult
+}
+
 type FormulaValue = string | number | boolean
-export type FormulaEvaluationResult = { ok: true; value: boolean } | { ok: false; error: AdvancedFilterError }
 
 type Token =
   | { type: 'identifier'; value: string }
@@ -50,24 +77,8 @@ const FORMULA_FUNCTIONS: Record<FormulaFunctionName, { min: number; max: number 
 const FIELD_SET = new Set<string>(ADVANCED_FILTER_FIELDS)
 const FUNCTION_SET = new Set<string>(Object.keys(FORMULA_FUNCTIONS))
 
-export function getAdvancedFilterErrorMessage(code: AdvancedRegexErrorCode | AdvancedFormulaErrorCode, detail?: string): string {
-  const messages: Record<AdvancedRegexErrorCode | AdvancedFormulaErrorCode, string> = {
-    empty_pattern: '請輸入正則表達式。',
-    pattern_too_long: '正則表達式太長，請縮短後再試。',
-    invalid_flags: '正則表達式旗標只支援 i、m、u。',
-    invalid_pattern: '正則表達式格式無效，請檢查括號、斜線或轉義符號。',
-    unsafe_pattern: '此正則表達式可能令瀏覽器變慢，請簡化重複條件。',
-    empty_formula: '請輸入公式。',
-    unsupported_token: '公式包含未支援的符號。',
-    unknown_field: detail ? `未知欄位：${detail}。請使用下方列出的欄位名稱。` : '未知欄位。請使用下方列出的欄位名稱。',
-    unknown_function: detail ? `未支援的函數：${detail}。` : '未支援的函數。',
-    wrong_argument_count: detail ? `${detail} 的參數數量不正確。` : '函數的參數數量不正確。',
-    non_boolean_result: '篩選公式必須回傳 TRUE 或 FALSE。',
-    evaluation_error: '公式計算失敗，請檢查欄位和參數。',
-    unexpected_end: '公式尚未完成，請檢查括號或參數。'
-  }
-  return messages[code]
-}
+const REGEXMATCH_CACHE_LIMIT = 128
+const regexMatchCache = new Map<string, RegexCompileResult>()
 
 function createAdvancedFilterError(code: AdvancedRegexErrorCode | AdvancedFormulaErrorCode, detail?: string): AdvancedFilterError {
   return {
@@ -81,36 +92,57 @@ export function compileAdvancedRegex(pattern: string, flags = 'i'): RegexCompile
   const trimmed = String(pattern ?? '').trim()
   if (!trimmed) return { ok: false, error: createAdvancedFilterError('empty_pattern') }
   if (trimmed.length > ADVANCED_REGEX_MAX_PATTERN_LENGTH) return { ok: false, error: createAdvancedFilterError('pattern_too_long') }
-  if (!/^[imu]*$/.test(flags)) return { ok: false, error: createAdvancedFilterError('invalid_flags') }
-  if (/\([^)]*[+*][^)]*\)[+*{]/.test(trimmed)) return { ok: false, error: createAdvancedFilterError('unsafe_pattern') }
+  if (!/^[imu]*$/.test(flags) || new Set(flags).size !== flags.length) return { ok: false, error: createAdvancedFilterError('invalid_flags') }
 
+  // 先驗證語法，確保無效括號/轉義回報 invalid_pattern 而非 unsafe_pattern
+  let regex: RegExp
   try {
-    return { ok: true, regex: new RegExp(trimmed, flags) }
+    regex = new RegExp(trimmed, flags)
   } catch {
     return { ok: false, error: createAdvancedFilterError('invalid_pattern') }
   }
+
+  if (!isSafeRegexPattern(trimmed)) return { ok: false, error: createAdvancedFilterError('unsafe_pattern') }
+  return { ok: true, regex }
 }
 
-export function testAdvancedRegex(regex: RegExp, value: string): boolean {
-  regex.lastIndex = 0
-  return regex.test(String(value ?? '').slice(0, ADVANCED_REGEX_MAX_INPUT_LENGTH))
+function getCachedRegexMatch(pattern: string, flags: string): RegexCompileResult {
+  const key = `${pattern}\0${flags}`
+  const cached = regexMatchCache.get(key)
+  if (cached) return cached
+  const result = compileAdvancedRegex(pattern, flags)
+  if (regexMatchCache.size >= REGEXMATCH_CACHE_LIMIT) {
+    const oldestKey = regexMatchCache.keys().next().value
+    if (oldestKey !== undefined) regexMatchCache.delete(oldestKey)
+  }
+  regexMatchCache.set(key, result)
+  return result
 }
 
 function tokenizeFormula(input: string): { ok: true; tokens: Token[] } | { ok: false; error: AdvancedFilterError } {
+  if (input.length > ADVANCED_FORMULA_MAX_LENGTH) {
+    return { ok: false, error: createAdvancedFilterError('evaluation_error') }
+  }
+
   const tokens: Token[] = []
   let index = 0
+  let parenDepth = 0
 
   while (index < input.length) {
-    const char = input[index]
+    const char = input[index]!
     if (/\s/.test(char)) {
       index += 1
       continue
     }
 
+    if (tokens.length >= ADVANCED_FORMULA_MAX_TOKENS) {
+      return { ok: false, error: createAdvancedFilterError('evaluation_error') }
+    }
+
     if (/[A-Za-z_]/.test(char)) {
       const start = index
       index += 1
-      while (index < input.length && /[A-Za-z0-9_]/.test(input[index])) index += 1
+      while (index < input.length && /[A-Za-z0-9_]/.test(input[index]!)) index += 1
       const value = input.slice(start, index)
       const upper = value.toUpperCase()
       if (upper === 'TRUE' || upper === 'FALSE') tokens.push({ type: 'boolean', value: upper === 'TRUE' })
@@ -121,10 +153,10 @@ function tokenizeFormula(input: string): { ok: true; tokens: Token[] } | { ok: f
     if (/\d/.test(char)) {
       const start = index
       index += 1
-      while (index < input.length && /\d/.test(input[index])) index += 1
+      while (index < input.length && /\d/.test(input[index]!)) index += 1
       if (input[index] === '.' && /\d/.test(input[index + 1] || '')) {
         index += 1
-        while (index < input.length && /\d/.test(input[index])) index += 1
+        while (index < input.length && /\d/.test(input[index]!)) index += 1
       }
       tokens.push({ type: 'number', value: Number(input.slice(start, index)) })
       continue
@@ -133,12 +165,12 @@ function tokenizeFormula(input: string): { ok: true; tokens: Token[] } | { ok: f
     if (char === '"') {
       index += 1
       let value = ''
+      let closed = false
       while (index < input.length) {
-        const current = input[index]
+        const current = input[index]!
         if (current === '"') {
           index += 1
-          tokens.push({ type: 'string', value })
-          value = ''
+          closed = true
           break
         }
         if (current === '\\') {
@@ -152,12 +184,25 @@ function tokenizeFormula(input: string): { ok: true; tokens: Token[] } | { ok: f
         value += current
         index += 1
       }
-      if (value) continue
-      if (tokens[tokens.length - 1]?.type === 'string') continue
-      return { ok: false, error: createAdvancedFilterError('unexpected_end') }
+      if (!closed) {
+        return { ok: false, error: createAdvancedFilterError('unexpected_end') }
+      }
+      tokens.push({ type: 'string', value })
+      continue
     }
 
     if (char === '(' || char === ')') {
+      if (char === '(') {
+        parenDepth += 1
+        if (parenDepth > ADVANCED_FORMULA_MAX_PAREN_DEPTH) {
+          return { ok: false, error: createAdvancedFilterError('evaluation_error') }
+        }
+      } else {
+        parenDepth -= 1
+        if (parenDepth < 0) {
+          return { ok: false, error: createAdvancedFilterError('unsupported_token', char) }
+        }
+      }
       tokens.push({ type: 'paren', value: char })
       index += 1
       continue
@@ -185,6 +230,10 @@ function tokenizeFormula(input: string): { ok: true; tokens: Token[] } | { ok: f
     return { ok: false, error: createAdvancedFilterError('unsupported_token', char) }
   }
 
+  if (parenDepth !== 0) {
+    return { ok: false, error: createAdvancedFilterError('unexpected_end') }
+  }
+
   tokens.push({ type: 'eof' })
   return { ok: true, tokens }
 }
@@ -195,34 +244,40 @@ class FormulaParser {
   constructor(private readonly tokens: Token[]) {}
 
   parse(): FormulaParseResult {
-    const expression = this.parseExpression()
+    const expression = this.parseExpression(0)
     if (!expression.ok) return expression
     if (this.current().type !== 'eof') return { ok: false, error: createAdvancedFilterError('unsupported_token') }
     return { ok: true, ast: expression.ast }
   }
 
-  private parseExpression(): FormulaParseResult {
-    const left = this.parsePrimary()
+  private parseExpression(depth: number): FormulaParseResult {
+    if (depth > ADVANCED_FORMULA_MAX_PAREN_DEPTH) {
+      return { ok: false, error: createAdvancedFilterError('evaluation_error') }
+    }
+    const left = this.parsePrimary(depth)
     if (!left.ok) return left
     const token = this.current()
     if (token.type !== 'operator') return left
     this.advance()
-    const right = this.parsePrimary()
+    const right = this.parsePrimary(depth)
     if (!right.ok) return right
     return { ok: true, ast: { type: 'comparison', operator: token.value, left: left.ast, right: right.ast } }
   }
 
-  private parsePrimary(): FormulaParseResult {
+  private parsePrimary(depth: number): FormulaParseResult {
+    if (depth > ADVANCED_FORMULA_MAX_PAREN_DEPTH) {
+      return { ok: false, error: createAdvancedFilterError('evaluation_error') }
+    }
     const token = this.current()
     if (token.type === 'eof') return { ok: false, error: createAdvancedFilterError('unexpected_end') }
     if (token.type === 'string' || token.type === 'number' || token.type === 'boolean') {
       this.advance()
       return { ok: true, ast: { type: 'literal', value: token.value } }
     }
-    if (token.type === 'identifier') return this.parseIdentifier(token.value)
+    if (token.type === 'identifier') return this.parseIdentifier(token.value, depth)
     if (token.type === 'paren' && token.value === '(') {
       this.advance()
-      const expression = this.parseExpression()
+      const expression = this.parseExpression(depth + 1)
       if (!expression.ok) return expression
       if (!this.matchParen(')')) return { ok: false, error: createAdvancedFilterError('unexpected_end') }
       return expression
@@ -230,13 +285,14 @@ class FormulaParser {
     return { ok: false, error: createAdvancedFilterError('unsupported_token') }
   }
 
-  private parseIdentifier(value: string): FormulaParseResult {
+  private parseIdentifier(value: string, depth: number): FormulaParseResult {
     this.advance()
     const upper = value.toUpperCase()
-    if (this.current().type === 'paren' && this.current().value === '(') {
+    const nextToken = this.current()
+    if (nextToken.type === 'paren' && nextToken.value === '(') {
       if (!FUNCTION_SET.has(upper)) return { ok: false, error: createAdvancedFilterError('unknown_function', value) }
       this.advance()
-      const args = this.parseArguments(upper as FormulaFunctionName)
+      const args = this.parseArguments(upper as FormulaFunctionName, depth + 1)
       if (!args.ok) return args
       return { ok: true, ast: { type: 'call', name: upper as FormulaFunctionName, args: args.args } }
     }
@@ -244,12 +300,15 @@ class FormulaParser {
     return { ok: false, error: createAdvancedFilterError('unknown_field', value) }
   }
 
-  private parseArguments(name: FormulaFunctionName): { ok: true; args: FormulaNode[] } | { ok: false; error: AdvancedFilterError } {
+  private parseArguments(name: FormulaFunctionName, depth: number): { ok: true; args: FormulaNode[] } | { ok: false; error: AdvancedFilterError } {
+    if (depth > ADVANCED_FORMULA_MAX_PAREN_DEPTH) {
+      return { ok: false, error: createAdvancedFilterError('evaluation_error') }
+    }
     const args: FormulaNode[] = []
     if (this.matchParen(')')) return this.validateArgumentCount(name, args)
 
     while (true) {
-      const arg = this.parseExpression()
+      const arg = this.parseExpression(depth)
       if (!arg.ok) return arg
       args.push(arg.ast)
       if (this.matchParen(')')) return this.validateArgumentCount(name, args)
@@ -311,22 +370,32 @@ function evaluateNode(node: FormulaNode, context: RowFilterContext): { ok: true;
   }
 }
 
+function toFiniteNonBooleanNumber(value: FormulaValue): number | null {
+  if (typeof value === 'boolean') return null
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null
+  const trimmed = value.trim()
+  if (!trimmed) return null
+  const parsed = Number(trimmed)
+  return Number.isFinite(parsed) ? parsed : null
+}
+
 function evaluateComparison(node: Extract<FormulaNode, { type: 'comparison' }>, context: RowFilterContext): { ok: true; value: boolean } | { ok: false; error: AdvancedFilterError } {
   const left = evaluateNode(node.left, context)
   if (!left.ok) return left
   const right = evaluateNode(node.right, context)
   if (!right.ok) return right
 
-  if (node.operator === '=') return { ok: true, value: String(left.value).toLowerCase() === String(right.value).toLowerCase() }
-  if (node.operator === '<>') return { ok: true, value: String(left.value).toLowerCase() !== String(right.value).toLowerCase() }
-
-  const leftNumber = Number(left.value)
-  const rightNumber = Number(right.value)
-  const useNumericComparison = Number.isFinite(leftNumber) && Number.isFinite(rightNumber) && String(left.value).trim() !== '' && String(right.value).trim() !== ''
+  const leftNumber = toFiniteNonBooleanNumber(left.value)
+  const rightNumber = toFiniteNonBooleanNumber(right.value)
+  const useNumericComparison = leftNumber !== null && rightNumber !== null
   const leftComparable = useNumericComparison ? leftNumber : String(left.value).toLowerCase()
   const rightComparable = useNumericComparison ? rightNumber : String(right.value).toLowerCase()
 
   switch (node.operator) {
+    case '=':
+      return { ok: true, value: leftComparable === rightComparable }
+    case '<>':
+      return { ok: true, value: leftComparable !== rightComparable }
     case '>':
       return { ok: true, value: leftComparable > rightComparable }
     case '>=':
@@ -359,7 +428,8 @@ function evaluateCall(node: Extract<FormulaNode, { type: 'call' }>, context: Row
       return { ok: true, value: isBlankFormulaValue(args[0]) }
     case 'REGEXMATCH': {
       const [value, pattern, flags] = args
-      const compiled = compileAdvancedRegex(String(pattern), flags ? String(flags) : 'i')
+      const normalizedFlags = flags !== undefined ? String(flags) : 'i'
+      const compiled = getCachedRegexMatch(String(pattern ?? ''), normalizedFlags)
       if (!compiled.ok) return compiled
       return { ok: true, value: testAdvancedRegex(compiled.regex, String(value ?? '')) }
     }
@@ -401,8 +471,4 @@ export function evaluateAdvancedFormula(input: string, context: RowFilterContext
   const parsed = parseAdvancedFormula(input)
   if (!parsed.ok) return parsed
   return evaluateAdvancedFormulaAst(parsed.ast, context)
-}
-
-export function buildSearchableRowText(context: RowFilterContext): string {
-  return ADVANCED_FILTER_FIELDS.map(key => context[key] || '').join(' ')
 }

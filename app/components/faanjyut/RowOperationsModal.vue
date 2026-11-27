@@ -1,29 +1,34 @@
 <template>
-  <UModal :open="open" @update:open="close">
+  <UModal :open="open" :title="labels[action]" @update:open="close">
     <template #content>
       <div class="dialog">
         <header>
           <h2>{{ labels[action] }}</h2>
-          <button aria-label="關閉" @click="close(false)">×</button>
+          <button type="button" class="close-btn" aria-label="關閉" @click="close(false)">
+            ×
+          </button>
         </header>
         <div class="body">
           <template v-if="action === 'merge' || action === 'move'">
-            <label
-              >{{ action === 'merge' ? '合併至詞條' : '移至詞條之前'
-              }}<input
+            <label>
+              {{ action === 'merge' ? '合併至詞條' : '移至詞條之前' }}
+              <input
                 v-model="query"
                 class="field"
                 placeholder="搜尋詞條、釋義或讀音"
                 @keydown.enter.prevent="search"
-            /></label>
-            <UButton size="xs" color="neutral" @click="search">搜尋</UButton>
+              />
+            </label>
+            <UButton size="xs" color="neutral" :loading="searching" @click="search">
+              搜尋
+            </UButton>
             <p v-if="candidateTotal > candidates.length" class="muted">
-              顯示前 {{ candidates.length }} 筆，共
-              {{ candidateTotal }} 筆；可輸入更精確的字詞。
+              顯示前 {{ candidates.length }} 筆，共 {{ candidateTotal }} 筆；可輸入更精確的字詞。
             </p>
             <select
               v-model="destination"
               class="field"
+              aria-label="選擇目標詞條"
               :size="Math.min(Math.max(candidates.length, 2), 7)"
             >
               <option v-for="row in candidates" :key="row.id" :value="row.id">
@@ -31,17 +36,18 @@
                 · {{ row.definitionRaw }}
               </option>
             </select>
-            <label v-if="action === 'move'"
-              ><input v-model="moveToEnd" type="checkbox" /> 移至最後</label
-            >
+            <label v-if="action === 'move'" class="checkbox-inline">
+              <input v-model="moveToEnd" type="checkbox" /> 移至最後
+            </label>
           </template>
           <UButton
             size="sm"
             :loading="loading"
             :disabled="!canPreview"
             @click="fetchPreview"
-            >預覽</UButton
           >
+            預覽
+          </UButton>
           <template v-if="preview">
             <div class="preview-title">確認以下內容</div>
             <div v-for="row in preview.rows" :key="row.id" class="row-summary">
@@ -74,14 +80,16 @@
                           aria-label="合併結果"
                           rows="2"
                           @input="confirmedConflicts[item.columnId] = false"
-                        /><label
-                          ><input
+                        />
+                        <label class="checkbox-inline">
+                          <input
                             v-model="confirmedConflicts[item.columnId]"
                             type="checkbox"
                           />
-                          確認此結果</label
-                        ></template
-                      ><span v-else>{{ item.result || '—' }}</span>
+                          確認此結果
+                        </label>
+                      </template>
+                      <span v-else>{{ item.result || '—' }}</span>
                       <div
                         v-if="mergeWarnings[item.columnId]?.length"
                         class="warning"
@@ -99,25 +107,28 @@
                 v-for="sense in senses.senses"
                 :key="sense.index"
                 class="sense"
-                ><input
+              >
+                <input
                   type="checkbox"
                   :checked="selectedSenses.includes(sense.index)"
                   @change="toggleSense(sense.index)"
                 />
-                {{ sense.index }}. {{ sense.text }}</label
-              >
+                {{ sense.index }}. {{ sense.text }}
+              </label>
               <p v-if="senses.warnings.length" class="warning">
                 {{ senses.warnings.join('；') }}
               </p>
-              <label
-                >原詞條釋義<textarea
+              <label>
+                原詞條釋義
+                <textarea
                   v-model="retainedDefinition"
                   class="field"
                   rows="3"
                 />
               </label>
-              <label
-                >新詞條釋義<textarea
+              <label>
+                新詞條釋義
+                <textarea
                   v-model="splitDefinition"
                   class="field"
                   rows="3"
@@ -139,15 +150,20 @@
                     <th>{{ columnLabel(cell.id) }}</th>
                     <td>
                       {{ cell.raw }}
-                      <span v-if="cell.references.length" class="muted"
-                        >（{{ cell.references.join('、') }}）</span
-                      ><span v-else class="warning">（無義項引用）</span>
+                      <span v-if="cell.references.length" class="muted">
+                        （{{ cell.references.join('、') }}）
+                      </span>
+                      <span v-else class="warning">（無義項引用）</span>
                       <div v-if="cell.warnings.length" class="warning">
                         {{ cell.warnings.join('；') }}
                       </div>
                     </td>
                     <td>
-                      <select v-model="assignments[cell.id]" class="field">
+                      <select
+                        v-model="assignments[cell.id]"
+                        class="field"
+                        :aria-label="`${columnLabel(cell.id)}分配`"
+                      >
                         <option value="">選擇</option>
                         <option value="keep">保留原行</option>
                         <option value="move">移至新行</option>
@@ -165,44 +181,65 @@
               v-if="action === 'restore' && preview.restoreMerge"
               class="warning"
             >
-              還原來源詞條時，目標詞條亦會回復合併前內容。<template
-                v-if="preview.restoreMerge.conflict"
-                >目標已有後續修改，請先處理衝突。</template
-              >
+              還原來源詞條時，目標詞條亦會回復合併前內容。
+              <template v-if="preview.restoreMerge.conflict">
+                目標已有後續修改，請先處理衝突。
+              </template>
             </p>
             <p
               v-if="action === 'undoSplit' && preview.restoreSplit"
               class="warning"
             >
-              原詞條會回復拆分前內容，新詞條移至回收站。<template
-                v-if="preview.restoreSplit.conflict"
-                >詞條已有後續修改，請先處理衝突。</template
-              >
+              原詞條會回復拆分前內容，新詞條移至回收站。
+              <template v-if="preview.restoreSplit.conflict">
+                詞條已有後續修改，請先處理衝突。
+              </template>
             </p>
           </template>
           <p v-if="error" class="error">{{ error }}</p>
         </div>
         <footer>
-          <UButton color="neutral" variant="soft" @click="close(false)"
-            >取消</UButton
-          ><UButton
-            :loading="submitting"
-            :disabled="!canCommit"
-            @click="commit"
-            >{{ labels[action] }}</UButton
-          >
+          <template v-if="confirmingCommit">
+            <span class="muted">確認按預覽結果執行「{{ labels[action] }}」？</span>
+            <UButton
+              color="neutral"
+              variant="soft"
+              :disabled="submitting"
+              @click="() => { confirmingCommit = false }"
+            >返回</UButton>
+            <UButton
+              color="primary"
+              :loading="submitting"
+              :disabled="!canCommit"
+              @click="commit"
+            >確認提交</UButton>
+          </template>
+          <template v-else>
+            <UButton color="neutral" variant="soft" @click="close(false)">
+              取消
+            </UButton>
+            <UButton
+              :loading="submitting"
+              :disabled="!canCommit"
+              @click="() => { confirmingCommit = true }"
+            >{{ labels[action] }}</UButton>
+          </template>
         </footer>
       </div>
     </template>
   </UModal>
 </template>
+
 <script setup lang="ts">
 import {
   getFaanjyutSenseReferenceWarnings,
   parseFaanjyutSenses,
   parseFaanjyutSenseReferences,
+  type FaanjyutSense,
 } from '~shared/faanjyut-senses'
 import type { WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
+import { extractFaanJyutError } from '~/utils/faanjyutFormat'
+
 type Action = 'merge' | 'split' | 'move' | 'delete' | 'restore' | 'undoSplit'
 type Cell = { raw?: string; state: string; version?: number }
 type PreviewRow = {
@@ -223,13 +260,16 @@ type Preview = {
   restoreMerge?: { targetId: string; conflict: boolean }
   restoreSplit?: { targetId: string; conflict: boolean }
 }
+
 const props = defineProps<{
   open: boolean
   action: Action
   lexemeId?: string | null
   columns: WorkspaceColumn[]
 }>()
+
 const emit = defineEmits<{ 'update:open': [boolean]; committed: [] }>()
+
 const labels: Record<Action, string> = {
   merge: '合併詞條',
   split: '拆分詞條',
@@ -238,22 +278,26 @@ const labels: Record<Action, string> = {
   restore: '還原詞條',
   undoSplit: '還原拆分',
 }
-const query = ref(''),
-  destination = ref(''),
-  moveToEnd = ref(false),
-  candidates = ref<WorkspaceRow[]>([]),
-  candidateTotal = ref(0),
-  preview = ref<Preview | null>(null)
-const loading = ref(false),
-  submitting = ref(false),
-  error = ref(''),
-  values = ref<Record<string, string>>({}),
-  confirmedConflicts = ref<Record<string, boolean>>({}),
-  assignments = ref<Record<string, '' | 'keep' | 'move' | 'copy'>>({}),
-  selectedSenses = ref<number[]>([]),
-  splitDefinition = ref(''),
-  retainedDefinition = ref('')
+
+const query = ref('')
+const destination = ref('')
+const moveToEnd = ref(false)
+const candidates = ref<WorkspaceRow[]>([])
+const candidateTotal = ref(0)
+const preview = ref<Preview | null>(null)
+const loading = ref(false)
+const searching = ref(false)
+const submitting = ref(false)
+const confirmingCommit = ref(false)
+const error = ref('')
+const values = ref<Record<string, string>>({})
+const confirmedConflicts = ref<Record<string, boolean>>({})
+const assignments = ref<Record<string, '' | 'keep' | 'move' | 'copy'>>({})
+const selectedSenses = ref<number[]>([])
+const splitDefinition = ref('')
+const retainedDefinition = ref('')
 let requestGeneration = 0
+
 const canPreview = computed(
   () =>
     !!props.lexemeId &&
@@ -261,12 +305,15 @@ const canPreview = computed(
       !!destination.value ||
       (props.action === 'move' && moveToEnd.value)),
 )
+
 const sourceRow = computed(() =>
   preview.value?.rows.find((row) => row.id === props.lexemeId),
 )
+
 const senses = computed(() =>
   parseFaanjyutSenses(sourceRow.value?.definitionRaw || ''),
 )
+
 const splitCells = computed(() =>
   Object.entries(sourceRow.value?.cells || {})
     .filter(
@@ -286,10 +333,13 @@ const splitCells = computed(() =>
       ),
     })),
 )
+
 const mergedCells = computed(() => {
   if (!preview.value) return []
-  const sourceRowData = sourceRow.value,
-    targetRowData = preview.value.rows.find((row) => row.id !== props.lexemeId)
+  const sourceRowData = sourceRow.value
+  const targetRowData = preview.value.rows.find(
+    (row) => row.id !== props.lexemeId,
+  )
   const ids = new Set([
     ...Object.keys(sourceRowData?.cells || {}),
     ...Object.keys(targetRowData?.cells || {}),
@@ -297,8 +347,8 @@ const mergedCells = computed(() => {
   ])
   return [...ids]
     .map((columnId) => {
-      const a = sourceRowData?.cells[columnId],
-        b = targetRowData?.cells[columnId]
+      const a = sourceRowData?.cells[columnId]
+      const b = targetRowData?.cells[columnId]
       const conflict = preview.value!.conflicts.find(
         (c) => c.columnId === columnId,
       )
@@ -318,6 +368,7 @@ const mergedCells = computed(() => {
     })
     .filter((item) => item.source || item.target || item.conflict)
 })
+
 const mergeWarnings = computed(() => {
   const definitionColumn = props.columns.find(
     (column) => column.sourceColumnLetter === 'CZ',
@@ -342,6 +393,7 @@ const mergeWarnings = computed(() => {
     ]),
   )
 })
+
 const canCommit = computed(
   () =>
     !!preview.value &&
@@ -358,17 +410,21 @@ const canCommit = computed(
         selectedSenses.value.length < senses.value.senses.length &&
         splitCells.value.every((cell) => assignments.value[cell.id]))),
 )
+
 watch(
   () => [props.open, props.action, props.lexemeId],
   () => {
     requestGeneration++
     loading.value = false
+    searching.value = false
+    confirmingCommit.value = false
     preview.value = null
     destination.value = ''
     query.value = ''
     candidates.value = []
     candidateTotal.value = 0
     values.value = {}
+    confirmedConflicts.value = {}
     assignments.value = {}
     selectedSenses.value = []
     splitDefinition.value = ''
@@ -377,45 +433,87 @@ watch(
     moveToEnd.value = false
   },
 )
+
 watch([destination, moveToEnd], () => {
   requestGeneration++
   loading.value = false
+  confirmingCommit.value = false
   preview.value = null
 })
+
 function close(open: boolean) {
   if (!open && submitting.value) return
   emit('update:open', open)
 }
+
 function columnLabel(id: string) {
   return props.columns.find((c) => c.id === id)?.label || id
 }
+
 async function search() {
   const generation = ++requestGeneration
+  searching.value = true
   error.value = ''
   try {
-    const list = await $fetch<{ data: { orderedIds: string[] } }>(
-      '/api/faanjyut/workspace',
-      { query: { q: query.value || undefined } },
-    )
-    const allIds = list.data.orderedIds.filter((id) => id !== props.lexemeId)
-    const ids = allIds.slice(0, 120)
+    const trimmed = query.value.trim()
+    if (!trimmed) {
+      const res = await $fetch<{
+        data: { rows: WorkspaceRow[]; pagination: { total: number } }
+      }>('/api/faanjyut/matrix', {
+        query: { page: 1, perPage: 50, columns: '' },
+      })
+      if (generation === requestGeneration) {
+        candidates.value = res.data.rows.filter(
+          (row) => row.id !== props.lexemeId,
+        )
+        candidateTotal.value = res.data.pagination.total
+      }
+      return
+    }
+    const searchRes = await $fetch<{
+      data: {
+        groups: Array<{ hits: Array<{ lexemeId: string }> }>
+      }
+    }>('/api/faanjyut/search', {
+      query: { q: trimmed, limit: 30 },
+    })
+    const uniqueIds = [
+      ...new Set(
+        searchRes.data.groups
+          .flatMap((g) => g.hits.map((h) => h.lexemeId))
+          .filter((id) => id && id !== props.lexemeId),
+      ),
+    ]
+    if (!uniqueIds.length) {
+      if (generation === requestGeneration) {
+        candidates.value = []
+        candidateTotal.value = 0
+      }
+      return
+    }
+    const ids = uniqueIds.slice(0, 120)
     const result = await $fetch<{ data: { rows: WorkspaceRow[] } }>(
       '/api/faanjyut/window',
       { method: 'POST', body: { ids, columnIds: [] } },
     )
     if (generation === requestGeneration) {
       candidates.value = result.data.rows
-      candidateTotal.value = allIds.length
+      candidateTotal.value = uniqueIds.length
     }
-  } catch (e: any) {
-    if (generation === requestGeneration)
-      error.value = e?.data?.message || e?.message || '搜尋失敗'
+  } catch (e: unknown) {
+    if (generation === requestGeneration) {
+      error.value = extractFaanJyutError(e, '搜尋失敗')
+    }
+  } finally {
+    if (generation === requestGeneration) searching.value = false
   }
 }
+
 async function fetchPreview() {
   if (!props.lexemeId) return
   const generation = ++requestGeneration
   loading.value = true
+  confirmingCommit.value = false
   error.value = ''
   preview.value = null
   try {
@@ -441,55 +539,68 @@ async function fetchPreview() {
     assignments.value = {}
     selectedSenses.value = []
     splitDefinition.value = ''
-  } catch (e: any) {
-    if (generation === requestGeneration)
-      error.value = e?.data?.message || e?.message || '預覽失敗'
+    retainedDefinition.value = ''
+  } catch (e: unknown) {
+    if (generation === requestGeneration) {
+      error.value = extractFaanJyutError(e, '預覽失敗')
+    }
   } finally {
     if (generation === requestGeneration) loading.value = false
   }
 }
+
+function formatReindexedSenses(list: FaanjyutSense[]): string {
+  if (list.length === 0) return ''
+  if (
+    list.length === 1 &&
+    !list[0]!.text.includes('；') &&
+    !list[0]!.text.includes(';')
+  ) {
+    return list[0]!.text
+  }
+  return list.map((s, idx) => `{${idx + 1}}${s.text}`).join('$')
+}
+
 function toggleSense(index: number) {
   selectedSenses.value = selectedSenses.value.includes(index)
     ? selectedSenses.value.filter((i) => i !== index)
     : [...selectedSenses.value, index]
-  splitDefinition.value = senses.value.senses
-    .filter((s) => selectedSenses.value.includes(s.index))
-    .map((s) => `{${s.index}}${s.text}`)
-    .join('$')
-  retainedDefinition.value = senses.value.senses
-    .filter((s) => !selectedSenses.value.includes(s.index))
-    .map((s) => `{${s.index}}${s.text}`)
-    .join('$')
+  splitDefinition.value = formatReindexedSenses(
+    senses.value.senses.filter((s) => selectedSenses.value.includes(s.index)),
+  )
+  retainedDefinition.value = formatReindexedSenses(
+    senses.value.senses.filter((s) => !selectedSenses.value.includes(s.index)),
+  )
   for (const cell of splitCells.value) {
     if (!cell.references.length || cell.warnings.length) continue
-    const moved = cell.references.some((i) => selectedSenses.value.includes(i)),
-      retained = cell.references.some((i) => !selectedSenses.value.includes(i))
+    const moved = cell.references.some((i) => selectedSenses.value.includes(i))
+    const retained = cell.references.some(
+      (i) => !selectedSenses.value.includes(i),
+    )
     assignments.value[cell.id] =
       moved && retained ? 'copy' : moved ? 'move' : 'keep'
   }
 }
+
 async function commit() {
-  if (
-    !preview.value ||
-    !props.lexemeId ||
-    !canCommit.value ||
-    !window.confirm('按預覽結果提交變更？')
-  )
-    return
+  if (!preview.value || !props.lexemeId || !canCommit.value) return
   submitting.value = true
   error.value = ''
   try {
-    const versions = Object.fromEntries(
-      preview.value.rows.map((row) => [
-        row.id,
-        Object.fromEntries(
-          Object.entries(row.cells).map(([id, cell]) => [
-            id,
-            cell.version || 0,
-          ]),
-        ),
-      ]),
-    )
+    const versions =
+      props.action === 'move'
+        ? undefined
+        : Object.fromEntries(
+            preview.value.rows.map((row) => [
+              row.id,
+              Object.fromEntries(
+                Object.entries(row.cells).map(([id, cell]) => [
+                  id,
+                  cell.version || 0,
+                ]),
+              ),
+            ]),
+          )
     await $fetch('/api/faanjyut/rows', {
       method: 'POST',
       body: {
@@ -500,8 +611,9 @@ async function commit() {
           props.action === 'move' && !moveToEnd.value
             ? destination.value
             : undefined,
-        revision: preview.value.revision,
-        versions,
+        ...(props.action === 'move'
+          ? {}
+          : { revision: preview.value.revision, versions }),
         values: props.action === 'merge' ? values.value : undefined,
         split:
           props.action === 'split'
@@ -515,13 +627,15 @@ async function commit() {
     })
     emit('committed')
     emit('update:open', false)
-  } catch (e: any) {
-    error.value = e?.data?.message || e?.message || '提交失敗'
+  } catch (e: unknown) {
+    confirmingCommit.value = false
+    error.value = extractFaanJyutError(e, '提交失敗')
   } finally {
     submitting.value = false
   }
 }
 </script>
+
 <style scoped>
 .dialog {
   background: var(--ui-bg);
@@ -543,6 +657,10 @@ async function commit() {
   font-size: 1.1rem;
   font-weight: 600;
 }
+.close-btn {
+  font-size: 1.25rem;
+  cursor: pointer;
+}
 .dialog footer {
   justify-content: flex-end;
   gap: 0.5rem;
@@ -559,11 +677,21 @@ async function commit() {
   display: grid;
   gap: 0.3rem;
 }
+.checkbox-inline {
+  display: flex !important;
+  align-items: center;
+  gap: 0.4rem;
+}
 .field {
   width: 100%;
   border: 1px solid var(--ui-border);
   background: var(--ui-bg);
   padding: 0.35rem;
+}
+.field:focus-visible,
+.close-btn:focus-visible {
+  outline: 2px solid var(--jc-accent);
+  outline-offset: 1px;
 }
 .preview-title {
   font-weight: 600;
@@ -577,15 +705,22 @@ async function commit() {
   font-size: 0.8rem;
 }
 .warning {
-  color: var(--ui-warning);
+  color: #d97706;
   font-size: 0.85rem;
 }
+:global(.dark) .warning {
+  color: #fbbf24;
+}
 .error {
-  color: var(--ui-error);
+  color: #dc2626;
+}
+:global(.dark) .error {
+  color: #f87171;
 }
 .sense {
   display: flex !important;
   align-items: start;
+  gap: 0.4rem;
 }
 table {
   width: 100%;

@@ -109,7 +109,9 @@ const dropdownItems = computed<DropdownItem[]>(() => {
   items.push(separator(2))
   items.push({ kind: 'action', label: '儲存目前視圖...', value: 'save-current' })
   items.push({ kind: 'action', label: '管理視圖...', value: 'manage' })
-  if (selectedSavedView.value) items.push({ kind: 'action', label: '分享', value: 'share-current' })
+  if (selectedSavedView.value && selectedSavedView.value.visibility === 'public') {
+    items.push({ kind: 'action', label: '分享', value: 'share-current' })
+  }
   return items
 })
 

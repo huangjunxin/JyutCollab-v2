@@ -1,4 +1,4 @@
-import type { Ref, ComputedRef } from 'vue'
+import type { ComputedRef } from 'vue'
 import { ref, computed, watch } from 'vue'
 import { getEntryKey } from '~/utils/entryKey'
 import type { Entry } from '~/types'
@@ -9,6 +9,17 @@ export function useEntriesSelection(
   invalidateCache: () => void
 ) {
   const selectedEntryIds = ref<Set<string>>(new Set())
+
+  // 翻頁或列表變更時，剔除不在當前頁的無效選取，保持計數與實際操作一致（ENT-22）
+  watch(currentPageEntries, (list) => {
+    if (selectedEntryIds.value.size === 0) return
+    const currentKeys = new Set(list.map(e => String(getEntryKey(e))))
+    const pruned = new Set([...selectedEntryIds.value].filter(id => currentKeys.has(id)))
+    if (pruned.size !== selectedEntryIds.value.size) {
+      selectedEntryIds.value = pruned
+    }
+  })
+
   const selectAllChecked = computed(() => {
     if (currentPageEntries.value.length === 0) return false
     return currentPageEntries.value.every((e) => selectedEntryIds.value.has(String(getEntryKey(e))))
@@ -17,9 +28,11 @@ export function useEntriesSelection(
     const n = currentPageEntries.value.filter((e) => selectedEntryIds.value.has(String(getEntryKey(e)))).length
     return n > 0 && n < currentPageEntries.value.length
   })
-  const selectedCount = computed(() => selectedEntryIds.value.size)
+  const selectedCount = computed(() =>
+    currentPageEntries.value.filter((e) => selectedEntryIds.value.has(String(getEntryKey(e)))).length
+  )
   const selectedSavedEntries = computed(() =>
-    currentPageEntries.value.filter((e) => e.id && selectedEntryIds.value.has(String(e.id)))
+    currentPageEntries.value.filter((e) => e.id && !(e as any)._isNew && selectedEntryIds.value.has(String(e.id)))
   )
 
   function isEntrySelected(entry: Entry) {
@@ -62,23 +75,45 @@ export function useEntriesSelection(
   }
 
   async function confirmBatchDelete() {
-    const toDelete = selectedSavedEntries.value
+    const toDelete = [...selectedSavedEntries.value]
     if (toDelete.length === 0) return
     deleteConfirmOpen.value = false
     batchDeleting.value = true
+    let deletedCount = 0
+    let failedCount = 0
+    let lastErrorMessage = ''
+
     try {
       for (const entry of toDelete) {
-        await $fetch<unknown>(`/api/entries/${entry.id}`, { method: 'DELETE' })
-        selectedEntryIds.value = new Set([...selectedEntryIds.value].filter((id) => id !== String(entry.id)))
+        try {
+          await $fetch<unknown>(`/api/entries/${entry.id}`, { method: 'DELETE' })
+          deletedCount += 1
+          selectedEntryIds.value = new Set([...selectedEntryIds.value].filter((id) => id !== String(entry.id)))
+        } catch (error: any) {
+          failedCount += 1
+          lastErrorMessage = error?.data?.message || error?.message || '批量刪除失敗'
+          console.error('Batch delete failed for entry:', entry.id, error)
+        }
       }
-      invalidateCache()
-      await fetchEntries()
-      clearSelection()
-      toast.add({ title: `已成功刪除 ${toDelete.length} 條詞條`, color: 'success', icon: 'i-heroicons-check-circle' })
-    } catch (error: any) {
-      console.error('Batch delete failed:', error)
-      toast.add({ title: error?.data?.message || '批量刪除失敗', color: 'error', icon: 'i-heroicons-exclamation-circle' })
+
+      if (failedCount === 0 && deletedCount > 0) {
+        clearSelection()
+        toast.add({ title: `已成功刪除 ${deletedCount} 條詞條`, color: 'success', icon: 'i-heroicons-check-circle' })
+      } else if (deletedCount > 0 && failedCount > 0) {
+        toast.add({
+          title: `已刪除 ${deletedCount} 條，${failedCount} 條刪除失敗`,
+          description: lastErrorMessage,
+          color: 'warning',
+          icon: 'i-heroicons-exclamation-triangle'
+        })
+      } else if (failedCount > 0) {
+        toast.add({ title: lastErrorMessage || '批量刪除失敗', color: 'error', icon: 'i-heroicons-exclamation-circle' })
+      }
     } finally {
+      if (deletedCount > 0) {
+        invalidateCache()
+        await fetchEntries()
+      }
       batchDeleting.value = false
     }
   }

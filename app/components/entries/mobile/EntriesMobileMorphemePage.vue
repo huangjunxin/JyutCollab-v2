@@ -15,9 +15,9 @@
       <!-- Current refs -->
       <div>
         <h3 class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wider mb-2">目前引用</h3>
-        <div v-if="morphemeRefs.length > 0" class="flex flex-wrap gap-2">
+        <div v-if="safeMorphemeRefs.length > 0" class="flex flex-wrap gap-2">
           <div
-            v-for="(ref, idx) in morphemeRefs"
+            v-for="(ref, idx) in safeMorphemeRefs"
             :key="idx"
             class="inline-flex items-center gap-1.5 px-2.5 py-1.5 border border-gray-200 dark:border-gray-600 bg-white dark:bg-slate-800"
             :title="ref.note ? `備註：${ref.note}` : (ref.targetEntryId ? `ID: ${ref.targetEntryId}` : undefined)"
@@ -101,7 +101,7 @@
               <div class="flex items-center gap-2">
                 <span class="text-sm font-medium text-gray-900 dark:text-white">{{ item.headword || '—' }}</span>
                 <span v-if="item.jyutping" class="text-xs text-gray-500 dark:text-gray-400">{{ item.jyutping }}</span>
-                <UBadge size="xs" variant="soft" color="neutral">{{ item.dialect }}</UBadge>
+                <UBadge size="xs" variant="soft" color="neutral">{{ getDialectLabel(item.dialect) || item.dialect }}</UBadge>
               </div>
               <p v-if="item.definition" class="text-xs text-gray-600 dark:text-gray-400 truncate">{{ item.definition }}</p>
             </div>
@@ -118,6 +118,7 @@
 
 <script setup lang="ts">
 import type { Entry } from '~/types'
+import { getDialectLabel } from '~/utils/dialects'
 
 interface MorphemeSearchResult {
   id: string; headword: string; jyutping: string; definition: string; dialect: string; entryType: string
@@ -126,14 +127,19 @@ interface UnlinkedMorphemeCandidate {
   position: number; char: string; jyutping: string; note: string
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   entry: Entry
   readOnly?: boolean
-  morphemeRefs: Entry['morphemeRefs']
+  morphemeRefs?: Entry['morphemeRefs']
   unlinkedCandidates: UnlinkedMorphemeCandidate[]
   searchResults: MorphemeSearchResult[]
   searchLoading: boolean
-}>()
+}>(), {
+  readOnly: false,
+  morphemeRefs: () => []
+})
+
+const safeMorphemeRefs = computed(() => props.morphemeRefs ?? [])
 
 const emit = defineEmits<{
   'back': []
@@ -146,7 +152,9 @@ const emit = defineEmits<{
 }>()
 
 onMounted(() => {
-  emit('mounted', props.entry)
+  if (!props.readOnly) {
+    emit('mounted', props.entry)
+  }
 })
 
 const searchInput = ref('')

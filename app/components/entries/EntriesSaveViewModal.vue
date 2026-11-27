@@ -6,7 +6,7 @@
           <div class="flex items-center justify-between gap-4">
             <div class="flex items-center gap-2">
               <UIcon name="i-heroicons-bookmark-square" class="h-5 w-5 text-primary" />
-              <h3 class="text-lg font-semibold">儲存目前視圖</h3>
+              <h3 class="text-lg font-semibold">{{ id ? '編輯視圖' : '儲存目前視圖' }}</h3>
             </div>
             <UButton
               color="neutral"
@@ -33,7 +33,7 @@
               :placeholder="VIEW_NAME_PLACEHOLDER"
               maxlength="100"
               class="w-full"
-              @keydown.enter.prevent="submit"
+              @keydown.enter="onNameEnter"
             />
             <p v-if="nameError" class="text-sm text-error" role="alert">{{ nameError }}</p>
           </div>
@@ -42,6 +42,16 @@
             <legend class="text-sm font-medium text-gray-700 dark:text-gray-300">可見性</legend>
             <URadioGroup v-model="localVisibility" :items="visibilityOptions" />
           </fieldset>
+
+          <label v-if="id && currentState" class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+            <input
+              v-model="overwriteState"
+              type="checkbox"
+              class="rounded border-gray-300"
+              :disabled="submitting"
+            />
+            <span>以目前工作台的篩選與規則覆蓋此視圖設定</span>
+          </label>
         </div>
 
         <template #footer>
@@ -62,18 +72,21 @@
 <script setup lang="ts">
 import type { EntriesSharedViewState } from '~/utils/entriesSharedView'
 import type { SavedViewVisibility } from '~/composables/useEntriesSavedViews'
+import { isImeComposing } from '~/utils/entriesHelpers'
 
 const VIEW_NAME_PLACEHOLDER = '為此視圖命名（例如：廣州話口語詞條、待審查詞條）'
 
 const props = withDefaults(defineProps<{
   open: boolean
   state: EntriesSharedViewState
+  currentState?: EntriesSharedViewState
   id?: string
   initialName?: string
   initialVisibility?: SavedViewVisibility
   submitting?: boolean
   error?: string | null
 }>(), {
+  currentState: undefined,
   id: undefined,
   initialName: '',
   initialVisibility: 'private',
@@ -94,6 +107,7 @@ const visibilityOptions: Array<{ label: string; value: SavedViewVisibility }> = 
 
 const localName = ref('')
 const localVisibility = ref<SavedViewVisibility>('private')
+const overwriteState = ref(false)
 const nameError = ref('')
 
 watch(
@@ -102,10 +116,17 @@ watch(
     if (!props.open) return
     localName.value = props.initialName ?? ''
     localVisibility.value = props.initialVisibility ?? 'private'
+    overwriteState.value = false
     nameError.value = ''
   },
   { immediate: true }
 )
+
+function onNameEnter(event: KeyboardEvent) {
+  if (isImeComposing(event)) return
+  event.preventDefault()
+  submit()
+}
 
 function handleOpenChange(value: boolean) {
   emit('update:open', value)
@@ -131,11 +152,12 @@ function submit() {
     localVisibility.value = 'private'
   }
   nameError.value = ''
+  const nextState = props.id && overwriteState.value && props.currentState ? props.currentState : props.state
   emit('save', {
     id: props.id,
     name,
     visibility: localVisibility.value,
-    state: props.state
+    state: nextState
   })
 }
 </script>

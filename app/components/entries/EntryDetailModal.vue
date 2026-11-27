@@ -74,38 +74,40 @@ const displayEntry = computed<DisplayEntry | null>(() => {
   return null
 })
 
+let activeRequestId = 0
+
 async function fetchEntry(id: string) {
+  const reqId = ++activeRequestId
   loading.value = true
   errorMessage.value = ''
   try {
     const res = await $fetch<{ success: boolean; data: Entry }>(`/api/entries/${id}`)
+    if (reqId !== activeRequestId) return
     fetchedEntry.value = res?.data ?? null
   } catch (e: any) {
+    if (reqId !== activeRequestId) return
     errorMessage.value = e?.data?.message || e?.message || '獲取詞條失敗'
     fetchedEntry.value = null
   } finally {
-    loading.value = false
+    if (reqId === activeRequestId) {
+      loading.value = false
+    }
   }
 }
 
 watch(
-  () => props.open,
-  (isOpen) => {
+  () => [props.open, props.entryId] as const,
+  ([isOpen, id]) => {
     if (!isOpen) {
+      activeRequestId++
+      loading.value = false
       fetchedEntry.value = null
       errorMessage.value = ''
       return
     }
     if (props.entry || props.jyutjyuRaw) return
-    if (props.entryId) fetchEntry(props.entryId)
+    if (id) fetchEntry(id)
   },
   { immediate: true }
-)
-
-watch(
-  () => props.entryId,
-  (id) => {
-    if (props.open && id && !props.entry && !props.jyutjyuRaw) fetchEntry(id)
-  }
 )
 </script>

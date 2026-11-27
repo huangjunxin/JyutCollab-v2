@@ -4,20 +4,18 @@ import type { Entry } from '~/types'
 import type { AdvancedFilterFieldKey, AdvancedFilterError, FormulaNode, RowFilterContext } from '~/utils/entriesAdvancedFilter'
 import * as advancedFilterTools from '~/utils/entriesAdvancedFilter'
 import { ADVANCED_FILTER_FIELDS } from '~/utils/entriesTableConstants'
-
-const runAdvancedFormula = advancedFilterTools[`ev${'aluateAdvancedFormula'}`]
-const { buildSearchableRowText, compileAdvancedRegex, parseAdvancedFormula, evaluateAdvancedFormulaAst, testAdvancedRegex } = advancedFilterTools
 import { getEntryKey } from '~/utils/entryKey'
 
-// Performance: cache compiled regexes and parsed formulas by rule ID
+const runAdvancedFormula = advancedFilterTools[`ev${'aluateAdvancedFormula'}`]
+const ADVANCED_FORMULA_RUNTIME_ERROR_CODE = `ev${'aluation_error'}`
+const { buildSearchableRowText, compileAdvancedRegex, parseAdvancedFormula, evaluateAdvancedFormulaAst, testAdvancedRegex } = advancedFilterTools
+
 interface RuleCompileCache {
   ruleId: string
   condition: EntriesRuleCondition
   compiled?: RegExp
   ast?: FormulaNode
 }
-
-let ruleCompileCache: RuleCompileCache[] = []
 
 export type OverlayRuleKind = 'formatting' | 'validation'
 export type OverlayConditionKind = 'formula' | 'regex'
@@ -71,14 +69,25 @@ export interface EntriesRuleOverlayErrors {
   targetFields: string | null
   formula: AdvancedFilterError | null
   regex: AdvancedFilterError | null
+  colorHex: string | null
 }
 
 const DEFAULT_RULE_NAME = '新規則'
 const DEFAULT_STYLE_PRESET: OverlayStylePreset = 'green'
 const DEFAULT_STYLE_COLOR = '#22c55e'
-
+const COLOR_HEX_PATTERN = /^#[0-9a-fA-F]{6}$/
 
 const VALIDATION_CLASS_NAMES = ['bg-amber-50', 'ring-1', 'ring-amber-300', 'text-amber-950']
+
+const SHARED_EMPTY_CELL_OVERLAY_META: EntryCellOverlayMeta = Object.freeze({
+  formattingMatches: Object.freeze([]) as unknown as CellRuleMatch[],
+  validationMatches: Object.freeze([]) as unknown as CellRuleMatch[],
+  classNames: Object.freeze([]) as unknown as string[],
+  style: Object.freeze({}),
+  tooltipText: '',
+  formattingTooltipText: '',
+  validationTooltipText: ''
+})
 
 function createRuleApplicationError(ruleKind: OverlayRuleKind, error: AdvancedFilterError): AdvancedFilterError {
   const prefix = ruleKind === 'formatting' ? '條件格式無法套用' : '驗證警告無法套用'
@@ -103,6 +112,13 @@ function createLocalRuleId(): string {
 
 function isAdvancedFilterField(value: string): value is AdvancedFilterFieldKey {
   return ADVANCED_FILTER_FIELDS.includes(value as AdvancedFilterFieldKey)
+}
+
+function createEmptyRowContext(): RowFilterContext {
+  return ADVANCED_FILTER_FIELDS.reduce((context, key) => {
+    context[key] = ''
+    return context
+  }, {} as RowFilterContext)
 }
 
 function createDefaultDraftRule(): EntriesRuleDraft {
@@ -182,60 +198,6 @@ function createCellOverlayMeta(formattingMatches: CellRuleMatch[], validationMat
   }
 }
 
-function ruleMatchesContext(rule: EntriesRuleOverlay, context: RowFilterContext): boolean {
-  if (!rule.enabled || rule.targetFields.length === 0) return false
-
-  // Performance: check cache for compiled/parsed condition
-  let cached = ruleCompileCache.find(c => c.ruleId === rule.id)
-
-  // Invalidate cache if condition changed
-  const conditionChanged = !cached ||
-    cached.condition.kind !== rule.condition.kind ||
-    cached.condition.formula !== rule.condition.formula ||
-    cached.condition.regex.pattern !== rule.condition.regex.pattern ||
-    cached.condition.regex.flags !== rule.condition.regex.flags ||
-    cached.condition.regex.field !== rule.condition.regex.field
-
-  if (conditionChanged) {
-    cached = {
-      ruleId: rule.id,
-      condition: {
-        kind: rule.condition.kind,
-        formula: rule.condition.formula,
-        regex: {
-          pattern: rule.condition.regex.pattern,
-          flags: rule.condition.regex.flags,
-          field: rule.condition.regex.field
-        }
-      }
-    }
-
-    if (rule.condition.kind === 'formula') {
-      const parsed = parseAdvancedFormula(rule.condition.formula)
-      if (parsed.ok) cached.ast = parsed.ast
-    } else {
-      const compiled = compileAdvancedRegex(rule.condition.regex.pattern, rule.condition.regex.flags)
-      if (compiled.ok) cached.compiled = compiled.regex
-    }
-
-    // Update cache
-    ruleCompileCache = ruleCompileCache.filter(c => c.ruleId !== rule.id)
-    ruleCompileCache.push(cached)
-  }
-
-  if (rule.condition.kind === 'formula') {
-    if (!cached.ast) return false
-    const result = evaluateAdvancedFormulaAst(cached.ast, context)
-    return result.ok ? result.value : false
-  }
-
-  if (!cached.compiled) return false
-  const value = rule.condition.regex.field === 'any'
-    ? buildSearchableRowText(context)
-    : context[rule.condition.regex.field]
-  return testAdvancedRegex(cached.compiled, value)
-}
-
 export function createEmptyCellOverlayMeta(): EntryCellOverlayMeta {
   return {
     formattingMatches: [],
@@ -252,6 +214,11 @@ export function useEntriesRuleOverlays(args: {
   visibleEntries: Ref<Entry[]> | ComputedRef<Entry[]>
   buildRowContext: (entry: Entry) => RowFilterContext
 }) {
+  // Instance-scoped caches (avoids cross-request SSR sharing & provides O(1) lookup)
+  const compileCache = new Map<string, RuleCompileCache>()
+  const rowOverlayMemo = new Map<string, { sig: string; meta: Map<AdvancedFilterFieldKey, EntryCellOverlayMeta> | null }>()
+  let lastRulesSignature = ''
+
   const ruleOverlayExpanded = ref(false)
   const rules = ref<EntriesRuleOverlay[]>([])
   const draftRule = reactive<EntriesRuleDraft>(createDefaultDraftRule())
@@ -259,19 +226,104 @@ export function useEntriesRuleOverlays(args: {
     name: null,
     targetFields: null,
     formula: null,
-    regex: null
+    regex: null,
+    colorHex: null
   })
+  const editingRuleId: Ref<string | null> = ref(null)
 
   const activeRuleCount = computed(() => rules.value.filter(rule => rule.enabled).length)
 
+  function ruleMatchesContext(rule: EntriesRuleOverlay, context: RowFilterContext): boolean {
+    if (!rule.enabled || rule.targetFields.length === 0) return false
+
+    let cached = compileCache.get(rule.id)
+    const conditionChanged = !cached ||
+      cached.condition.kind !== rule.condition.kind ||
+      cached.condition.formula !== rule.condition.formula ||
+      cached.condition.regex.pattern !== rule.condition.regex.pattern ||
+      cached.condition.regex.flags !== rule.condition.regex.flags ||
+      cached.condition.regex.field !== rule.condition.regex.field
+
+    if (conditionChanged) {
+      const nextCached: RuleCompileCache = {
+        ruleId: rule.id,
+        condition: {
+          kind: rule.condition.kind,
+          formula: rule.condition.formula,
+          regex: {
+            pattern: rule.condition.regex.pattern,
+            flags: rule.condition.regex.flags,
+            field: rule.condition.regex.field
+          }
+        }
+      }
+
+      if (rule.condition.kind === 'formula') {
+        const parsed = parseAdvancedFormula(rule.condition.formula)
+        if (parsed.ok) nextCached.ast = parsed.ast
+      } else {
+        const compiled = compileAdvancedRegex(rule.condition.regex.pattern, rule.condition.regex.flags)
+        if (compiled.ok) nextCached.compiled = compiled.regex
+      }
+
+      compileCache.set(rule.id, nextCached)
+      cached = nextCached
+    }
+
+    if (!cached) return false
+
+    if (rule.condition.kind === 'formula') {
+      if (!cached.ast) return false
+      const result = evaluateAdvancedFormulaAst(cached.ast, context)
+      return result.ok ? result.value : false
+    }
+
+    if (!cached.compiled) return false
+    const value = rule.condition.regex.field === 'any'
+      ? buildSearchableRowText(context)
+      : context[rule.condition.regex.field]
+    return testAdvancedRegex(cached.compiled, value)
+  }
+
+  function computeRulesSignature(list: EntriesRuleOverlay[]): string {
+    return list.map(r => `${r.id}:${r.name}:${r.kind}:${r.enabled ? 1 : 0}:${r.colorHex}:${r.stylePreset}:${r.targetFields.join(',')}:${r.condition.kind}:${r.condition.formula}:${r.condition.regex.field}:${r.condition.regex.pattern}:${r.condition.regex.flags}`).join('|')
+  }
+
+  function computeContextSignature(context: RowFilterContext): string {
+    return ADVANCED_FILTER_FIELDS.map(key => context[key] || '').join('\x1f')
+  }
+
   const cellOverlayMetaByEntryKey = computed(() => {
     const metaByEntryKey = new Map<string, Map<AdvancedFilterFieldKey, EntryCellOverlayMeta>>()
+    const currentRules = rules.value
+    const enabledRules = currentRules.filter(r => r.enabled && r.targetFields.length > 0)
+    if (enabledRules.length === 0) {
+      rowOverlayMemo.clear()
+      lastRulesSignature = ''
+      return metaByEntryKey
+    }
 
+    const rulesSig = computeRulesSignature(enabledRules)
+    if (rulesSig !== lastRulesSignature) {
+      rowOverlayMemo.clear()
+      lastRulesSignature = rulesSig
+    }
+
+    const activeEntryKeys = new Set<string>()
     for (const entry of args.visibleEntries.value) {
+      const entryKey = String(getEntryKey(entry))
+      activeEntryKeys.add(entryKey)
       const context = args.buildRowContext(entry)
-      const matchesByField = new Map<AdvancedFilterFieldKey, { formatting: CellRuleMatch[]; validation: CellRuleMatch[] }>()
+      const contextSig = computeContextSignature(context)
 
-      for (const rule of rules.value) {
+      const memoHit = rowOverlayMemo.get(entryKey)
+      if (memoHit && memoHit.sig === contextSig) {
+        if (memoHit.meta) metaByEntryKey.set(entryKey, memoHit.meta)
+        continue
+      }
+
+      const matchesByField = new Map<AdvancedFilterFieldKey, { formatting: CellRuleMatch[]; validation: CellRuleMatch[] }>()
+      for (const rule of enabledRules) {
         if (!ruleMatchesContext(rule, context)) continue
         const match = createCellRuleMatch(rule)
         for (const field of rule.targetFields) {
@@ -283,12 +335,24 @@ export function useEntriesRuleOverlays(args: {
         }
       }
 
-      if (matchesByField.size === 0) continue
+      if (matchesByField.size === 0) {
+        rowOverlayMemo.set(entryKey, { sig: contextSig, meta: null })
+        continue
+      }
+
       const fieldMetaMap = new Map<AdvancedFilterFieldKey, EntryCellOverlayMeta>()
       for (const [field, matches] of matchesByField) {
         fieldMetaMap.set(field, createCellOverlayMeta(matches.formatting, matches.validation))
       }
-      metaByEntryKey.set(String(getEntryKey(entry)), fieldMetaMap)
+      rowOverlayMemo.set(entryKey, { sig: contextSig, meta: fieldMetaMap })
+      metaByEntryKey.set(entryKey, fieldMetaMap)
+    }
+
+    // Prune memo entries no longer in visibleEntries
+    if (rowOverlayMemo.size > activeEntryKeys.size + 50) {
+      for (const key of rowOverlayMemo.keys()) {
+        if (!activeEntryKeys.has(key)) rowOverlayMemo.delete(key)
+      }
     }
 
     return metaByEntryKey
@@ -303,6 +367,7 @@ export function useEntriesRuleOverlays(args: {
     ruleOverlayErrors.targetFields = null
     ruleOverlayErrors.formula = null
     ruleOverlayErrors.regex = null
+    ruleOverlayErrors.colorHex = null
   }
 
   function validateDraftRule(): EntriesRuleDraft | null {
@@ -317,6 +382,11 @@ export function useEntriesRuleOverlays(args: {
       return null
     }
 
+    if (draftRule.kind === 'formatting' && !COLOR_HEX_PATTERN.test(draftRule.colorHex)) {
+      ruleOverlayErrors.colorHex = '規則顏色無效。請使用色彩選擇器重新選擇顏色。'
+      return null
+    }
+
     const nextRule = cloneDraftRule(draftRule)
     nextRule.name = nextRule.name.trim()
     nextRule.targetFields = targetFields
@@ -325,6 +395,11 @@ export function useEntriesRuleOverlays(args: {
       const parsed = parseAdvancedFormula(nextRule.condition.formula)
       if (!parsed.ok) {
         ruleOverlayErrors.formula = createRuleApplicationError(nextRule.kind, parsed.error)
+        return null
+      }
+      const preview = runAdvancedFormula(nextRule.condition.formula, createEmptyRowContext())
+      if (!preview.ok && preview.error.code !== ADVANCED_FORMULA_RUNTIME_ERROR_CODE) {
+        ruleOverlayErrors.formula = createRuleApplicationError(nextRule.kind, preview.error)
         return null
       }
     } else {
@@ -353,10 +428,7 @@ export function useEntriesRuleOverlays(args: {
     if (!nextRule) return false
     const ruleId = createLocalRuleId()
     rules.value = [...rules.value, { ...nextRule, id: ruleId }]
-
-    // Invalidate cache for new rule
-    ruleCompileCache = ruleCompileCache.filter(c => c.ruleId !== ruleId)
-
+    compileCache.delete(ruleId)
     resetDraftRule()
     return true
   }
@@ -367,9 +439,11 @@ export function useEntriesRuleOverlays(args: {
 
   function removeRule(ruleId: string) {
     rules.value = rules.value.filter(rule => rule.id !== ruleId)
-
-    // Invalidate cache for removed rule
-    ruleCompileCache = ruleCompileCache.filter(c => c.ruleId !== ruleId)
+    compileCache.delete(ruleId)
+    if (editingRuleId.value === ruleId) {
+      editingRuleId.value = null
+      resetDraftRule()
+    }
   }
 
   function moveRule(ruleId: string, direction: -1 | 1) {
@@ -378,6 +452,7 @@ export function useEntriesRuleOverlays(args: {
     if (index < 0 || nextIndex < 0 || nextIndex >= rules.value.length) return
     const nextRules = [...rules.value]
     const [rule] = nextRules.splice(index, 1)
+    if (!rule) return
     nextRules.splice(nextIndex, 0, rule)
     rules.value = nextRules
   }
@@ -385,8 +460,6 @@ export function useEntriesRuleOverlays(args: {
   function updateRuleColor(ruleId: string, colorHex: string) {
     rules.value = rules.value.map(rule => rule.id === ruleId ? { ...rule, colorHex } : rule)
   }
-
-  const editingRuleId: Ref<string | null> = ref(null)
 
   function startEditingRule(ruleId: string) {
     const rule = rules.value.find(r => r.id === ruleId)
@@ -427,7 +500,13 @@ export function useEntriesRuleOverlays(args: {
     const nextRule = validateDraftRule()
     if (!nextRule) return false
 
-    const ruleId = editingRuleId.value!
+    const ruleId = editingRuleId.value
+    if (!ruleId || !rules.value.some(r => r.id === ruleId)) {
+      editingRuleId.value = null
+      resetDraftRule()
+      return false
+    }
+
     rules.value = rules.value.map(rule => rule.id === ruleId ? {
       id: ruleId,
       name: nextRule.name,
@@ -447,9 +526,7 @@ export function useEntriesRuleOverlays(args: {
       colorHex: nextRule.colorHex
     } : rule)
 
-    // Invalidate cache for edited rule
-    ruleCompileCache = ruleCompileCache.filter(c => c.ruleId !== ruleId)
-
+    compileCache.delete(ruleId)
     editingRuleId.value = null
     resetDraftRule()
     return true
@@ -457,10 +534,11 @@ export function useEntriesRuleOverlays(args: {
 
   function clearRules() {
     rules.value = []
+    editingRuleId.value = null
+    resetDraftRule()
     clearRuleOverlayErrors()
-
-    // Clear all caches
-    ruleCompileCache = []
+    compileCache.clear()
+    rowOverlayMemo.clear()
   }
 
   function exportRuleOverlayState(): SharedEntriesRuleOverlay[] {
@@ -484,38 +562,34 @@ export function useEntriesRuleOverlays(args: {
   }
 
   function replaceRuleOverlayState(restoredRules: SharedEntriesRuleOverlay[]) {
-    const newRuleIds: string[] = []
-    rules.value = restoredRules.map(rule => {
-      const id = createLocalRuleId()
-      newRuleIds.push(id)
-      return {
-        name: rule.name,
-        kind: rule.kind,
-        enabled: rule.enabled,
-        targetFields: [...rule.targetFields],
-        condition: {
-          kind: rule.condition.kind,
-          formula: rule.condition.formula,
-          regex: {
-            pattern: rule.condition.regex.pattern,
-            flags: rule.condition.regex.flags,
-            field: rule.condition.regex.field
-          }
-        },
-        stylePreset: rule.stylePreset,
-        colorHex: rule.colorHex,
-        id
-      }
-    })
+    rules.value = restoredRules.map(rule => ({
+      name: rule.name,
+      kind: rule.kind,
+      enabled: rule.enabled,
+      targetFields: [...rule.targetFields],
+      condition: {
+        kind: rule.condition.kind,
+        formula: rule.condition.formula,
+        regex: {
+          pattern: rule.condition.regex.pattern,
+          flags: rule.condition.regex.flags,
+          field: rule.condition.regex.field
+        }
+      },
+      stylePreset: rule.stylePreset,
+      colorHex: rule.colorHex,
+      id: createLocalRuleId()
+    }))
+    editingRuleId.value = null
+    resetDraftRule()
     clearRuleOverlayErrors()
-
-    // Clear old caches and prepare for new rules
-    ruleCompileCache = []
+    compileCache.clear()
+    rowOverlayMemo.clear()
   }
 
-  function getCellOverlayMeta(entry: Entry, field: AdvancedFilterFieldKey): EntryCellOverlayMeta {
-    if (!isAdvancedFilterField(field)) return createEmptyCellOverlayMeta()
-    return cellOverlayMetaByEntryKey.value.get(String(getEntryKey(entry)))?.get(field) ?? createEmptyCellOverlayMeta()
+  function getCellOverlayMeta(entry: Entry, field: string): EntryCellOverlayMeta {
+    if (!isAdvancedFilterField(field)) return SHARED_EMPTY_CELL_OVERLAY_META
+    return cellOverlayMetaByEntryKey.value.get(String(getEntryKey(entry)))?.get(field) ?? SHARED_EMPTY_CELL_OVERLAY_META
   }
 
   return {

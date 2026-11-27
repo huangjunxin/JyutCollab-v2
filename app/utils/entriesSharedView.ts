@@ -1,12 +1,32 @@
 import { z } from 'zod'
-import { ADVANCED_FILTER_FIELDS } from '~/utils/entriesTableConstants'
-import { compileAdvancedRegex, parseAdvancedFormula, type AdvancedFilterFieldKey } from '~/utils/entriesAdvancedFilter'
-import type { AdvancedFilterRegexConditionPayload } from '~/composables/useEntriesAdvancedFilters'
-import type { EntriesRuleDraft } from '~/composables/useEntriesRuleOverlays'
+import { ADVANCED_FILTER_FIELDS } from '~shared/entriesTableConstants'
+import { compileAdvancedRegex, parseAdvancedFormula, type AdvancedFilterFieldKey, type AdvancedFilterRegexConditionPayload } from '~/utils/entriesAdvancedFilter'
+import {
+  ENTRIES_SHARED_VIEW_QUERY_PARAM,
+  ENTRIES_SHARED_VIEW_MAX_ENCODED_LENGTH,
+  RULE_KIND_VALUES,
+  CONDITION_KIND_VALUES,
+  VIEW_MODE_VALUES,
+  createSavedViewFilterSchemas,
+  cloneRegexRow,
+  normalizeSavedViewFilterState,
+  type EntriesSharedViewAdvancedFilterState,
+  type EntriesSharedViewRule,
+  type EntriesSharedViewMode,
+  type EntriesSharedViewState
+} from '~shared/entriesSharedView'
 
 export const ENTRIES_SHARED_VIEW_VERSION = 1
-export const ENTRIES_SHARED_VIEW_QUERY_PARAM = 'view'
-export const ENTRIES_SHARED_VIEW_MAX_ENCODED_LENGTH = 6000
+export {
+  ENTRIES_SHARED_VIEW_QUERY_PARAM,
+  ENTRIES_SHARED_VIEW_MAX_ENCODED_LENGTH
+}
+export type {
+  EntriesSharedViewAdvancedFilterState,
+  EntriesSharedViewRule,
+  EntriesSharedViewMode,
+  EntriesSharedViewState
+}
 
 export type EntriesSharedViewDecodeCode =
   | 'missing_payload'
@@ -21,26 +41,6 @@ export type EntriesSharedViewDecodeCode =
   | 'invalid_formula'
   | 'invalid_regex'
 
-export interface EntriesSharedViewAdvancedFilterState {
-  formula: {
-    input: string
-    applied: string
-  }
-  regexRows: AdvancedFilterRegexConditionPayload[]
-  appliedRegexRows: AdvancedFilterRegexConditionPayload[]
-}
-
-export type EntriesSharedViewRule = EntriesRuleDraft
-
-export type EntriesSharedViewMode = 'flat' | 'aggregated' | 'lexeme'
-
-export interface EntriesSharedViewState {
-  version: typeof ENTRIES_SHARED_VIEW_VERSION
-  viewMode?: EntriesSharedViewMode
-  filters: EntriesSharedViewAdvancedFilterState
-  rules: EntriesSharedViewRule[]
-}
-
 export type EntriesSharedViewDecodeResult =
   | { ok: true; data: EntriesSharedViewState }
   | { ok: false; reason: string; code: EntriesSharedViewDecodeCode }
@@ -51,88 +51,10 @@ export interface EntriesSharedViewSummary {
   message: string
 }
 
-const FIELD_VALUES = ADVANCED_FILTER_FIELDS as unknown as [AdvancedFilterFieldKey, ...AdvancedFilterFieldKey[]]
-const RULE_KIND_VALUES = ['formatting', 'validation'] as const
-const CONDITION_KIND_VALUES = ['formula', 'regex'] as const
-const STYLE_PRESET_VALUES = ['green', 'blue', 'purple', 'amber'] as const
-const REGEX_FIELD_VALUES = ['any', ...ADVANCED_FILTER_FIELDS] as const
-
-const fieldSchema = z.enum(FIELD_VALUES)
-const regexFieldSchema = z.enum(REGEX_FIELD_VALUES)
-const ruleKindSchema = z.enum(RULE_KIND_VALUES)
-const conditionKindSchema = z.enum(CONDITION_KIND_VALUES)
-const colorHexSchema = z.string().regex(/^#[0-9a-fA-F]{6}$/)
-const regexConditionSchema = z.strictObject({
-  field: regexFieldSchema,
-  pattern: z.string(),
-  flags: z.string()
-})
-
-const canonicalFilterStateSchema = z.strictObject({
-  formula: z.strictObject({
-    input: z.string(),
-    applied: z.string()
-  }),
-  regexRows: z.array(regexConditionSchema),
-  appliedRegexRows: z.array(regexConditionSchema)
-})
-
-const singleRegexFilterStateSchema = z.strictObject({
-  formula: z.strictObject({
-    input: z.string(),
-    applied: z.string()
-  }),
-  regex: z.strictObject({
-    field: regexFieldSchema,
-    pattern: z.string(),
-    flags: z.string(),
-    applied: regexConditionSchema
-  })
-})
-
-const legacyFilterStateSchema = z.strictObject({
-  formula: z.strictObject({
-    input: z.string(),
-    applied: z.string()
-  }),
-  globalRegex: z.strictObject({
-    enabled: z.boolean(),
-    input: z.string(),
-    applied: z.string(),
-    flags: z.string()
-  }),
-  columnRegex: z.strictObject({
-    field: z.union([z.literal(''), fieldSchema]),
-    pattern: z.string(),
-    flags: z.string()
-  })
-})
-
-const ruleSchema = z.strictObject({
-  name: z.string(),
-  kind: ruleKindSchema,
-  enabled: z.boolean(),
-  targetFields: z.array(fieldSchema),
-  condition: z.strictObject({
-    kind: conditionKindSchema,
-    formula: z.string(),
-    regex: z.strictObject({
-      pattern: z.string(),
-      flags: z.string(),
-      field: regexFieldSchema
-    })
-  }),
-  stylePreset: z.enum(STYLE_PRESET_VALUES),
-  colorHex: colorHexSchema
-})
-
-const viewModeSchema = z.enum(['flat', 'aggregated', 'lexeme'])
-
-const sharedViewEnvelopeSchema = z.strictObject({
-  version: z.literal(ENTRIES_SHARED_VIEW_VERSION),
-  viewMode: viewModeSchema.optional(),
-  filters: z.unknown(),
-  rules: z.array(ruleSchema)
+const sharedSchemas = createSavedViewFilterSchemas(false)
+const viewModeSchema = z.enum(VIEW_MODE_VALUES)
+const sharedViewEnvelopeSchema = sharedSchemas.envelopeSchema.extend({
+  viewMode: viewModeSchema.optional()
 })
 
 const baseSharedViewSchema = z.strictObject({
@@ -165,64 +87,8 @@ function isSupportedField(value: unknown): value is AdvancedFilterFieldKey {
   return typeof value === 'string' && ADVANCED_FILTER_FIELDS.includes(value as AdvancedFilterFieldKey)
 }
 
-function cloneRegexRow(row: AdvancedFilterRegexConditionPayload): AdvancedFilterRegexConditionPayload {
-  return {
-    field: row.field,
-    pattern: row.pattern,
-    flags: row.flags
-  }
-}
-
-function normalizeFilterState(filters: unknown): EntriesSharedViewAdvancedFilterState | null {
-  const canonical = canonicalFilterStateSchema.safeParse(filters)
-  if (canonical.success) {
-    return {
-      formula: { ...canonical.data.formula },
-      regexRows: canonical.data.regexRows.map(cloneRegexRow),
-      appliedRegexRows: canonical.data.appliedRegexRows.map(cloneRegexRow)
-    }
-  }
-
-  const single = singleRegexFilterStateSchema.safeParse(filters)
-  if (single.success) {
-    return {
-      formula: { ...single.data.formula },
-      regexRows: [cloneRegexRow(single.data.regex)],
-      appliedRegexRows: single.data.regex.applied.pattern.trim() ? [cloneRegexRow(single.data.regex.applied)] : []
-    }
-  }
-
-  const legacy = legacyFilterStateSchema.safeParse(filters)
-  if (legacy.success) {
-    const regexRows: AdvancedFilterRegexConditionPayload[] = []
-    const appliedRegexRows: AdvancedFilterRegexConditionPayload[] = []
-    const col = legacy.data.columnRegex
-    const glob = legacy.data.globalRegex
-
-    if (col.field && col.pattern) {
-      const row = { field: col.field, pattern: col.pattern, flags: col.flags }
-      regexRows.push(row)
-      appliedRegexRows.push(row)
-    } else if (glob.enabled && glob.applied) {
-      const row = { field: 'any' as const, pattern: glob.applied, flags: glob.flags }
-      regexRows.push(row)
-      appliedRegexRows.push(row)
-    } else if (glob.input) {
-      regexRows.push({ field: 'any', pattern: glob.input, flags: glob.flags })
-    }
-
-    return {
-      formula: { ...legacy.data.formula },
-      regexRows,
-      appliedRegexRows
-    }
-  }
-
-  return null
-}
-
 function normalizeState(state: { version: number; viewMode?: EntriesSharedViewMode; filters: unknown; rules: EntriesSharedViewRule[] }): EntriesSharedViewState | null {
-  const filters = normalizeFilterState(state.filters)
+  const filters = normalizeSavedViewFilterState(state.filters, sharedSchemas)
   if (!filters) return null
 
   return {
@@ -376,16 +242,27 @@ function validateSharedViewSemantics(state: EntriesSharedViewState): EntriesShar
 }
 
 function sanitizeStateForEncode(state: EntriesSharedViewState): EntriesSharedViewState {
+  // 若草稿公式或草稿正則語法尚未完成，回退至已套用的有效條件，避免分享連結無法解碼
+  const sanitizedFormulaInput = !state.filters.formula.input.trim() || !validateFormula(state.filters.formula.input)
+    ? state.filters.formula.input
+    : state.filters.formula.applied
+
+  const appliedRegexRows = state.filters.appliedRegexRows.map(cloneRegexRow)
+  const validDraftRegexRows = state.filters.regexRows
+    .filter(row => !row.pattern.trim() || !validateRegex(row.pattern, row.flags))
+    .map(cloneRegexRow)
+  const sanitizedRegexRows = validDraftRegexRows.length > 0 ? validDraftRegexRows : appliedRegexRows.map(cloneRegexRow)
+
   return {
     version: ENTRIES_SHARED_VIEW_VERSION,
     ...(state.viewMode ? { viewMode: state.viewMode } : {}),
     filters: {
       formula: {
-        input: state.filters.formula.input,
+        input: sanitizedFormulaInput,
         applied: state.filters.formula.applied
       },
-      regexRows: state.filters.regexRows.map(cloneRegexRow),
-      appliedRegexRows: state.filters.appliedRegexRows.map(cloneRegexRow)
+      regexRows: sanitizedRegexRows,
+      appliedRegexRows
     },
     rules: state.rules.map(rule => ({
       name: rule.name,
@@ -443,8 +320,12 @@ export function decodeEntriesSharedView(payload: string | null | undefined): Ent
 }
 
 export function buildEntriesSharedViewUrl(baseUrl: string, state: EntriesSharedViewState): string {
+  const encoded = encodeEntriesSharedView(state)
+  if (encoded.length > ENTRIES_SHARED_VIEW_MAX_ENCODED_LENGTH) {
+    throw new Error('分享視圖資料太長，無法安全產生連結。')
+  }
   const url = new URL(baseUrl)
-  url.searchParams.set(ENTRIES_SHARED_VIEW_QUERY_PARAM, encodeEntriesSharedView(state))
+  url.searchParams.set(ENTRIES_SHARED_VIEW_QUERY_PARAM, encoded)
   return url.toString()
 }
 

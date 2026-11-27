@@ -2,13 +2,13 @@
   <tr
     class="bg-purple-50/80 dark:bg-purple-900/20 border-b border-gray-200 dark:border-gray-700"
     role="region"
-    aria-labelledby="ai-suggestion-inline-title"
+    :aria-labelledby="headingId"
   >
     <td :colspan="colspan" class="px-3 py-2 align-top">
       <div class="sticky left-3 w-[min(56rem,calc(100vw-5rem))] max-w-[calc(100vw-5rem)]">
         <div class="flex items-center gap-2 mb-2">
           <UIcon name="i-heroicons-sparkles" class="w-4 h-4 text-purple-500 flex-shrink-0" />
-          <h3 id="ai-suggestion-inline-title" class="text-sm font-semibold text-purple-600 dark:text-purple-400">
+          <h3 :id="headingId" class="text-sm font-semibold text-purple-600 dark:text-purple-400">
             {{ title }}
           </h3>
         </div>
@@ -52,7 +52,7 @@
               </div>
             </div>
             <UButton size="xs" color="neutral" variant="outline" @mousedown.prevent="$emit('selectAlternative', index)">
-              選擇 ({{ index + 1 }})
+              選擇 ({{ index + 2 }})
             </UButton>
           </div>
 
@@ -71,6 +71,8 @@
 </template>
 
 <script setup lang="ts">
+const headingId = useId()
+
 export interface AlternativeItem {
   text: string
   confidence?: number

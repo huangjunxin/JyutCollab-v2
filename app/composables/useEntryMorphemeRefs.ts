@@ -22,8 +22,31 @@ export interface UseEntryMorphemeRefsOptions {
   onReferenceHelperEvent?: (payload: ReferenceHelperEventPayload) => Promise<string | null> | string | null
 }
 
+/**
+ * 在 Unicode 碼點陣列中查找子串出現的字序下標（支援 CJK Ext-B+ 輔助平面漢字）。
+ */
+function findCodePointIndex(headword: string, target: string): number | undefined {
+  if (!headword || !target) return undefined
+  const headChars = Array.from(headword)
+  const targetChars = Array.from(target)
+  if (targetChars.length === 0 || targetChars.length > headChars.length) return undefined
+
+  for (let i = 0; i <= headChars.length - targetChars.length; i++) {
+    let matched = true
+    for (let j = 0; j < targetChars.length; j++) {
+      if (headChars[i + j] !== targetChars[j]) {
+        matched = false
+        break
+      }
+    }
+    if (matched) return i
+  }
+  return undefined
+}
+
 export function useEntryMorphemeRefs(getEntryIdString: (entry: Entry) => string, options: UseEntryMorphemeRefsOptions = {}) {
   const { onReferenceHelperEvent } = options
+  const toast = useToast()
   const morphemeSearchModalOpen = ref(false)
   const morphemeSearchTargetEntry = ref<Entry | null>(null)
   const morphemeSearchResults = ref<MorphemeSearchResult[]>([])
@@ -50,10 +73,11 @@ export function useEntryMorphemeRefs(getEntryIdString: (entry: Entry) => string,
       syllables = (rawJyutping as string).split(/\s+/).filter(Boolean)
     }
     const existingPositions = new Set((entry.morphemeRefs || []).map((r: any) => r.position))
+    const chars = Array.from(headword)
     const candidates: UnlinkedMorphemeCandidate[] = []
-    for (let i = 0; i < headword.length; i++) {
+    for (let i = 0; i < chars.length; i++) {
       if (existingPositions.has(i)) continue
-      const char = headword[i]
+      const char = chars[i]
       if (!char || char === '□') continue
       candidates.push({ position: i, char, jyutping: syllables[i] ?? '', note: '' })
     }
@@ -108,7 +132,7 @@ export function useEntryMorphemeRefs(getEntryIdString: (entry: Entry) => string,
       const query: Record<string, string> = {}
       const trimmedSearch = searchText.trim()
       if (trimmedSearch) {
-        if (/[\u3400-\u9fff]/.test(trimmedSearch)) {
+        if (/\p{Script=Han}/u.test(trimmedSearch)) {
           query.headword = trimmedSearch
         } else {
           query.jyutping = trimmedSearch
@@ -139,7 +163,7 @@ export function useEntryMorphemeRefs(getEntryIdString: (entry: Entry) => string,
       }
     } catch (e: any) {
       console.error('Failed to search morphemes:', e)
-      alert(e?.data?.message || e?.message || '搜索失敗')
+      toast.add({ title: e?.data?.message || e?.message || '搜索詞素失敗', color: 'error' })
     } finally {
       morphemeSearchLoading.value = false
     }
@@ -148,15 +172,16 @@ export function useEntryMorphemeRefs(getEntryIdString: (entry: Entry) => string,
   function addMorphemeRef(targetEntryId: string, morphemeEntry: { headword: string; jyutping: string }) {
     const entry = morphemeSearchTargetEntry.value
     if (!entry) return
-    if (!entry.morphemeRefs) (entry as any).morphemeRefs = []
-    if (entry.morphemeRefs.some((r: any) => r.targetEntryId === targetEntryId)) {
-      alert('該詞素已引用')
+    const refs = entry.morphemeRefs ?? []
+    if (!entry.morphemeRefs) entry.morphemeRefs = refs
+    if (refs.some((r: any) => r.targetEntryId === targetEntryId)) {
+      toast.add({ title: '該詞素已引用', color: 'warning' })
       return
     }
     const headword = entry.headword?.display || ''
     const char = morphemeEntry.headword
-    let position: number | undefined = headword && char && headword.includes(char) ? headword.indexOf(char) : undefined
-    entry.morphemeRefs.push({
+    const position = findCodePointIndex(headword, char)
+    refs.push({
       targetEntryId,
       position,
       char: morphemeEntry.headword,

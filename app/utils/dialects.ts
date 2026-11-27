@@ -7,8 +7,11 @@ import {
   DIALECT_LABELS,
   getDialectLabel as _getDialectLabel,
   getDialectColor as _getDialectColor,
-  getDialectLabelByRegionCode as _getDialectLabelByRegionCode
+  getDialectLabelByRegionCode as _getDialectLabelByRegionCode,
+  type DialectBadgeColor
 } from '~shared/dialects'
+
+export type { DialectBadgeColor }
 
 export const DIALECT_OPTIONS_FOR_SELECT = DIALECT_OPTIONS
 export const DIALECT_CODE_TO_NAME = DIALECT_LABELS as Record<string, string>
@@ -25,7 +28,7 @@ export function getDialectLabel(id: string): string {
   return _getDialectLabel(id)
 }
 
-export function getDialectColor(id: string): string {
+export function getDialectColor(id: string): DialectBadgeColor {
   return _getDialectColor(id)
 }
 

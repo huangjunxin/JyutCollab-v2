@@ -31,6 +31,7 @@ interface SavedViewsApiResponse<T> {
   data?: T
 }
 
+const FETCH_VIEWS_ERROR = '載入視圖列表失敗，請稍後再試'
 const SAVE_VIEW_ERROR = '儲存視圖失敗，請稍後再試'
 const UPDATE_VIEW_ERROR = '更新視圖失敗，請稍後再試'
 const DELETE_VIEW_ERROR = '刪除視圖失敗，請稍後再試'
@@ -44,7 +45,8 @@ function extractErrorMessage(error: unknown, fallback: string): string {
 export function useEntriesSavedViews() {
   const { user } = useAuth()
   const views = ref<SavedViewRecord[]>([])
-  const isLoading = ref(false)
+  const pendingRequests = ref(0)
+  const isLoading = computed(() => pendingRequests.value > 0)
   const error = ref<string | null>(null)
 
   const currentUserId = computed(() => user.value?.id ?? '')
@@ -52,7 +54,7 @@ export function useEntriesSavedViews() {
   const publicViews = computed(() => views.value.filter(view => view.visibility === 'public' && view.creatorId !== currentUserId.value))
 
   async function fetchViews(): Promise<SavedViewRecord[]> {
-    isLoading.value = true
+    pendingRequests.value += 1
     error.value = null
     try {
       const response = await $fetch('/api/views') as SavedViewsApiResponse<SavedViewRecord[]> | SavedViewRecord[]
@@ -60,16 +62,16 @@ export function useEntriesSavedViews() {
       views.value = nextViews
       return nextViews
     } catch (err) {
-      const message = extractErrorMessage(err, VIEW_NOT_FOUND_ERROR)
+      const message = extractErrorMessage(err, FETCH_VIEWS_ERROR)
       error.value = message
       throw err
     } finally {
-      isLoading.value = false
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1)
     }
   }
 
   async function createView(input: SaveViewInput): Promise<SavedViewRecord> {
-    isLoading.value = true
+    pendingRequests.value += 1
     error.value = null
     try {
       const response = await $fetch('/api/views', {
@@ -85,12 +87,12 @@ export function useEntriesSavedViews() {
       error.value = message
       throw new Error(message)
     } finally {
-      isLoading.value = false
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1)
     }
   }
 
   async function updateView(input: UpdateViewInput): Promise<SavedViewRecord> {
-    isLoading.value = true
+    pendingRequests.value += 1
     error.value = null
     const { id, ...body } = input
     try {
@@ -107,12 +109,12 @@ export function useEntriesSavedViews() {
       error.value = message
       throw new Error(message)
     } finally {
-      isLoading.value = false
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1)
     }
   }
 
   async function deleteView(id: string): Promise<void> {
-    isLoading.value = true
+    pendingRequests.value += 1
     error.value = null
     try {
       await $fetch(`/api/views/${id}`, { method: 'DELETE' })
@@ -122,7 +124,7 @@ export function useEntriesSavedViews() {
       error.value = message
       throw new Error(message)
     } finally {
-      isLoading.value = false
+      pendingRequests.value = Math.max(0, pendingRequests.value - 1)
     }
   }
 

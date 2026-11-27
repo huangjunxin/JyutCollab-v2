@@ -58,7 +58,7 @@ export function entryToDisplay(e: Entry): DisplayEntry {
     headwordDisplay: e.headword?.display || e.text || '',
     normalized: e.headword?.normalized,
     jyutpingDisplay: normalizeJyutping(e),
-    headwordVariants: e.meta?.headword_variants,
+    headwordVariants: e.headword?.variants?.length ? e.headword.variants : e.meta?.headword_variants,
     meta: e.meta,
     dialectLabel: getDialectLabel(e.dialect?.name ?? e.region ?? ''),
     entryTypeLabel: ENTRY_TYPE_LABELS[e.entryType] || e.entryType || '詞',
