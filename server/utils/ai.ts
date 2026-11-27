@@ -1,7 +1,8 @@
+import { createError } from 'h3'
 import OpenAI from 'openai'
 import { z } from 'zod'
 import { convertToHongKongTraditional } from './textConversion'
-import type { Register, MultiCategorizationResult } from './types'
+import type { Register, MultiCategorizationResult, DefinitionResult, ExampleResult, RegisterSuggestionResult } from './types'
 
 // Configure OpenRouter client
 export const getOpenAIClient = () => {
@@ -10,12 +11,17 @@ export const getOpenAIClient = () => {
 
   if (!apiKey) {
     console.error('[AI] OPENROUTER_API_KEY is not configured')
-    throw new Error('AI 服務未配置，請檢查 OPENROUTER_API_KEY 環境變量')
+    throw createError({
+      statusCode: 503,
+      message: 'AI 服務暫時不可用，請稍後再試'
+    })
   }
 
   return new OpenAI({
     baseURL: 'https://openrouter.ai/api/v1',
     apiKey: apiKey,
+    timeout: 30_000,
+    maxRetries: 1,
     defaultHeaders: {
       'HTTP-Referer': config.public.siteUrl,
       'X-Title': config.public.siteName
@@ -23,8 +29,8 @@ export const getOpenAIClient = () => {
   })
 }
 
-// Unified model
-const DEFAULT_MODEL = 'deepseek-v4-flash'
+// Unified OpenRouter model (provider/model format)
+const DEFAULT_MODEL = 'deepseek/deepseek-chat-v3-0324'
 
 export const getLLMModel = () => {
   const config = useRuntimeConfig()
@@ -318,15 +324,13 @@ ${THEME_LIST}`
         confidence: t.confidence
       }))
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error categorizing expression:', error)
-    return {
-      suggestions: [{
-        themeId: 286, // Default to "七A1過日子"
-        explanation: convertToHongKongTraditional('分類失敗，使用默認分類'),
-        confidence: 0.1
-      }]
-    }
+    if (error?.statusCode) throw error
+    throw createError({
+      statusCode: 502,
+      message: 'AI 主題分類服務暫時異常，請稍後再試'
+    })
   }
 }
 
@@ -408,12 +412,13 @@ ${context ? `語境：${context}` : ''}${referenceText}
       formalityLevel: parsed.formality_level,
       frequency: parsed.frequency
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error generating definitions:', error)
-    return {
-      definition: convertToHongKongTraditional(`${expression}的含義需要進一步確認`),
-      usageNotes: convertToHongKongTraditional('請根據具體語境使用')
-    }
+    if (error?.statusCode) throw error
+    throw createError({
+      statusCode: 502,
+      message: 'AI 釋義生成服務暫時異常，請稍後再試'
+    })
   }
 }
 
@@ -430,7 +435,7 @@ export async function generateRegisterSuggestion(
     region: string
     register?: Register
   }>
-): Promise<{ register: Register; explanation: string; confidence: number }> {
+): Promise<RegisterSuggestionResult> {
   try {
     const openai = getOpenAIClient()
 
@@ -503,13 +508,13 @@ ${context ? `語境：${context}` : ''}${referenceText}
       explanation: convertToHongKongTraditional(parsed.explanation),
       confidence: parsed.confidence
     }
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error generating register suggestion:', error)
-    return {
-      register: '中性',
-      explanation: convertToHongKongTraditional('語域判斷失敗，使用中性作為預設語域'),
-      confidence: 0.1
-    }
+    if (error?.statusCode) throw error
+    throw createError({
+      statusCode: 502,
+      message: 'AI 語域判斷服務暫時異常，請稍後再試'
+    })
   }
 }
 
@@ -569,12 +574,12 @@ export async function generateExamples(
       explanation: convertToHongKongTraditional(example.explanation),
       scenario: convertToHongKongTraditional(example.scenario)
     }))
-  } catch (error) {
+  } catch (error: any) {
     console.error('Error generating examples:', error)
-    return [{
-      sentence: convertToHongKongTraditional(`${expression}的例句生成失敗`),
-      explanation: convertToHongKongTraditional('請手動添加例句'),
-      scenario: convertToHongKongTraditional('通用場景')
-    }]
+    if (error?.statusCode) throw error
+    throw createError({
+      statusCode: 502,
+      message: 'AI 例句生成服務暫時異常，請稍後再試'
+    })
   }
 }

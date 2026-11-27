@@ -3,12 +3,12 @@
     <!-- Mobile: collapsible sidebar toggle -->
     <div class="lg:hidden">
       <UButton
-        color="gray"
+        color="neutral"
         variant="outline"
         icon="i-heroicons-bars-3-bottom-left"
         block
         class="mb-3"
-        @click="sidebarOpen = !sidebarOpen"
+        @click="toggleSidebar"
       >
         {{ sidebarOpen ? '收合目錄' : '展開目錄' }}
       </UButton>
@@ -23,7 +23,7 @@
     <div class="min-w-0 space-y-4 sm:space-y-6">
       <div class="border border-[var(--jc-border)] bg-white p-4 sm:p-6 shadow-[var(--jc-shadow-hard-lg)] dark:border-[var(--jc-dark-border)] dark:bg-slate-900 lg:p-8">
         <div class="max-w-3xl">
-          <div class="mb-4 inline-flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center bg-[var(--jc-accent)] text-white shadow-[var(--jc-shadow-hard)]">
+          <div class="mb-4 inline-flex h-10 w-10 sm:h-12 sm:w-12 items-center justify-center bg-[var(--jc-accent-surface)] text-white shadow-[var(--jc-shadow-hard)]">
             <UIcon name="i-heroicons-book-open" class="h-5 w-5 sm:h-6 sm:w-6" />
           </div>
           <h1 class="jc-serif text-2xl sm:text-3xl font-bold text-gray-900 dark:text-white">JyutCollab 使用指南</h1>
@@ -33,7 +33,7 @@
             面向粵方言詞語編纂、跨方言比較同審核工作的完整操作說明。
           </p>
           <div class="w-full shrink-0 lg:w-[28rem]">
-            <DocsSearch :docs="searchItems" />
+            <DocsSearch :docs="docsList" :sections="searchSections || []" />
           </div>
         </div>
       </div>
@@ -60,13 +60,25 @@ const props = defineProps<{
 
 const sidebarOpen = ref(false)
 
+function toggleSidebar() {
+  sidebarOpen.value = !sidebarOpen.value
+}
+
 const resolvedSlug = computed(() => props.slug || 'quick-start')
 const currentPath = computed(() => `/docs/${resolvedSlug.value}`)
+
+watch(currentPath, () => {
+  sidebarOpen.value = false
+})
 
 const { data: docs } = await useAsyncData('docs-list', () => queryCollection('docs')
   .select('path', 'title', 'description', 'order', 'category', 'updatedAt')
   .order('order', 'ASC')
   .all())
+
+const { data: searchSections } = await useAsyncData('docs-search-sections', () =>
+  queryCollectionSearchSections('docs')
+)
 
 const { data: page } = await useAsyncData(() => `docs-page-${resolvedSlug.value}`, () => queryCollection('docs')
   .path(currentPath.value)
@@ -78,14 +90,6 @@ const docsList = computed(() => (docs.value || []).map(doc => ({
   description: doc.description,
   order: doc.order,
   category: doc.category
-})))
-
-const searchItems = computed(() => (docs.value || []).map(doc => ({
-  path: doc.path,
-  title: doc.title,
-  description: doc.description,
-  category: doc.category,
-  keywords: [doc.title, doc.description, doc.category].join(' ')
 })))
 
 useSeoMeta({

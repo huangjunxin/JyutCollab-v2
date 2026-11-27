@@ -2,16 +2,23 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { FaanJyutComment } from '../../utils/FaanJyutComment'
 import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
+import { checkWriteFlag } from '../../utils/faanjyut/cells'
+import { parseFaanjyutInput } from '../../utils/faanjyut/http'
+
 const Body = z.object({
   id: z.string().min(1),
   action: z.enum(['resolve', 'reopen']),
   lexemeId: z.string().optional(),
   columnId: z.string().optional(),
 })
+
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
-  const body = Body.parse(await readBody(event))
+  const flagError = checkWriteFlag(useRuntimeConfig(event))
+  if (flagError) throw createError({ statusCode: 503, message: flagError })
+
+  const body = parseFaanjyutInput(Body, await readBody(event))
   await connectDB()
   const session = await mongoose.connection.startSession()
   let comment: any
@@ -40,20 +47,18 @@ export default defineEventHandler(async (event) => {
               .lean()
           : null
       const now = new Date()
-      await mongoose.connection
-        .db!.collection('faanjyut_events')
-        .insertOne(
-          {
-            type: 'comment.changed',
-            payload: {
-              lexemeId: cell?.lexemeId ?? body.lexemeId ?? comment.targetId,
-              columnId: cell?.columnId ?? body.columnId,
-            },
-            createdAt: now,
-            expiresAt: new Date(now.getTime() + 86400000),
+      await mongoose.connection.db!.collection('faanjyut_events').insertOne(
+        {
+          type: 'comment.changed',
+          payload: {
+            lexemeId: cell?.lexemeId ?? body.lexemeId ?? comment.targetId,
+            columnId: cell?.columnId ?? body.columnId,
           },
-          { session },
-        )
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + 86400000),
+        },
+        { session },
+      )
     })
   } finally {
     await session.endSession()

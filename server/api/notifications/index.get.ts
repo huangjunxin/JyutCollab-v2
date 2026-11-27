@@ -1,8 +1,16 @@
 /**
  * 獲取當前用戶的通知列表
  */
+import { z } from 'zod'
 import { Notification } from '../../utils/Notification'
 import { connectDB } from '../../utils/db'
+import { formatZodErrorToMessage, optionalBooleanQuery } from '../../utils/validation'
+
+const QuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  perPage: z.coerce.number().int().min(1).max(100).default(20),
+  unreadOnly: optionalBooleanQuery
+})
 
 export default defineEventHandler(async (event) => {
   if (!event.context.auth) {
@@ -13,15 +21,20 @@ export default defineEventHandler(async (event) => {
   }
 
   const userId = event.context.auth.id
-  const query = getQuery(event)
-  const page = parseInt(query.page as string) || 1
-  const perPage = parseInt(query.perPage as string) || 20
-  const unreadOnly = query.unreadOnly === 'true'
+  const validated = QuerySchema.safeParse(getQuery(event))
+  if (!validated.success) {
+    throw createError({
+      statusCode: 400,
+      message: formatZodErrorToMessage(validated.error)
+    })
+  }
+
+  const { page, perPage, unreadOnly } = validated.data
 
   try {
     await connectDB()
 
-    const filter: any = { userId }
+    const filter: Record<string, unknown> = { userId }
     if (unreadOnly) {
       filter.isRead = false
     }
@@ -47,10 +60,11 @@ export default defineEventHandler(async (event) => {
       unreadCount
     }
   } catch (error: any) {
-    console.error('[Notifications API]', error?.message || error)
+    console.error('[Notifications API]', error)
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '獲取通知失敗'
+      message: '獲取通知失敗'
     })
   }
 })

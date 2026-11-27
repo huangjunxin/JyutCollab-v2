@@ -2,12 +2,12 @@ import { randomUUID } from 'node:crypto'
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
-import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
 import { Lexeme } from '../../utils/Lexeme'
 import { User } from '../../utils/User'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
-import { computeCellState } from '../../utils/faanjyut/matrix'
 import { workspaceCanEdit } from '../../utils/faanjyut/workspace'
+import { parseFaanjyutInput } from '../../utils/faanjyut/http'
+import { resolveCellCurrentValue } from '../../utils/faanjyut/cell-service'
 
 const Body = z.object({
   action: z.enum(['acquire', 'renew', 'release']),
@@ -16,12 +16,13 @@ const Body = z.object({
   sessionId: z.string().min(1).max(128),
   token: z.string().optional(),
 })
+
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
   if (useRuntimeConfig(event).faanjyutWriteEnabled !== true)
     throw createError({ statusCode: 503, message: '泛粵字表寫入功能未開啟' })
-  const body = Body.parse(await readBody(event))
+  const body = parseFaanjyutInput(Body, await readBody(event))
   await connectDB()
   const [column, row, profile] = await Promise.all([
     FaanJyutColumn.findOne({
@@ -104,30 +105,37 @@ export default defineEventHandler(async (event) => {
           if (!result.matchedCount)
             throw createError({ statusCode: 409, message: '編輯權已過期' })
         } else {
-          const released = await leases.deleteOne(filter, { session })
+          const released = await leases.deleteOne(
+            {
+              lexemeId: body.lexemeId,
+              columnId: body.columnId,
+              userId: user.id,
+              sessionId: body.sessionId,
+              ...(body.token ? { token: body.token } : {}),
+            },
+            { session },
+          )
           changed = released.deletedCount > 0
         }
       }
       if (changed)
-        await db
-          .collection('faanjyut_events')
-          .insertOne(
-            {
-              type: 'lease.changed',
-              payload: {
-                action: body.action,
-                lexemeId: body.lexemeId,
-                columnId: body.columnId,
-                userId: user.id,
-                sessionId: body.sessionId,
-                name,
-                expiresAt,
-              },
-              createdAt: now,
-              expiresAt: new Date(now.getTime() + 86400000),
+        await db.collection('faanjyut_events').insertOne(
+          {
+            type: 'lease.changed',
+            payload: {
+              action: body.action,
+              lexemeId: body.lexemeId,
+              columnId: body.columnId,
+              userId: user.id,
+              sessionId: body.sessionId,
+              name,
+              expiresAt,
             },
-            { session },
-          )
+            createdAt: now,
+            expiresAt: new Date(now.getTime() + 86400000),
+          },
+          { session },
+        )
     })
   } catch (error: any) {
     if (error.code === 11000) {
@@ -149,24 +157,18 @@ export default defineEventHandler(async (event) => {
   } finally {
     await session.endSession()
   }
-  const state = await FaanJyutCellState.findOne({
+
+  const current = await resolveCellCurrentValue({
     lexemeId: body.lexemeId,
-    columnId: body.columnId,
-  }).lean()
-  const view = computeCellState(state)
-  const value =
-    view.state === 'absent'
-      ? '_'
-      : view.state === 'normal'
-        ? (view.raw ?? '')
-        : ''
+    column,
+  })
   return {
     success: true,
     data: {
       token,
       expiresAt: expiresAt.toISOString(),
-      value,
-      version: view.version ?? 0,
+      value: current.value,
+      version: current.version,
     },
   }
 })

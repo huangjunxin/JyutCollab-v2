@@ -24,6 +24,7 @@ export interface DryRunIndexDescription {
   unique?: boolean
   sparse?: boolean
   partialFilterExpression?: Record<string, unknown>
+  expireAfterSeconds?: number
   [key: string]: unknown
 }
 
@@ -87,7 +88,9 @@ const READ_COMMAND_ALLOWLIST = new Set([
 ])
 
 const QUERY_CHUNK = 1000
+const ENTRY_LEXEME_CHUNK = 50
 const CONFLICT_REPORT_LIMIT = 10
+const KEY_SEP = '\x1f'
 
 export async function runDryRunDbPhase(db: DryRunDb, validated: ValidatedExport, _environment: Environment): Promise<DryRunDbResult> {
   const blockers: Finding[] = []
@@ -111,7 +114,8 @@ export async function runDryRunDbPhase(db: DryRunDb, validated: ValidatedExport,
         options: {
           unique: i.unique,
           sparse: i.sparse,
-          partialFilterExpression: i.partialFilterExpression
+          partialFilterExpression: i.partialFilterExpression,
+          expireAfterSeconds: i.expireAfterSeconds
         }
       }))
     }
@@ -247,17 +251,17 @@ async function checkTargetConflicts(db: DryRunDb, validated: ValidatedExport, ex
     }
   }
 
-  // ---- entries：lexemeId+dialect.name（契約 §8） ----
+  // ---- entries：lexemeId+dialect.name（契約 §8；小批無截斷查詢，防每詞條數十方言點被截斷） ----
   if (existingCollections.includes('entries')) {
-    const importedCells = new Set(facts.entryCells.map((c) => `${c.lexemeId}|${c.dialectName}`))
+    const importedCells = new Set(facts.entryCells.map((c) => `${c.lexemeId}${KEY_SEP}${c.dialectName}`))
     const hits: Array<{ lexemeId: string; dialectName: string }> = []
-    for (const chunk of chunked(facts.lexemeIds, QUERY_CHUNK)) {
+    for (const chunk of chunked(facts.lexemeIds, ENTRY_LEXEME_CHUNK)) {
       if (chunk.length === 0) continue
       const docs = await db.find('entries', { sourceBook: 'faanjyut', lexemeId: { $in: chunk } }, { lexemeId: 1, 'dialect.name': 1 })
       for (const d of docs) {
         const lexemeIdV = String(d.lexemeId ?? '')
         const dialectName = String((d.dialect as Record<string, unknown> | undefined)?.name ?? '')
-        if (importedCells.has(`${lexemeIdV}|${dialectName}`)) {
+        if (importedCells.has(`${lexemeIdV}${KEY_SEP}${dialectName}`)) {
           hits.push({ lexemeId: lexemeIdV, dialectName })
         }
       }
@@ -288,7 +292,7 @@ async function checkTargetConflicts(db: DryRunDb, validated: ValidatedExport, ex
 
   // ---- columns：物理列位置 + active 映射（契約 §6.1、§8） ----
   if (existingCollections.includes('faanjyut_columns')) {
-    const importedPositions = new Set(facts.columnPositions.map((p) => `${p.sourceSheet}|${p.sourceColumnIndex}`))
+    const importedPositions = new Set(facts.columnPositions.map((p) => `${p.sourceSheet}${KEY_SEP}${p.sourceColumnIndex}`))
     const indexes = facts.columnPositions.map((p) => p.sourceColumnIndex)
     const positionHits: string[] = []
     const mappingHits: string[] = []
@@ -296,9 +300,11 @@ async function checkTargetConflicts(db: DryRunDb, validated: ValidatedExport, ex
       if (chunk.length === 0) continue
       const docs = await db.find('faanjyut_columns', { sourceBook: 'faanjyut', sourceColumnIndex: { $in: chunk } }, { sourceSheet: 1, sourceColumnIndex: 1, sourceRole: 1, status: 1, dialectId: 1, languageCode: 1 })
       for (const d of docs) {
-        const key = `${String(d.sourceSheet ?? '')}|${String(d.sourceColumnIndex ?? '')}`
+        const sheet = String(d.sourceSheet ?? '')
+        const colIdx = String(d.sourceColumnIndex ?? '')
+        const key = `${sheet}${KEY_SEP}${colIdx}`
         if (importedPositions.has(key)) {
-          positionHits.push(key)
+          positionHits.push(`${sheet}|${colIdx}`)
         }
         if (d.status === 'active') {
           if (d.sourceRole === 'domestic' && typeof d.dialectId === 'string' && facts.columnActiveMappings.some((m) => m.sourceRole === 'domestic' && m.key === d.dialectId)) {

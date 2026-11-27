@@ -1,20 +1,20 @@
 import { z } from 'zod'
 import { User } from '../../../utils/User'
 import { connectDB } from '../../../utils/db'
+import { assertValidObjectId } from '../../../utils/validation'
 import { DIALECT_IDS } from '../../../../shared/dialects'
 
 const DialectPermissionSchema = z.object({
-  dialectName: z.string(),
+  dialectName: z.string().trim().min(1),
   role: z.enum(['contributor', 'reviewer']).optional()
 })
 
 const BodySchema = z.object({
-  dialectPermissions: z.array(DialectPermissionSchema)
+  dialectPermissions: z.array(DialectPermissionSchema).max(DIALECT_IDS.length)
 })
 
 export default defineEventHandler(async (event) => {
   try {
-    // 檢查認證
     if (!event.context.auth) {
       throw createError({
         statusCode: 401,
@@ -32,17 +32,9 @@ export default defineEventHandler(async (event) => {
 
     await connectDB()
 
-    // 獲取用戶 ID
-    const userId = getRouterParam(event, 'id')
-    if (!userId) {
-      throw createError({
-        statusCode: 400,
-        message: '用戶 ID 無效'
-      })
-    }
+    const userId = assertValidObjectId(getRouterParam(event, 'id'), '用戶 ID')
 
-    // 解析請求體
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = BodySchema.safeParse(body)
 
     if (!validated.success) {
@@ -52,20 +44,19 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const { dialectPermissions } = validated.data
-
-    // 驗證方言名稱
-    const validDialectNames = new Set(DIALECT_IDS)
-    for (const perm of dialectPermissions) {
-      if (!validDialectNames.has(perm.dialectName as any)) {
+    const validDialectNames = new Set<string>(DIALECT_IDS)
+    const dedupedMap = new Map<string, { dialectName: string; role?: 'contributor' | 'reviewer' }>()
+    for (const perm of validated.data.dialectPermissions) {
+      if (!validDialectNames.has(perm.dialectName)) {
         throw createError({
           statusCode: 400,
           message: `無效的方言: ${perm.dialectName}`
         })
       }
+      dedupedMap.set(perm.dialectName, perm)
     }
+    const dialectPermissions = Array.from(dedupedMap.values())
 
-    // 查找目標用戶
     const targetUser = await User.findById(userId)
     if (!targetUser) {
       throw createError({
@@ -74,8 +65,8 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 更新方言權限
     targetUser.dialectPermissions = dialectPermissions
+    targetUser.initialSetupCompleted = true
     await targetUser.save()
 
     return {

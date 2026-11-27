@@ -34,7 +34,7 @@ export default defineEventHandler(async (event) => {
   if (!parsedParams.success) throw createError({ statusCode: 400, message: '缺少 ID' })
   const { id } = parsedParams.data
 
-  const body = await readBody(event)
+  const body = (await readBody(event).catch(() => ({}))) ?? {}
   const parsedBody = BodySchema.safeParse(body)
   if (!parsedBody.success) {
     const msg = parsedBody.error.issues?.[0]?.message || '參數無效'
@@ -52,19 +52,30 @@ export default defineEventHandler(async (event) => {
   if (typeof d.sourceDetail === 'string') update.sourceDetail = convertToHongKongTraditional(d.sourceDetail.trim())
   if (typeof d.note === 'string') update.note = convertToHongKongTraditional(d.note.trim())
 
+  if (Object.keys(update).length === 0) {
+    throw createError({ statusCode: 400, message: '請提供至少一個要更新的欄位' })
+  }
+
   const existing = await ExternalEtymon.findOne({ id }).lean()
   if (!existing) {
     throw createError({ statusCode: 404, message: '域外方音不存在' })
   }
-  // 泛粵字表數據一律拒絕普通寫入口（FaanjyutV1Design.md §9）
   assertNotFaanJyutExternalEtymon(existing)
 
-  const row = await ExternalEtymon.findOneAndUpdate({ id }, { $set: update }, { new: true }).lean()
+  const row = await ExternalEtymon.findOneAndUpdate(
+    { id },
+    { $set: update },
+    { returnDocument: 'after' }
+  ).lean()
+
+  if (!row) {
+    throw createError({ statusCode: 404, message: '域外方音不存在' })
+  }
 
   return {
     success: true,
     data: {
-      id: row.id || row._id?.toString?.(),
+      id: row.id || (row as any)._id?.toString?.(),
       lexemeId: row.lexemeId,
       languageCode: row.languageCode,
       dialectName: row.dialectName,
@@ -75,9 +86,8 @@ export default defineEventHandler(async (event) => {
       sourceDetail: row.sourceDetail,
       note: row.note,
       createdBy: row.createdBy,
-      createdAt: row.createdAt?.toISOString?.() ?? row.createdAt,
-      updatedAt: row.updatedAt?.toISOString?.() ?? row.updatedAt
+      createdAt: (row as any).createdAt?.toISOString?.() ?? (row as any).createdAt,
+      updatedAt: (row as any).updatedAt?.toISOString?.() ?? (row as any).updatedAt
     }
   }
 })
-

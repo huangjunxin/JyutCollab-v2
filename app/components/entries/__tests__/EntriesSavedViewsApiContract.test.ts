@@ -16,7 +16,7 @@ describe('saved views server API contract', () => {
     expect(source).toMatch(/visibility:\s*\{[\s\S]*?enum:\s*\['public',\s*'private'\][\s\S]*?default:\s*'private'/)
     expect(source).toMatch(/state:\s*\{[\s\S]*?mongoose\.Schema\.Types\.Mixed[\s\S]*?required:\s*true/)
     expect(source).toContain('timestamps: true')
-    expect(source).toContain('SavedViewSchema.index({ creatorId: 1 })')
+    expect(source).not.toContain('SavedViewSchema.index({ creatorId: 1 })')
     expect(source).toContain('SavedViewSchema.index({ visibility: 1 })')
     expect(source).toContain('SavedViewSchema.index({ creatorId: 1, visibility: 1 })')
     expect(source).toContain('mongoose.models.SavedView || mongoose.model<ISavedView>')

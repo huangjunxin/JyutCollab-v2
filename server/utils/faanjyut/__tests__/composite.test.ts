@@ -6,11 +6,12 @@ import {
 } from '../composite'
 
 describe('compositeDisplayFromRaw（ETL JyutpingConverter 規則移植）', () => {
-  it('直接返回值與去除半形 ! ? 標記（全形 ？ 僅 markers 識別，display 保留——與 ETL 一致）', () => {
+  it('直接返回值與去除半形/全形 ! ? 標記', () => {
     expect(compositeDisplayFromRaw('jyut6')).toBe('jyut6')
     expect(compositeDisplayFromRaw('jyut6!')).toBe('jyut6')
     expect(compositeDisplayFromRaw('jyut6?')).toBe('jyut6')
-    expect(compositeDisplayFromRaw('jyut6？')).toBe('jyut6？')
+    expect(compositeDisplayFromRaw('jyut6？')).toBe('jyut6')
+    expect(compositeDisplayFromRaw('jyut6！')).toBe('jyut6')
     expect(compositeDisplayFromRaw('jyut9! jyut6!')).toBe('jyut9 jyut6')
   })
 

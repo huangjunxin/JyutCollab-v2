@@ -1,6 +1,7 @@
 import { DIALECT_IDS, DIALECT_LABELS } from '../../../shared/dialects'
 import { z } from 'zod'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { getReviewableDialects } from '../../utils/auth'
+import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation'
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -9,11 +10,11 @@ function escapeRegex(value: string) {
 const QuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   perPage: z.coerce.number().int().min(1).max(100).default(10),
-  query: z.string().optional(),
-  dialectName: z.string().optional(),
+  query: z.string().max(100, '搜尋關鍵字過長').optional(),
+  dialectName: z.string().max(50).optional(),
   status: z.enum(['draft', 'pending_review', 'approved', 'rejected']).optional(),
   themeIdL3: z.coerce.number().int().optional(),
-  createdBy: z.string().optional(),
+  createdBy: z.string().max(64).optional(),
   sortBy: z.enum(['createdAt', 'updatedAt']).default('createdAt'),
   sortOrder: z.enum(['asc', 'desc']).default('asc')
 })
@@ -28,7 +29,8 @@ export default defineEventHandler(async (event) => {
     }
 
     const user = event.context.auth
-    if (user.role !== 'reviewer' && user.role !== 'admin') {
+    const reviewScope = getReviewableDialects(user)
+    if (reviewScope !== 'all' && reviewScope.length === 0) {
       throw createError({
         statusCode: 403,
         message: '無權訪問審核列表'
@@ -54,19 +56,39 @@ export default defineEventHandler(async (event) => {
       ? dialectName.trim()
       : ''
     const dialectLabelToId = new Map(Object.entries(DIALECT_LABELS).map(([id, label]) => [label, id]))
-    const dialectFilter = normalizedDialectName && normalizedDialectName !== '全部方言'
-      ? DIALECT_IDS.includes(normalizedDialectName as any)
+    let dialectFilter = ''
+    if (normalizedDialectName && normalizedDialectName !== '全部方言') {
+      const resolved = DIALECT_IDS.includes(normalizedDialectName as any)
         ? normalizedDialectName
         : dialectLabelToId.get(normalizedDialectName)
-      : ''
+      if (!resolved) {
+        throw createError({
+          statusCode: 400,
+          message: `無效的方言篩選值：${normalizedDialectName}`
+        })
+      }
+      dialectFilter = resolved
+    }
 
-    const filter: Record<string, any> = {}
+    // 排除泛粵字表導入詞條（該類資料須於泛粵模塊管理）
+    const filter: Record<string, any> = {
+      sourceBook: { $ne: 'faanjyut' }
+    }
 
     if (status) {
       filter.status = status
     }
 
-    if (dialectFilter) {
+    if (reviewScope !== 'all') {
+      if (dialectFilter) {
+        if (!reviewScope.includes(dialectFilter)) {
+          return { data: [], total: 0, page, perPage, totalPages: 0 }
+        }
+        filter['dialect.name'] = dialectFilter
+      } else {
+        filter['dialect.name'] = { $in: reviewScope }
+      }
+    } else if (dialectFilter) {
       filter['dialect.name'] = dialectFilter
     }
 
@@ -89,11 +111,7 @@ export default defineEventHandler(async (event) => {
         { 'phonetic.jyutping': { $regex: escaped, $options: 'i' } },
         { 'senses.definition': { $regex: escaped, $options: 'i' } },
         { 'senses.examples.text': { $regex: escaped, $options: 'i' } },
-        { 'senses.examples.jyutping': { $regex: escaped, $options: 'i' } },
-        { 'senses.examples.translation': { $regex: escaped, $options: 'i' } },
-        { 'dialect.name': { $regex: escaped, $options: 'i' } },
-        { status: { $regex: escaped, $options: 'i' } },
-        { createdBy: { $regex: escaped, $options: 'i' } }
+        { 'dialect.name': { $regex: escaped, $options: 'i' } }
       ]
     }
 
@@ -111,17 +129,19 @@ export default defineEventHandler(async (event) => {
       Entry.countDocuments(filter)
     ])
 
-    const creatorIds = [...new Set(entries.map(e => e.createdBy))]
+    const creatorIds = [...new Set(entries.map(e => e.createdBy).filter(Boolean))]
+    const validObjectIds = creatorIds.filter(isValidObjectId)
 
-    const users = await User.find({
-      $or: [
-        { _id: { $in: creatorIds.map(id => {
-          if (/^[a-f\d]{24}$/i.test(id)) return id
-          return null
-        }).filter(Boolean) } },
-        { username: { $in: creatorIds } }
-      ]
-    }).lean()
+    const users = creatorIds.length > 0
+      ? await User.find({
+          $or: [
+            ...(validObjectIds.length > 0 ? [{ _id: { $in: validObjectIds } }] : []),
+            { username: { $in: creatorIds } }
+          ]
+        })
+          .select('username displayName')
+          .lean()
+      : []
 
     const userMap = new Map<string, { username: string; displayName?: string }>()
     users.forEach(u => {
@@ -133,6 +153,7 @@ export default defineEventHandler(async (event) => {
       const creator = userMap.get(entry.createdBy)
       return {
         id: entry.id || entry._id.toString(),
+        version: (entry as any).__v ?? 0,
         headword: entry.headword,
         phonetic: entry.phonetic,
         dialect: entry.dialect,

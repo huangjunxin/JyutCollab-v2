@@ -3,7 +3,10 @@ import { AgentConversation } from '../../utils/AgentConversation'
 import { connectDB } from '../../utils/db'
 
 const QuerySchema = z.object({
-  includeArchived: z.coerce.boolean().default(false),
+  includeArchived: z.preprocess(
+    value => value === true || value === 'true' || value === '1',
+    z.boolean()
+  ).default(false),
   limit: z.coerce.number().int().min(1).max(50).default(30)
 })
 

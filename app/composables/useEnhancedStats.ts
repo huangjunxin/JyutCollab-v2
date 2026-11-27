@@ -64,11 +64,14 @@ export interface EnhancedReviewerStats {
 }
 
 export const useEnhancedStats = () => {
-  const { isAuthenticated, canReview } = useAuth()
+  const { user, isAuthenticated, canReview } = useAuth()
+
+  const userStatsKey = computed(() => `stats:user:enhanced:${user.value?.id || 'anon'}`)
+  const reviewerStatsKey = computed(() => `stats:reviewer:enhanced:${user.value?.id || 'anon'}`)
 
   const userStatsAsync = useCachedAsyncData<EnhancedUserStats | null>(
-    'stats:user:enhanced',
-    () => $fetch<EnhancedUserStats>('/api/stats/mine/enhanced').catch(() => null),
+    userStatsKey,
+    () => $fetch<EnhancedUserStats>('/api/stats/mine/enhanced'),
     {
       ttl: CACHE_TTL.stats,
       lazy: true,
@@ -78,8 +81,8 @@ export const useEnhancedStats = () => {
   )
 
   const reviewerStatsAsync = useCachedAsyncData<EnhancedReviewerStats | null>(
-    'stats:reviewer:enhanced',
-    () => $fetch<EnhancedReviewerStats>('/api/stats/reviewer/enhanced').catch(() => null),
+    reviewerStatsKey,
+    () => $fetch<EnhancedReviewerStats>('/api/stats/reviewer/enhanced'),
     {
       ttl: CACHE_TTL.stats,
       lazy: true,
@@ -88,38 +91,48 @@ export const useEnhancedStats = () => {
     }
   )
 
-  const loading = computed(() => 
-    (isAuthenticated.value && userStatsAsync.pending.value) ||
-    (canReview.value && reviewerStatsAsync.pending.value)
+  const loading = computed(() =>
+    isAuthenticated.value && (
+      userStatsAsync.pending.value ||
+      userStatsAsync.status.value === 'idle' ||
+      (canReview.value && (reviewerStatsAsync.pending.value || reviewerStatsAsync.status.value === 'idle'))
+    )
   )
 
-  const error = ref<string | null>(null)
+  const userError = computed(() => userStatsAsync.error.value?.message || null)
+  const reviewerError = computed(() => reviewerStatsAsync.error.value?.message || null)
+  const error = computed(() => userError.value || reviewerError.value || null)
 
-  async function fetchStats() {
+  async function runFetch(cause?: 'initial') {
     if (!isAuthenticated.value) {
       userStatsAsync.data.value = null
       reviewerStatsAsync.data.value = null
       return
     }
 
-    error.value = null
+    const opts = cause ? { cause } : undefined
+    await Promise.all([
+      userStatsAsync.execute(opts),
+      canReview.value ? reviewerStatsAsync.execute(opts) : Promise.resolve()
+    ])
+  }
 
-    try {
-      await Promise.all([
-        userStatsAsync.execute(),
-        canReview.value ? reviewerStatsAsync.execute() : Promise.resolve()
-      ])
-    } catch (e: any) {
-      error.value = e?.message || '獲取統計失敗'
-    }
+  async function fetchStats() {
+    await runFetch('initial')
+  }
+
+  async function refresh() {
+    await runFetch()
   }
 
   return {
     userStats: userStatsAsync.data,
     reviewerStats: reviewerStatsAsync.data,
     loading,
+    userError,
+    reviewerError,
     error,
     fetchStats,
-    refresh: fetchStats
+    refresh
   }
 }

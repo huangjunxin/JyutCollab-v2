@@ -1,5 +1,6 @@
 import { SavedView } from '../../utils/SavedView'
 import { connectDB } from '../../utils/db'
+import { getActiveAuthUserById } from '../../utils/auth'
 import { toPublicSavedViewDto, toSavedViewDto } from './response'
 
 export default defineEventHandler(async (event) => {
@@ -22,10 +23,17 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const session = await getUserSession(event).catch(() => null)
-    const user = session?.user
     const isPrivateView = view.visibility !== 'public'
-    const canAccessPrivateView = user && (view.creatorId === user.id || user.role === 'admin')
+    const session = isPrivateView ? await getUserSession(event).catch(() => null) : null
+    let activeUser = null
+    if (isPrivateView && session?.user?.id) {
+      activeUser = await getActiveAuthUserById(session.user.id)
+      if (!activeUser) {
+        await clearUserSession(event)
+      }
+    }
+
+    const canAccessPrivateView = activeUser && (view.creatorId === activeUser.id || activeUser.role === 'admin')
     if (isPrivateView && !canAccessPrivateView) {
       throw createError({
         statusCode: 404,

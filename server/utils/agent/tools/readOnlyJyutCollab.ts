@@ -2,7 +2,9 @@ import { z } from 'zod'
 import { DIALECT_IDS, DIALECT_LABELS, DIALECT_OPTIONS, getDialectColor } from '../../../../shared/dialects'
 import { connectDB } from '../../db'
 import { Entry } from '../../Entry'
+import { convertToHongKongTraditional } from '../../textConversion'
 import type { AgentToolDefinition } from '../core/contracts'
+import { buildEntryVisibilityFilter, canViewEntry } from '../policies/visibility'
 import { compactEntrySummary, redactAgentPayload } from './serializers'
 
 const EntrySearchInput = z.object({
@@ -107,13 +109,9 @@ export const searchEntriesTool: AgentToolDefinition<z.infer<typeof EntrySearchIn
     if (input.category) filter['meta.category'] = new RegExp(escapeRegex(input.category), 'i')
     if (input.register) filter['meta.register'] = input.register
 
-    const actor = ctx?.actor
-    const isReviewerOrAdmin = actor?.role === 'admin' || actor?.role === 'reviewer'
-    if (!isReviewerOrAdmin) {
-      filter.$and = [
-        ...(filter.$and || []),
-        { $or: [{ status: 'approved' }, ...(actor?.id ? [{ createdBy: actor.id }] : [])] }
-      ]
+    const visibilityFilter = buildEntryVisibilityFilter(ctx?.actor)
+    if (visibilityFilter) {
+      filter.$and = [...(filter.$and || []), visibilityFilter]
     }
 
     const [entries, total] = await Promise.all([
@@ -132,7 +130,6 @@ export const searchEntriesTool: AgentToolDefinition<z.infer<typeof EntrySearchIn
         fallbackSuggestions.push('嘗試把搜尋詞拆分，分別填入 headword 或 jyutping 欄位。')
       }
 
-      // Detect semantic/natural-language queries that should use advanced filter
       const semanticKeywords = ['動物', '植物', '食物', '身體', '顏色', '天氣', '情緒', '相關', '類', '有關', '含有', '包含']
       const isSemanticQuery = trimmedQuery && semanticKeywords.some(kw => trimmedQuery.includes(kw))
       if (isSemanticQuery) {
@@ -142,7 +139,7 @@ export const searchEntriesTool: AgentToolDefinition<z.infer<typeof EntrySearchIn
       return {
         ok: true,
         data: { entries: [], page: input.page, perPage: input.perPage, total: 0 },
-        summary: `找不到符合條件的詞條。`,
+        summary: '找不到符合條件的詞條。',
         warnings: fallbackSuggestions,
         nextAction: isSemanticQuery
           ? '使用 jyutcollab.plan_advanced_filter 把自然語言轉換為進階篩選條件。'
@@ -171,18 +168,8 @@ export const getEntryDetailTool: AgentToolDefinition<z.infer<typeof EntryDetailI
     const conditions: Record<string, unknown>[] = [{ id: input.id }]
     if (/^[a-f\d]{24}$/i.test(input.id)) conditions.push({ _id: input.id })
     const entry = await Entry.findOne({ $or: conditions }).lean()
-    if (!entry) {
-      return {
-        ok: false,
-        summary: '找不到指定詞條。',
-        warnings: [`entry id ${input.id} 不存在。`],
-        nextAction: '確認詞條 ID 後重試。'
-      }
-    }
 
-    const actor = ctx?.actor
-    const isReviewerOrAdmin = actor?.role === 'admin' || actor?.role === 'reviewer'
-    if (!isReviewerOrAdmin && entry.status === 'draft' && entry.createdBy !== actor?.id) {
+    if (!entry || !canViewEntry(entry, ctx?.actor)) {
       return {
         ok: false,
         summary: '找不到指定詞條或無權訪問。',
@@ -205,42 +192,73 @@ export const checkDuplicateTool: AgentToolDefinition<z.infer<typeof DuplicateChe
   description: '檢查同方言阻塞性重複與其他方言參考詞條。',
   risk: 'safe',
   inputSchema: DuplicateCheckInput,
-  async execute(input) {
+  async execute(input, ctx) {
     await connectDB()
-    const excludeConditions: Record<string, any>[] = []
+    const normalizedHeadword = convertToHongKongTraditional(input.headword)
+    const headwordCandidates = [...new Set([input.headword, normalizedHeadword].filter(Boolean))]
+    const headwordMatch = {
+      $or: [
+        { 'headword.display': { $in: headwordCandidates } },
+        { 'headword.normalized': { $in: headwordCandidates } }
+      ]
+    }
+
+    const excludeConditions: Record<string, unknown>[] = []
     if (input.excludeId) {
       excludeConditions.push({ id: { $ne: input.excludeId } })
       if (/^[a-f\d]{24}$/i.test(input.excludeId)) excludeConditions.push({ _id: { $ne: input.excludeId } })
     }
-    const excludeFilter = excludeConditions.length > 0 ? { $and: excludeConditions } : {}
+
     const dialect = normalizeDialectName(input.dialect) || input.dialect
+    const visibilityFilter = buildEntryVisibilityFilter(ctx?.actor)
+
+    const sameDialectFilter: Record<string, unknown> = {
+      'dialect.name': dialect,
+      $and: [headwordMatch, ...excludeConditions]
+    }
+    const otherDialectsFilter: Record<string, unknown> = {
+      'dialect.name': { $ne: dialect },
+      $and: [headwordMatch, ...excludeConditions, ...(visibilityFilter ? [visibilityFilter] : [])]
+    }
+
     const [sameDialectRaw, otherDialectsRaw] = await Promise.all([
-      Entry.find({
-        'headword.display': input.headword,
-        'dialect.name': dialect,
-        ...excludeFilter
-      }).select('id headword dialect status senses meta theme createdAt').sort({ createdAt: -1 }).limit(20).lean(),
-      Entry.find({
-        'headword.display': input.headword,
-        'dialect.name': { $ne: dialect },
-        ...excludeFilter
-      }).select('id headword dialect status senses meta theme createdAt').sort({ createdAt: -1 }).limit(20).lean()
+      Entry.find(sameDialectFilter)
+        .select('id headword dialect status createdBy senses meta theme createdAt')
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean(),
+      Entry.find(otherDialectsFilter)
+        .select('id headword dialect status createdBy senses meta theme createdAt')
+        .sort({ createdAt: -1 })
+        .limit(20)
+        .lean()
     ])
-    const sameDialect = sameDialectRaw.map(compactEntrySummary)
+
+    const visibleSameDialect = sameDialectRaw.filter(entry => canViewEntry(entry, ctx?.actor))
+    const hiddenSameDialectCount = sameDialectRaw.length - visibleSameDialect.length
+    const sameDialect = visibleSameDialect.map(compactEntrySummary)
     const otherDialects = otherDialectsRaw.map(compactEntrySummary)
-    const duplicateRisk = sameDialect.length > 0
+    const duplicateRisk = sameDialectRaw.length > 0
+
+    const warnings: string[] = []
+    if (duplicateRisk) warnings.push('同方言重複應阻止直接建立新草稿。')
+    if (hiddenSameDialectCount > 0) {
+      warnings.push(`其中包含 ${hiddenSameDialectCount} 個尚未公開的同方言詞條（基於權限已隱藏詳情）。`)
+    }
 
     return {
       ok: true,
       data: {
         duplicateRisk,
+        sameDialectCount: sameDialectRaw.length,
+        hiddenSameDialectCount,
         sameDialect,
         otherDialects
       },
       summary: duplicateRisk
-        ? `「${input.headword}」在 ${dialect} 已有 ${sameDialect.length} 個同方言詞條。`
-        : `「${input.headword}」在 ${dialect} 未發現同方言重複。`,
-      warnings: duplicateRisk ? ['同方言重複應阻止直接建立新草稿。'] : [],
+        ? `「${normalizedHeadword}」在 ${dialect} 已有 ${sameDialectRaw.length} 個同方言詞條。`
+        : `「${normalizedHeadword}」在 ${dialect} 未發現同方言重複。`,
+      warnings,
       nextAction: otherDialects.length > 0 ? '可參考其他方言詞條內容，但不視為阻塞性重複。' : '可繼續草稿準備流程。'
     }
   }

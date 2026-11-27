@@ -43,7 +43,7 @@ export function adaptMongooseDb(connection: mongoose.Connection): DryRunDb {
       return db.collection(name).indexes() as Promise<DryRunIndexDescription[]>
     },
     async find(name, filter, projection) {
-      return db.collection(name).find(filter, { projection }).limit(2000).toArray()
+      return db.collection(name).find(filter, { projection }).toArray()
     },
     onCommandStarted(cb) {
       const handler = (event: { commandName?: string; ns?: string }) => {
@@ -103,6 +103,18 @@ export function adaptMongooseWriteDb(connection: mongoose.Connection): WriteDb &
     },
     async getImportBatch(batchId) {
       return db.collection(IMPORT_BATCH_COLLECTION).findOne({ batchId }) as Promise<Record<string, unknown> | null>
+    },
+    async acquireRollbackLock(batchId) {
+      const updated = await db.collection(IMPORT_BATCH_COLLECTION).findOneAndUpdate(
+        { batchId, status: { $in: ['completed', 'failed', 'interrupted'] } },
+        { $set: { status: 'rolling_back', updatedAt: new Date() } },
+        { returnDocument: 'before' }
+      )
+      if (updated) {
+        return { ok: true, previousStatus: String((updated as Record<string, unknown>).status ?? '') }
+      }
+      const existing = await db.collection(IMPORT_BATCH_COLLECTION).findOne({ batchId })
+      return { ok: false, status: existing ? String((existing as Record<string, unknown>).status ?? '') : null }
     },
     async countByBatchId(collection, batchIdPath, batchId) {
       return db.collection(collection).countDocuments(setByPath({}, batchIdPath, batchId))
@@ -166,6 +178,9 @@ export function adaptMongooseCellsTx(
       const doc = entry as any
       if (!doc.phonetic) doc.phonetic = {}
       doc.phonetic.original = changes.phoneticOriginal
+      if (!doc.meta) doc.meta = {}
+      doc.meta.editedAfterImport = true
+      doc.markModified('meta')
       doc.updatedBy = changes.updatedBy
       await doc.save({ session })
       return entry
@@ -226,11 +241,20 @@ export function adaptMongooseCellsTx(
     async createEditHistory(doc) {
       await EditHistory.create([doc as any], { session })
     },
-    async findExternalEtymon(lexemeId, languageCode) {
-      return ExternalEtymon.findOne({ lexemeId, languageCode, 'meta.sourceBook': FAANJYUT_SOURCE_BOOK })
+    async findExternalEtymons(lexemeId, languageCode) {
+      return ExternalEtymon.find({
+        lexemeId,
+        languageCode,
+        'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+        'meta.softDeleted': { $ne: true }
+      })
+        .sort({ 'meta.segmentIndex': 1, _id: 1 })
         .session(session) as any
     },
     async createExternalEtymon(doc) {
+      if (doc.id) {
+        await ExternalEtymon.deleteOne({ id: doc.id, 'meta.softDeleted': true }).session(session)
+      }
       const created = new ExternalEtymon(doc as any)
       await created.save({ session })
       return created as any
@@ -241,12 +265,19 @@ export function adaptMongooseCellsTx(
       doc.scriptForm = changes.raw
       if (!doc.meta) doc.meta = {}
       doc.meta.editedAfterImport = true
+      doc.meta.softDeleted = false
       doc.markModified('meta')
       await doc.save({ session })
       return etymon
     },
     async deleteExternalEtymon(etymon) {
       await (etymon as any).deleteOne({ session })
+    },
+    async recordCellHistory(doc) {
+      await db.collection('faanjyut_cell_history').insertOne(
+        { ...doc, createdAt: doc.createdAt ?? new Date() },
+        { session }
+      )
     },
     async createLexeme(doc) {
       const created = new Lexeme(doc as any)
@@ -401,6 +432,36 @@ export function adaptMongooseExportDb(connection: mongoose.Connection): ExportSo
         .cursor({ batchSize: 2000 })
       for await (const doc of cursor) {
         yield doc as unknown as Record<string, unknown>
+      }
+    },
+    async *iterateEditHistoriesByEntryIds(entryIds: string[]) {
+      const CHUNK_SIZE = 1000
+      for (let i = 0; i < entryIds.length; i += CHUNK_SIZE) {
+        const chunk = entryIds.slice(i, i + CHUNK_SIZE)
+        const cursor = EditHistory.find({ entryId: { $in: chunk } })
+          .lean()
+          .cursor({ batchSize: 2000 })
+        for await (const doc of cursor) {
+          yield doc as unknown as Record<string, unknown>
+        }
+      }
+    },
+    async *iterateCellHistory(excludedLexemeIds: Set<string>) {
+      const cursor = db.collection('faanjyut_cell_history').find({}).batchSize(2000)
+      for await (const doc of cursor) {
+        if (excludedLexemeIds.has(String((doc as Record<string, unknown>).lexemeId ?? ''))) continue
+        yield doc as unknown as Record<string, unknown>
+      }
+    },
+    async *iterateRowHistory(excludedLexemeIds: Set<string>) {
+      const cursor = db.collection('faanjyut_row_history').find({}).batchSize(2000)
+      for await (const doc of cursor) {
+        const record = doc as Record<string, unknown>
+        if (
+          excludedLexemeIds.has(String(record.sourceId ?? '')) ||
+          (record.targetId != null && excludedLexemeIds.has(String(record.targetId)))
+        ) continue
+        yield record
       }
     }
   }

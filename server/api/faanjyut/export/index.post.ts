@@ -1,16 +1,11 @@
 /**
  * POST /api/faanjyut/export（FaanjyutV1Design §10.2、§12：backup ZIP 流式導出，admin）。
  *
- * body：{ includeDrafts?, includeAudit?, includeStyles? }（Zod 全可缺省，默認 false）。
- *
- * 執行模型：**後台執行**——創建 running 批次後立即返回，導出在後台 Promise 跑到
- * completed/failed（與客戶端斷連無關）；前端以 2.5s 間隔輪詢
- * GET /api/faanjyut/export-batches。失敗 → 批次 failed + error + 刪半成品 ZIP。
- * 未登錄 401；非 admin 403。
+ * 單飛鎖控制（同一時間僅允許一個導出任務）、逾時殭屍任務自動回收與舊包保留上限清理。
  */
 import { z } from 'zod'
 import { dirname, resolve } from 'node:path'
-import { mkdirSync } from 'node:fs'
+import { mkdir, unlink } from 'node:fs/promises'
 import mongoose from 'mongoose'
 import { nanoid } from 'nanoid'
 import { FaanJyutExportBatch } from '../../../utils/FaanJyutExportBatch'
@@ -32,17 +27,74 @@ const ExportBodySchema = z.object({
   includeStyles: z.boolean().optional()
 })
 
-/** 導出批次 ID：fjx_ + nanoid(16)（不用 fje_——那是 externalEtymon 穩定 ID 前綴） */
+const STALE_EXPORT_MS = 30 * 60 * 1000
+const MAX_RETAINED_EXPORT_FILES = 20
+const EXPORT_LOCK_ID = 'export_single_flight'
+
 function newExportId(): string {
   return `fjx_${nanoid(16)}`
 }
 
-/**
- * 後台導出（fire-and-forget，不 await）：捕獲全部所需值（不依賴 event/請求生命週期），
- * 用全局 mongoose 連接流式寫 ZIP；任何異常 → 批次 failed + error + 清理半成品。
- * Nitro（node-server）下 handler 返回後未 await 的 Promise 繼續在事件循環跑完，
- * 客戶端斷連不取消。
- */
+async function recoverStaleExports(artifactsRoot: string, now: Date): Promise<void> {
+  const cutoff = new Date(now.getTime() - STALE_EXPORT_MS)
+  const stale = await FaanJyutExportBatch.find({
+    status: 'running',
+    startedAt: { $lt: cutoff }
+  }).lean()
+  if (stale.length === 0) return
+
+  await FaanJyutExportBatch.updateMany(
+    { id: { $in: stale.map((item) => item.id) }, status: 'running' },
+    {
+      $set: {
+        status: 'failed',
+        error: '導出任務超時或服務重啟中斷（自動回收）',
+        failedAt: now
+      }
+    }
+  )
+
+  for (const item of stale) {
+    if (!item.filePath) continue
+    await unlink(resolve(artifactsRoot, item.filePath)).catch(() => {})
+  }
+}
+
+async function pruneOldExportFiles(artifactsRoot: string): Promise<void> {
+  const oldBatches = await FaanJyutExportBatch.find({
+    status: 'completed',
+    filePath: { $exists: true, $ne: '' }
+  })
+    .sort({ completedAt: -1, createdAt: -1 })
+    .skip(MAX_RETAINED_EXPORT_FILES)
+    .select('id filePath')
+    .lean()
+  if (oldBatches.length === 0) return
+
+  for (const batch of oldBatches) {
+    if (batch.filePath) {
+      await unlink(resolve(artifactsRoot, batch.filePath)).catch(() => {})
+    }
+  }
+  await FaanJyutExportBatch.updateMany(
+    { id: { $in: oldBatches.map((b) => b.id) } },
+    { $set: { filePath: '' } }
+  )
+}
+
+async function releaseExportLock(batchId: string): Promise<void> {
+  try {
+    await mongoose.connection.db
+      ?.collection('faanjyut_counters')
+      .updateOne(
+        { _id: EXPORT_LOCK_ID as any, activeBatchId: batchId },
+        { $set: { activeBatchId: null, expiresAt: new Date(0) } }
+      )
+  } catch (err) {
+    console.error('[faanjyut/export] release lock failed:', err)
+  }
+}
+
 async function runExportInBackground(args: {
   id: string
   filePath: string
@@ -53,7 +105,7 @@ async function runExportInBackground(args: {
   let output: ExportOutput | null = null
   try {
     const zipPath = resolve(artifactsRoot, filePath)
-    mkdirSync(dirname(zipPath), { recursive: true })
+    await mkdir(dirname(zipPath), { recursive: true })
     output = createArchiverExportOutput(zipPath)
     const result = await runBackupExport({
       source: adaptMongooseExportDb(mongoose.connection),
@@ -66,19 +118,30 @@ async function runExportInBackground(args: {
       { id },
       { $set: { status: 'completed', fileSize: result.fileSize, completedAt: new Date() } }
     )
+    await pruneOldExportFiles(artifactsRoot).catch((err) => {
+      console.error('[faanjyut/export] prune old files failed:', err)
+    })
   } catch (error: any) {
-    await output?.abort().catch(() => {})
+    await output?.abort().catch((abortErr) => {
+      console.error('[faanjyut/export] abort cleanup failed:', abortErr)
+    })
     const detail = typeof error?.message === 'string' && error.message ? error.message : String(error)
-    await FaanJyutExportBatch.updateOne(
-      { id },
-      { $set: { status: 'failed', error: detail, failedAt: new Date() } }
-    )
+    console.error(`[faanjyut/export] batch ${id} failed:`, detail)
+    try {
+      await FaanJyutExportBatch.updateOne(
+        { id },
+        { $set: { status: 'failed', error: detail, failedAt: new Date() } }
+      )
+    } catch (updateErr) {
+      console.error(`[faanjyut/export] failed to mark batch ${id} as failed:`, updateErr)
+    }
+  } finally {
+    await releaseExportLock(id)
   }
 }
 
 export default defineEventHandler(async (event) => {
   try {
-    // 全局 middleware 已保證登錄；admin 判定與 import-batches/index.get.ts 一致
     if (!event.context.auth) {
       throw createError({ statusCode: 401, message: '請先登錄' })
     }
@@ -86,7 +149,6 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 403, message: '無權執行導出' })
     }
 
-    // 審計 M30：寫 flag 關閉（維護/切換窗口）時禁止產生導出產物與批次記錄
     const flagError = checkWriteFlag(useRuntimeConfig(event))
     if (flagError) {
       throw createError({ statusCode: 503, message: flagError })
@@ -103,36 +165,70 @@ export default defineEventHandler(async (event) => {
 
     await connectDB()
 
+    const artifactsRoot = useRuntimeConfig(event).faanjyutArtifactsRoot as string
+    const now = new Date()
+    await recoverStaleExports(artifactsRoot, now)
+
+    const id = newExportId()
+    const counters = mongoose.connection.db!.collection<any>('faanjyut_counters')
+    try {
+      const lock = await counters.findOneAndUpdate(
+        {
+          _id: EXPORT_LOCK_ID,
+          $or: [{ activeBatchId: null }, { activeBatchId: { $exists: false } }, { expiresAt: { $lte: now } }]
+        },
+        {
+          $set: {
+            activeBatchId: id,
+            expiresAt: new Date(now.getTime() + STALE_EXPORT_MS),
+            updatedAt: now
+          }
+        },
+        { upsert: true, returnDocument: 'after' }
+      )
+      if (!lock || lock.activeBatchId !== id) {
+        throw createError({ statusCode: 409, message: '已有正在進行中的導出任務，請稍候再試' })
+      }
+    } catch (lockErr: any) {
+      if (lockErr?.statusCode) throw lockErr
+      if (lockErr?.code === 11000) {
+        throw createError({ statusCode: 409, message: '已有正在進行中的導出任務，請稍候再試' })
+      }
+      throw lockErr
+    }
+
     const options: ExportOptions = {
       includeDrafts: validated.data.includeDrafts ?? false,
       includeAudit: validated.data.includeAudit ?? false,
       includeStyles: validated.data.includeStyles ?? false
     }
-    const id = newExportId()
     const fileName = `faanjyut-backup-${id}.zip`
     const filePath = `export/${id}.zip`
-    const artifactsRoot = useRuntimeConfig(event).faanjyutArtifactsRoot as string
 
-    const startedAt = new Date()
-    await FaanJyutExportBatch.create({
-      id,
-      fileName,
-      options,
-      status: 'running',
-      filePath,
-      createdBy: event.context.auth.id,
-      startedAt
-    })
+    try {
+      await FaanJyutExportBatch.create({
+        id,
+        fileName,
+        options,
+        status: 'running',
+        filePath,
+        createdBy: event.context.auth.id,
+        startedAt: now
+      })
+    } catch (createErr) {
+      await releaseExportLock(id)
+      throw createErr
+    }
 
-    // 後台執行：捕獲配置值後 fire-and-forget，立即返回 running 批次
-    void runExportInBackground({ id, filePath, artifactsRoot, options }).catch(() => {
-      // 後台函數內部已捕獲並標 failed；此處兜底避免 unhandled rejection
+    void runExportInBackground({ id, filePath, artifactsRoot, options }).catch((err) => {
+      console.error(`[faanjyut/export] unhandled background error for ${id}:`, err)
     })
 
     const batch = await FaanJyutExportBatch.findOne({ id }).lean()
     return { success: true, data: summarizeExportBatch(batch as never) }
   } catch (error: any) {
     if (error.statusCode) throw error
+    console.error('[faanjyut/export] start export error:', error)
     throw createError({ statusCode: 500, message: '啟動導出失敗' })
   }
 })

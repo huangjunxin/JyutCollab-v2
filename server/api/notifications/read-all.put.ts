@@ -24,10 +24,11 @@ export default defineEventHandler(async (event) => {
 
     return { success: true }
   } catch (error: any) {
-    console.error('[Notification Read All API]', error?.message || error)
+    console.error('[Notification Read All API]', error)
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '標記全部已讀失敗'
+      message: '標記全部已讀失敗'
     })
   }
 })

@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { nanoid } from 'nanoid'
 import { DIALECT_IDS } from '../../../shared/dialects'
-import { canContributeToDialect } from '../../utils/auth'
+import { canContributeToDialect, canReviewDialect } from '../../utils/auth'
 import { formatZodErrorToMessage } from '../../utils/validation'
 import { connectDB } from '../../utils/db'
 import { AISuggestion } from '../../utils/AISuggestion'
@@ -40,10 +40,11 @@ function normalizeExample(ex: any) {
   return {
     text: convertToHongKongTraditional(ex.text || ex.sentence || ''),
     jyutping: ex.jyutping,
-    translation: convertToHongKongTraditional(ex.translation || ''),
-    explanation: convertToHongKongTraditional(ex.explanation || ''),
-    scenario: convertToHongKongTraditional(ex.scenario || ''),
-    source: ex.source || 'user_generated' as const
+    translation: ex.translation !== undefined ? convertToHongKongTraditional(ex.translation) : '',
+    explanation: ex.explanation !== undefined ? convertToHongKongTraditional(ex.explanation) : undefined,
+    scenario: ex.scenario !== undefined ? convertToHongKongTraditional(ex.scenario) : undefined,
+    source: ex.source || ('user_generated' as const),
+    ...(ex.isFeatured !== undefined ? { isFeatured: Boolean(ex.isFeatured) } : {})
   }
 }
 
@@ -63,96 +64,94 @@ function normalizeSense(sense: any) {
   }
 }
 
+const ExampleInputSchema = z.object({
+  text: z.string().max(500),
+  jyutping: z.string().max(500).optional(),
+  translation: z.string().max(500).optional(),
+  explanation: z.string().max(1000).optional(),
+  scenario: z.string().max(200).optional(),
+  source: z.enum(['user_generated', 'ai_generated', 'literature', 'media']).optional(),
+  isFeatured: z.boolean().optional()
+})
+
 const CreateEntrySchema = z.object({
-  // 新格式
   headword: z.object({
-    display: z.string().min(1, '請輸入詞條文本').max(200, '詞條文本過長'),
-    normalized: z.string().optional(),
-    // 異形／其他詞形列表
-    variants: z.array(z.string()).optional()
+    display: z.string().trim().min(1, '請輸入詞條文本').max(200, '詞條文本過長'),
+    normalized: z.string().max(200).optional(),
+    variants: z.array(z.string().max(200)).max(30).optional()
   }).optional(),
   dialect: z.object({
     name: z.enum(DIALECT_IDS as unknown as [string, ...string[]]),
-    regionCode: z.string().optional()
+    regionCode: z.string().max(50).optional()
   }).optional(),
   phonetic: z.object({
-    original: z.union([z.string(), z.array(z.string())]).optional(),
-    jyutping: z.array(z.string()).optional(),
-    toneSandhi: z.array(z.string()).optional()
+    original: z.union([z.string().max(200), z.array(z.string().max(200)).max(20)]).optional(),
+    jyutping: z.array(z.string().max(200)).max(20).optional(),
+    toneSandhi: z.array(z.string().max(200)).max(20).optional()
   }).optional(),
   entryType: z.enum(['character', 'word', 'phrase']).optional(),
   senses: z.array(z.object({
-    definition: z.string(),
-    label: z.string().optional(),
-    examples: z.array(z.object({
-      text: z.string(),
-      jyutping: z.string().optional(),
-      translation: z.string().optional(),
-      scenario: z.string().optional()
-    })).optional(),
-    images: z.array(z.string()).optional(),
+    definition: z.string().max(2000),
+    label: z.string().max(100).optional(),
+    examples: z.array(ExampleInputSchema).max(20).optional(),
+    images: z.array(z.string().max(300)).max(3).optional(),
     subSenses: z.array(z.object({
-      label: z.string(),
-      definition: z.string(),
-      examples: z.array(z.object({
-        text: z.string(),
-        jyutping: z.string().optional(),
-        translation: z.string().optional(),
-        scenario: z.string().optional(),
-        explanation: z.string().optional()
-      })).optional()
-    })).optional()
-  })).optional(),
+      label: z.string().max(100),
+      definition: z.string().max(2000),
+      examples: z.array(ExampleInputSchema).max(20).optional()
+    })).max(20).optional()
+  })).max(30).optional(),
   theme: z.object({
-    level1: z.string().optional(),
-    level2: z.string().optional(),
-    level3: z.string().optional(),
+    level1: z.string().max(100).optional(),
+    level2: z.string().max(100).optional(),
+    level3: z.string().max(100).optional(),
     level1Id: z.number().optional(),
     level2Id: z.number().optional(),
     level3Id: z.number().optional()
   }).optional(),
   meta: z.object({
     register: z.enum(['口語', '書面', '粗俗', '文雅', '中性']).optional(),
-    usage: z.string().optional(),
-    notes: z.string().optional(),
-    etymology: z.string().optional(),
-    pos: z.string().optional()
+    usage: z.string().max(2000).optional(),
+    notes: z.string().max(2000).optional(),
+    etymology: z.string().max(2000).optional(),
+    pos: z.string().max(100).optional()
   }).optional(),
   // 兼容舊格式
-  text: z.string().min(1).max(200).optional(),
+  text: z.string().trim().min(1).max(200).optional(),
   region: z.enum(DIALECT_IDS as unknown as [string, ...string[]]).optional(),
   themeIdL1: z.number().int().optional(),
   themeIdL2: z.number().int().optional(),
   themeIdL3: z.number().int().optional(),
-  definition: z.string().optional(),
-  usageNotes: z.string().optional(),
+  definition: z.string().max(2000).optional(),
+  usageNotes: z.string().max(2000).optional(),
   examples: z.array(z.object({
-    sentence: z.string(),
-    jyutping: z.string().optional(),
-    text: z.string().optional(),
-    explanation: z.string().optional(),
-    translation: z.string().optional(),
-    scenario: z.string().optional()
-  })).optional(),
-  phoneticNotation: z.string().optional(),
+    sentence: z.string().max(500),
+    jyutping: z.string().max(500).optional(),
+    text: z.string().max(500).optional(),
+    explanation: z.string().max(1000).optional(),
+    translation: z.string().max(500).optional(),
+    scenario: z.string().max(200).optional(),
+    source: z.enum(['user_generated', 'ai_generated', 'literature', 'media']).optional(),
+    isFeatured: z.boolean().optional()
+  })).max(20).optional(),
+  phoneticNotation: z.string().max(200).optional(),
   status: z.enum(['draft', 'pending_review', 'approved', 'rejected']).optional(),
-  // 詞級關聯（可選）：若未提供，後端會自動生成新的 lexemeId
-  lexemeId: z.string().optional(),
-  // 客戶端暫存鍵，用於關聯新建詞條時產生的 AI 建議
-  clientEntryKey: z.string().optional(),
-  // 詞素／單音節來源（僅屬於本方言點詞條，不跨方言共享）
+  lexemeId: z.string().max(64).optional(),
+  clientEntryKey: z.string().max(128).optional(),
   morphemeRefs: z.array(z.object({
-    targetEntryId: z.string().optional(),
-    position: z.number().optional(),
-    char: z.string().optional(),
-    jyutping: z.string().optional(),
-    note: z.string().optional()
-  })).optional()
-})
+    targetEntryId: z.string().max(64).optional(),
+    position: z.number().int().min(0).max(200).optional(),
+    char: z.string().max(20).optional(),
+    jyutping: z.string().max(100).optional(),
+    note: z.string().max(500).optional()
+  })).max(30).optional()
+}).refine(
+  d => Boolean(d.headword?.display?.trim() || d.text?.trim()),
+  { message: '請輸入詞條文本' }
+)
 
 export default defineEventHandler(async (event) => {
   try {
-    // Check auth
     if (!event.context.auth) {
       throw createError({
         statusCode: 401,
@@ -162,7 +161,7 @@ export default defineEventHandler(async (event) => {
 
     await connectDB()
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = CreateEntrySchema.safeParse(body)
 
     if (!validated.success) {
@@ -174,37 +173,29 @@ export default defineEventHandler(async (event) => {
     }
 
     const data = validated.data
-    const userId = event.context.auth.id
-    const userRole = event.context.auth.role
-    const isReviewerOrAdmin = userRole === 'admin' || userRole === 'reviewer'
+    const auth = event.context.auth
+    const userId = auth.id
 
-    // 轉換文本為港式繁體（顯示/標準化用）
     const displayText = convertToHongKongTraditional(data.headword?.display || data.text || '')
     const normalizedText = convertToHongKongTraditional(data.headword?.normalized || displayText)
 
-    // 異形詞：直接使用 headword.variants（若缺省則為空陣列）
     let variants: string[] = []
     if (Array.isArray(data.headword?.variants)) {
-      variants = data.headword!.variants.map(variant => convertToHongKongTraditional(variant))
+      variants = data.headword.variants.map(variant => convertToHongKongTraditional(variant))
     }
 
-    // 構建詞頭
     const headword = {
       display: displayText,
       normalized: normalizedText,
       isPlaceholder: displayText.includes('□'),
       variants
-      // search 已棄用：如有需要可在後續遷移時重新生成
     }
 
-    // 構建方言
     const dialect = {
       name: data.dialect?.name || data.region || 'hongkong',
       regionCode: data.dialect?.regionCode
     }
 
-    // 方案 A：貢獻者僅能在其方言權限內建立詞條
-    const auth = event.context.auth
     if (!canContributeToDialect(auth, dialect.name)) {
       throw createError({
         statusCode: 403,
@@ -212,13 +203,11 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 構建 senses
     const senses = data.senses?.map(normalizeSense) || [normalizeSense({
       definition: data.definition || '',
       examples: data.examples || []
     })]
 
-    // 構建 theme
     const theme = {
       level1: data.theme?.level1,
       level2: data.theme?.level2,
@@ -228,7 +217,6 @@ export default defineEventHandler(async (event) => {
       level3Id: data.theme?.level3Id || data.themeIdL3
     }
 
-    // 構建 meta
     const meta = {
       register: data.meta?.register,
       usage: convertToHongKongTraditional(data.meta?.usage || data.usageNotes || ''),
@@ -237,24 +225,24 @@ export default defineEventHandler(async (event) => {
       pos: data.meta?.pos
     }
 
-    // 構建 phonetic
     const phonetic = data.phonetic || {
       jyutping: data.phoneticNotation ? [data.phoneticNotation] : []
     }
 
-    // 決定本詞條所屬的 lexemeId（若前端已有，沿用；否則新建一個）
     const lexemeId = data.lexemeId || nanoid(10)
     if (data.lexemeId) assertNotFaanJyutLexeme(await Lexeme.findOne({ id: lexemeId }).select('meta.sourceBook').lean())
 
     const requestedStatus = data.status || 'draft'
-    if (!isReviewerOrAdmin && (requestedStatus === 'approved' || requestedStatus === 'rejected')) {
+    if (
+      (requestedStatus === 'approved' || requestedStatus === 'rejected')
+      && !canReviewDialect(auth, dialect.name)
+    ) {
       throw createError({
         statusCode: 403,
         message: '無權直接建立已審核詞條'
       })
     }
 
-    // 創建詞條
     const entryData: any = {
       id: nanoid(12),
       lexemeId,
@@ -275,14 +263,15 @@ export default defineEventHandler(async (event) => {
       entryData.reviewedAt = new Date()
     }
 
-    // 詞素／單音節來源（僅屬於本方言點詞條）
     if (data.morphemeRefs && Array.isArray(data.morphemeRefs)) {
       entryData.morphemeRefs = data.morphemeRefs
     }
 
     const entry = await Entry.create(entryData)
 
-    // 創建編輯歷史
+    // 確保每個 lexemeId 在 lexemes 集合均具備一致的父實體
+    await Lexeme.updateOne({ id: lexemeId }, { $setOnInsert: { id: lexemeId } }, { upsert: true })
+
     await EditHistory.create({
       entryId: entry._id.toString(),
       userId,
@@ -292,14 +281,14 @@ export default defineEventHandler(async (event) => {
       action: 'create'
     })
 
-    // 服務端 auto-match：將 clientEntryKey 關聯的 pending 建議綁定 entryId 並比對
+    // 服務端 auto-match：嚴格限定 suggestedTo === userId，防止跨用戶篡改 AI 建議
     if (data.clientEntryKey) {
       const pendingSuggestions = await AISuggestion.find({
         userAction: 'pending',
+        suggestedTo: userId,
         clientEntryKey: data.clientEntryKey
       })
       for (const s of pendingSuggestions) {
-        // 綁定真正的 entryId（應用層 nanoid，與 [id].put.ts resolvePendingAISuggestions 一致）
         s.entryId = entry.id
         let currentValue: unknown = undefined
         let suggestedValue: unknown = undefined

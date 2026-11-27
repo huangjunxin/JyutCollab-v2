@@ -4,6 +4,7 @@
  */
 import { Entry } from '../../../utils/Entry'
 import { connectDB } from '../../../utils/db'
+import { getReviewableDialects } from '../../../utils/auth'
 
 interface UrgencyBucket {
   range: string
@@ -25,7 +26,8 @@ export default defineEventHandler(async (event) => {
   }
 
   const user = event.context.auth
-  if (user.role !== 'reviewer' && user.role !== 'admin') {
+  const reviewScope = getReviewableDialects(user)
+  if (reviewScope !== 'all' && reviewScope.length === 0) {
     throw createError({
       statusCode: 403,
       message: '無權訪問審核統計'
@@ -37,28 +39,79 @@ export default defineEventHandler(async (event) => {
   try {
     await connectDB()
 
-    // 基礎統計
-    const [pending, reviewedByMe] = await Promise.all([
-      Entry.countDocuments({ status: 'pending_review' }),
-      Entry.countDocuments({ reviewedBy: userId })
-    ])
+    const scopeMatch: Record<string, unknown> = { sourceBook: { $ne: 'faanjyut' } }
+    if (reviewScope !== 'all') {
+      scopeMatch['dialect.name'] = { $in: reviewScope }
+    }
+    const pendingMatch = { ...scopeMatch, status: 'pending_review' }
 
-    // 緊急度分桶（根據創建時間）
     const now = new Date()
     const oneDayAgo = new Date(now.getTime() - 24 * 60 * 60 * 1000)
     const threeDaysAgo = new Date(now.getTime() - 3 * 24 * 60 * 60 * 1000)
     const sevenDaysAgo = new Date(now.getTime() - 7 * 24 * 60 * 60 * 1000)
 
+    const today = new Date()
+    today.setHours(0, 0, 0, 0)
+    const weekAgo = new Date(today)
+    weekAgo.setDate(weekAgo.getDate() - 7)
+
     const [
+      pending,
+      reviewedByMe,
       within24h,
       within3Days,
       within7Days,
-      over7Days
+      over7Days,
+      dialectAggregation,
+      dialectTotals,
+      perfAgg,
+      todayReviewed,
+      thisWeekReviewed
     ] = await Promise.all([
-      Entry.countDocuments({ status: 'pending_review', createdAt: { $gte: oneDayAgo } }),
-      Entry.countDocuments({ status: 'pending_review', createdAt: { $gte: threeDaysAgo, $lt: oneDayAgo } }),
-      Entry.countDocuments({ status: 'pending_review', createdAt: { $gte: sevenDaysAgo, $lt: threeDaysAgo } }),
-      Entry.countDocuments({ status: 'pending_review', createdAt: { $lt: sevenDaysAgo } })
+      Entry.countDocuments(pendingMatch),
+      Entry.countDocuments({ reviewedBy: userId }),
+      Entry.countDocuments({ ...pendingMatch, createdAt: { $gte: oneDayAgo } }),
+      Entry.countDocuments({ ...pendingMatch, createdAt: { $gte: threeDaysAgo, $lt: oneDayAgo } }),
+      Entry.countDocuments({ ...pendingMatch, createdAt: { $gte: sevenDaysAgo, $lt: threeDaysAgo } }),
+      Entry.countDocuments({ ...pendingMatch, createdAt: { $lt: sevenDaysAgo } }),
+      Entry.aggregate([
+        { $match: pendingMatch },
+        { $group: { _id: '$dialect.name', pending: { $sum: 1 } } },
+        { $sort: { pending: -1 } },
+        { $limit: 10 }
+      ]),
+      Entry.aggregate([
+        { $match: scopeMatch },
+        { $group: { _id: '$dialect.name', total: { $sum: 1 } } }
+      ]),
+      // 在資料庫端直接聚合平均審核時長與通過率，避免將全部已審核詞條載入記憶體
+      Entry.aggregate([
+        {
+          $match: {
+            reviewedBy: userId,
+            reviewedAt: { $type: 'date' },
+            createdAt: { $type: 'date' }
+          }
+        },
+        {
+          $group: {
+            _id: null,
+            avgHours: {
+              $avg: {
+                $divide: [{ $subtract: ['$reviewedAt', '$createdAt'] }, 3600000]
+              }
+            },
+            approvedCount: {
+              $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] }
+            },
+            rejectedCount: {
+              $sum: { $cond: [{ $eq: ['$status', 'rejected'] }, 1, 0] }
+            }
+          }
+        }
+      ]),
+      Entry.countDocuments({ reviewedBy: userId, reviewedAt: { $gte: today } }),
+      Entry.countDocuments({ reviewedBy: userId, reviewedAt: { $gte: weekAgo } })
     ])
 
     const urgencyBuckets: UrgencyBucket[] = [
@@ -68,95 +121,36 @@ export default defineEventHandler(async (event) => {
       { range: '7天以上', count: over7Days }
     ]
 
-    // 按方言統計待審核
-    const dialectAggregation = await Entry.aggregate([
-      { $match: { status: 'pending_review' } },
-      { $group: {
-        _id: '$dialect.name',
-        pending: { $sum: 1 }
-      }},
-      { $sort: { pending: -1 } },
-      { $limit: 10 }
-    ])
-
-    // 獲取每個方言的總數
-    const dialectTotals = await Entry.aggregate([
-      { $group: {
-        _id: '$dialect.name',
-        total: { $sum: 1 }
-      }}
-    ])
-
-    const dialectTotalMap = new Map(dialectTotals.map(d => [d._id, d.total]))
-
-    const byDialect: DialectPending[] = dialectAggregation.map(d => ({
+    const dialectTotalMap = new Map(dialectTotals.map((d: any) => [d._id, d.total]))
+    const byDialect: DialectPending[] = dialectAggregation.map((d: any) => ({
       dialect: d._id || '未知',
       pending: d.pending,
       total: dialectTotalMap.get(d._id) || 0
     }))
 
-    // 我的審核效率統計
-    const myReviewedEntries = await Entry.find({
-      reviewedBy: userId,
-      reviewedAt: { $exists: true },
-      createdAt: { $exists: true }
-    }).select('createdAt reviewedAt status').lean()
-
-    // 計算平均審核時間
-    let totalReviewTime = 0
-    let approvedCount = 0
-    let rejectedCount = 0
-
-    myReviewedEntries.forEach(entry => {
-      if (entry.reviewedAt && entry.createdAt) {
-        const diffMs = new Date(entry.reviewedAt).getTime() - new Date(entry.createdAt).getTime()
-        totalReviewTime += diffMs / (1000 * 60 * 60) // 轉換為小時
-      }
-      if (entry.status === 'approved') approvedCount++
-      if (entry.status === 'rejected') rejectedCount++
-    })
-
-    const avgReviewTime = myReviewedEntries.length > 0
-      ? totalReviewTime / myReviewedEntries.length
-      : 0
-
-    const myApprovalRate = (approvedCount + rejectedCount) > 0
-      ? approvedCount / (approvedCount + rejectedCount)
-      : 0
-
-    // 今日/本週審核數量
-    const today = new Date()
-    today.setHours(0, 0, 0, 0)
-
-    const weekAgo = new Date(today)
-    weekAgo.setDate(weekAgo.getDate() - 7)
-
-    const [todayReviewed, thisWeekReviewed] = await Promise.all([
-      Entry.countDocuments({ reviewedBy: userId, reviewedAt: { $gte: today } }),
-      Entry.countDocuments({ reviewedBy: userId, reviewedAt: { $gte: weekAgo } })
-    ])
+    const perf = perfAgg[0] || { avgHours: 0, approvedCount: 0, rejectedCount: 0 }
+    const avgReviewTime = perf.avgHours ?? 0
+    const decided = (perf.approvedCount || 0) + (perf.rejectedCount || 0)
+    const myApprovalRate = decided > 0 ? perf.approvedCount / decided : 0
 
     return {
-      // 基礎統計
       pending,
       reviewedByMe,
-      // 緊急度分桶
       urgencyBuckets,
-      // 按方言分布
       byDialect,
-      // 我的審核效率
       myPerformance: {
-        avgReviewTime: Math.round(avgReviewTime * 10) / 10, // 小時
+        avgReviewTime: Math.round(avgReviewTime * 10) / 10,
         approvalRate: Math.round(myApprovalRate * 100) / 100,
         todayReviewed,
         thisWeekReviewed
       }
     }
   } catch (error: any) {
-    console.error('[Stats Reviewer Enhanced API]', error?.message || error)
+    console.error('[Stats Reviewer Enhanced API]', error)
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '獲取審核統計失敗'
+      message: '獲取審核統計失敗'
     })
   }
 })

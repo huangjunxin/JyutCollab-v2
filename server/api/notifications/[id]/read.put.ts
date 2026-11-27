@@ -28,7 +28,7 @@ export default defineEventHandler(async (event) => {
     const notification = await Notification.findOneAndUpdate(
       { id: notificationId, userId },
       { isRead: true },
-      { new: true }
+      { returnDocument: 'after' }
     )
 
     if (!notification) {
@@ -38,7 +38,6 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 獲取剩餘未讀數量
     const unreadCount = await Notification.countDocuments({ userId, isRead: false })
 
     return {
@@ -47,10 +46,11 @@ export default defineEventHandler(async (event) => {
       unreadCount
     }
   } catch (error: any) {
-    console.error('[Notification Read API]', error?.message || error)
+    console.error('[Notification Read API]', error)
+    if (error?.statusCode) throw error
     throw createError({
-      statusCode: error.statusCode || 500,
-      message: error?.message || '標記已讀失敗'
+      statusCode: 500,
+      message: '標記已讀失敗'
     })
   }
 })

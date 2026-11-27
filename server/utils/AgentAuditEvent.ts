@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 
 export type AgentAuditEventType =
   | 'conversation_created'
+  | 'conversation_archived'
   | 'user_message'
   | 'assistant_message'
   | 'tool_call_started'
@@ -41,6 +42,7 @@ const AgentAuditEventSchema = new mongoose.Schema<IAgentAuditEvent>({
     type: String,
     enum: [
       'conversation_created',
+      'conversation_archived',
       'user_message',
       'assistant_message',
       'tool_call_started',
@@ -69,7 +71,11 @@ const AgentAuditEventSchema = new mongoose.Schema<IAgentAuditEvent>({
 
 AgentAuditEventSchema.index({ conversationId: 1, createdAt: 1 })
 AgentAuditEventSchema.index({ actorId: 1, createdAt: -1 })
+AgentAuditEventSchema.index({ actorId: 1, conversationId: 1, createdAt: -1 })
 AgentAuditEventSchema.index({ requestId: 1 })
 AgentAuditEventSchema.index({ eventType: 1, createdAt: -1 })
+AgentAuditEventSchema.index({ createdAt: 1 }, { expireAfterSeconds: 90 * 24 * 60 * 60 })
 
-export const AgentAuditEvent = mongoose.models.AgentAuditEvent || mongoose.model<IAgentAuditEvent>('AgentAuditEvent', AgentAuditEventSchema)
+export const AgentAuditEvent: mongoose.Model<IAgentAuditEvent> =
+  (mongoose.models.AgentAuditEvent as mongoose.Model<IAgentAuditEvent>)
+  || mongoose.model<IAgentAuditEvent>('AgentAuditEvent', AgentAuditEventSchema)

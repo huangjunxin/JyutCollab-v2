@@ -11,7 +11,7 @@
       <div class="relative z-10 flex flex-col justify-center items-center w-full p-12 text-[var(--jc-ink)] dark:text-gray-100">
         <!-- Logo -->
         <div class="mb-8">
-          <div class="w-24 h-24 bg-[var(--jc-accent)] flex items-center justify-center shadow-[var(--jc-shadow-hard-lg)]">
+          <div class="w-24 h-24 bg-[var(--jc-accent-surface)] flex items-center justify-center shadow-[var(--jc-shadow-hard-lg)]">
             <UIcon name="i-heroicons-book-open" class="w-12 h-12 text-white" />
           </div>
         </div>
@@ -48,7 +48,7 @@
       <div class="w-full max-w-md">
         <!-- Mobile header -->
         <div class="lg:hidden text-center mb-8">
-          <div class="inline-flex items-center justify-center w-16 h-16 bg-[var(--jc-accent)] shadow-[var(--jc-shadow-hard)] mb-4">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-[var(--jc-accent-surface)] shadow-[var(--jc-shadow-hard)] mb-4">
             <UIcon name="i-heroicons-book-open" class="w-8 h-8 text-white" />
           </div>
           <h2 class="jc-serif text-2xl font-bold text-gray-900 dark:text-white">登錄 JyutCollab</h2>
@@ -65,8 +65,9 @@
           <form @submit.prevent="handleSubmit" class="space-y-5">
             <!-- Email -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">郵箱</label>
+              <label for="login-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">郵箱</label>
               <UInput
+                id="login-email"
                 v-model="form.email"
                 type="email"
                 placeholder="請輸入郵箱"
@@ -79,8 +80,9 @@
 
             <!-- Password -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">密碼</label>
+              <label for="login-password" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">密碼</label>
               <UInput
+                id="login-password"
                 v-model="form.password"
                 type="password"
                 placeholder="請輸入密碼"
@@ -94,8 +96,8 @@
             <!-- Turnstile -->
             <TurnstileWidget
               ref="turnstileRef"
-              @token="turnstileToken = $event"
-              @error="turnstileToken = ''"
+              @token="onTurnstileToken"
+              @error="onTurnstileError"
             />
 
             <!-- Error message -->
@@ -129,7 +131,7 @@
                 <div class="w-full border-t border-gray-200 dark:border-gray-700"></div>
               </div>
               <div class="relative flex justify-center text-xs">
-                <span class="bg-white dark:bg-gray-900 px-2 text-gray-500">或</span>
+                <span class="bg-white dark:bg-[var(--jc-dark-surface)] px-2 text-gray-500 dark:text-gray-400">或</span>
               </div>
             </div>
             <UButton
@@ -161,17 +163,17 @@
 </template>
 
 <script setup lang="ts">
+import { useAuth } from '~/composables/useAuth'
+
 definePageMeta({
   middleware: ['guest'],
   layout: false
 })
 
-import { useAuth } from '~/composables/useAuth'
-
-const { login, isAuthenticated } = useAuth()
-const { openInPopup } = useUserSession()
-const router = useRouter()
+const { login } = useAuth()
+const config = useRuntimeConfig()
 const route = useRoute()
+const hasTurnstile = Boolean(config.public.turnstileSiteKey)
 
 const form = reactive({
   email: '',
@@ -184,37 +186,49 @@ const error = ref('')
 const turnstileToken = ref('')
 const turnstileRef = ref<{ reset: () => void }>()
 
-// Show error from Google OAuth failure (redirected back with ?error=)
-onMounted(() => {
-  if (route.query.error === 'google_auth_failed') {
-    error.value = 'Google 登錄失敗，請稍後重試'
+const OAUTH_ERRORS: Record<string, string> = {
+  google_auth_failed: 'Google 登錄失敗，請稍後重試',
+  google_email_exists: '此電郵已註冊密碼帳號，請先使用密碼登錄，再於個人資料頁連結 Google 帳號',
+  google_account_disabled: '此帳號已被停用，請聯絡管理員'
+}
+
+function applyOAuthError(rawError: unknown) {
+  const code = Array.isArray(rawError) ? rawError[0] : rawError
+  if (typeof code === 'string' && code) {
+    error.value = OAUTH_ERRORS[code] || OAUTH_ERRORS.google_auth_failed!
   }
+}
+
+onMounted(() => {
+  applyOAuthError(route.query.error)
 })
 
-// Redirect if already authenticated
-watchEffect(() => {
-  if (isAuthenticated.value) {
-    const redirectTo = (route.query.redirect as string) || '/entries'
-    router.push(redirectTo)
-  }
+watch(() => route.query.error, (val) => {
+  applyOAuthError(val)
 })
+
+function onTurnstileToken(token: string) {
+  turnstileToken.value = token
+}
+
+function onTurnstileError() {
+  turnstileToken.value = ''
+}
 
 function handleGoogleLogin() {
   googleLoading.value = true
   error.value = ''
-  try {
-    openInPopup('/auth/google')
-    // Popup auto-closes on success; reset loading after timeout
-    setTimeout(() => { googleLoading.value = false }, 30000)
-  } catch {
-    googleLoading.value = false
-    error.value = '無法打開 Google 登錄視窗，請檢查彈窗設定'
-  }
+  window.location.assign('/auth/google')
 }
 
 async function handleSubmit() {
   if (!form.email || !form.password) {
     error.value = '請填寫郵箱和密碼'
+    return
+  }
+
+  if (hasTurnstile && !turnstileToken.value) {
+    error.value = '請先完成人機安全驗證'
     return
   }
 

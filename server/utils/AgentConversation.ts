@@ -34,6 +34,8 @@ const AgentConversationSchema = new mongoose.Schema<IAgentConversation>({
 })
 
 AgentConversationSchema.index({ ownerId: 1, lastMessageAt: -1 })
-AgentConversationSchema.index({ ownerId: 1, archivedAt: 1 })
+AgentConversationSchema.index({ ownerId: 1, archivedAt: 1, lastMessageAt: -1 })
 
-export const AgentConversation = mongoose.models.AgentConversation || mongoose.model<IAgentConversation>('AgentConversation', AgentConversationSchema)
+export const AgentConversation: mongoose.Model<IAgentConversation> =
+  (mongoose.models.AgentConversation as mongoose.Model<IAgentConversation>)
+  || mongoose.model<IAgentConversation>('AgentConversation', AgentConversationSchema)

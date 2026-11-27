@@ -11,7 +11,7 @@
       <div class="relative z-10 flex flex-col justify-center items-center w-full p-12 text-[var(--jc-ink)] dark:text-gray-100">
         <!-- Logo -->
         <div class="mb-8">
-          <div class="w-24 h-24 bg-[var(--jc-accent)] flex items-center justify-center shadow-[var(--jc-shadow-hard-lg)]">
+          <div class="w-24 h-24 bg-[var(--jc-accent-surface)] flex items-center justify-center shadow-[var(--jc-shadow-hard-lg)]">
             <UIcon name="i-heroicons-user-plus" class="w-12 h-12 text-white" />
           </div>
         </div>
@@ -48,7 +48,7 @@
       <div class="w-full max-w-md">
         <!-- Mobile header -->
         <div class="lg:hidden text-center mb-8">
-          <div class="inline-flex items-center justify-center w-16 h-16 bg-[var(--jc-accent)] shadow-[var(--jc-shadow-hard)] mb-4">
+          <div class="inline-flex items-center justify-center w-16 h-16 bg-[var(--jc-accent-surface)] shadow-[var(--jc-shadow-hard)] mb-4">
             <UIcon name="i-heroicons-book-open" class="w-8 h-8 text-white" />
           </div>
           <h2 class="jc-serif text-2xl font-bold text-gray-900 dark:text-white">註冊 JyutCollab</h2>
@@ -65,8 +65,9 @@
           <form @submit.prevent="handleSubmit" class="space-y-5">
             <!-- Username -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">用戶名 <span class="text-red-500">*</span></label>
+              <label for="register-username" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">用戶名 <span class="text-red-500">*</span></label>
               <UInput
+                id="register-username"
                 v-model="form.username"
                 placeholder="請輸入用戶名（2–50 個字符）"
                 maxlength="50"
@@ -78,8 +79,9 @@
 
             <!-- Email -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">郵箱 <span class="text-red-500">*</span></label>
+              <label for="register-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">郵箱 <span class="text-red-500">*</span></label>
               <UInput
+                id="register-email"
                 v-model="form.email"
                 type="email"
                 placeholder="請輸入郵箱"
@@ -92,25 +94,30 @@
 
             <!-- Password -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">密碼 <span class="text-red-500">*</span></label>
+              <label for="register-password" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">密碼 <span class="text-red-500">*</span></label>
               <UInput
+                id="register-password"
                 v-model="form.password"
                 type="password"
-                placeholder="請輸入密碼（6–128 位）"
+                placeholder="請輸入密碼（8–128 位，須含字母及數字）"
                 maxlength="128"
                 size="lg"
                 icon="i-heroicons-lock-closed"
                 class="w-full"
               />
+              <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                密碼須至少 8 個字符，並包含至少一個字母與一個數字
+              </p>
             </div>
 
             <!-- Display name (optional) -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label for="register-display-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 顯示名稱
                 <span class="text-gray-400 font-normal">(可選)</span>
               </label>
               <UInput
+                id="register-display-name"
                 v-model="form.displayName"
                 placeholder="可選，最多 100 個字符"
                 maxlength="100"
@@ -122,12 +129,13 @@
 
             <!-- Dialect selection (required, multiple) -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label for="register-dialects" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 您要貢獻的方言點
                 <span class="text-red-500">*</span>
                 <span class="text-gray-400 font-normal">（可多選）</span>
               </label>
               <USelect
+                id="register-dialects"
                 v-model="form.dialects"
                 multiple
                 :items="dialectOptions"
@@ -143,11 +151,12 @@
 
             <!-- Native dialect (optional) -->
             <div>
-              <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+              <label for="register-native-dialect" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
                 母語方言
                 <span class="text-gray-400 font-normal">(可選)</span>
               </label>
               <USelectMenu
+                id="register-native-dialect"
                 v-model="formNativeDialectModel"
                 :items="DIALECT_OPTIONS_OPTIONAL_FOR_COMBO"
                 value-key="value"
@@ -160,8 +169,8 @@
             <!-- Turnstile -->
             <TurnstileWidget
               ref="turnstileRef"
-              @token="turnstileToken = $event"
-              @error="turnstileToken = ''"
+              @token="onTurnstileToken"
+              @error="onTurnstileError"
             />
 
             <!-- Error message -->
@@ -204,17 +213,18 @@
 </template>
 
 <script setup lang="ts">
+import { useAuth, type RegisterPayload } from '~/composables/useAuth'
+import type { DialectId } from '~shared/dialects'
+import { DIALECT_OPTIONS_FOR_SELECT, DIALECT_OPTIONS_OPTIONAL_FOR_COMBO, NATIVE_DIALECT_NONE } from '~/utils/dialects'
+
 definePageMeta({
   middleware: ['guest'],
   layout: false
 })
 
-import { useAuth, type RegisterPayload } from '~/composables/useAuth'
-import type { DialectId } from '~shared/dialects'
-import { DIALECT_OPTIONS_FOR_SELECT, DIALECT_OPTIONS_OPTIONAL_FOR_COMBO, NATIVE_DIALECT_NONE } from '~/utils/dialects'
-
-const { register, isAuthenticated } = useAuth()
-const router = useRouter()
+const { register } = useAuth()
+const config = useRuntimeConfig()
+const hasTurnstile = Boolean(config.public.turnstileSiteKey)
 
 const form = reactive({
   username: '',
@@ -241,16 +251,35 @@ const error = ref('')
 const turnstileToken = ref('')
 const turnstileRef = ref<{ reset: () => void }>()
 
-// Redirect if already authenticated
-watchEffect(() => {
-  if (isAuthenticated.value) {
-    router.push('/entries')
-  }
-})
+function onTurnstileToken(token: string) {
+  turnstileToken.value = token
+}
+
+function onTurnstileError() {
+  turnstileToken.value = ''
+}
 
 async function handleSubmit() {
-  if (!form.username || !form.email || !form.password) {
+  const trimmedUsername = form.username.trim()
+  const trimmedEmail = form.email.trim()
+
+  if (!trimmedUsername || !trimmedEmail || !form.password) {
     error.value = '請填寫所有必填項'
+    return
+  }
+
+  if (trimmedUsername.length < 2) {
+    error.value = '用戶名至少 2 個字符'
+    return
+  }
+
+  if (form.password.length < 8) {
+    error.value = '密碼至少 8 個字符'
+    return
+  }
+
+  if (!/[A-Za-z]/.test(form.password) || !/[0-9]/.test(form.password)) {
+    error.value = '密碼須包含至少一個字母與一個數字'
     return
   }
 
@@ -259,8 +288,8 @@ async function handleSubmit() {
     return
   }
 
-  if (form.password.length < 6) {
-    error.value = '密碼至少6位'
+  if (hasTurnstile && !turnstileToken.value) {
+    error.value = '請先完成人機安全驗證'
     return
   }
 
@@ -268,10 +297,10 @@ async function handleSubmit() {
   error.value = ''
 
   const payload: RegisterPayload = {
-    username: form.username,
-    email: form.email,
+    username: trimmedUsername,
+    email: trimmedEmail,
     password: form.password,
-    displayName: form.displayName || undefined,
+    displayName: form.displayName.trim() || undefined,
     dialects: form.dialects,
     nativeDialect: (form.nativeDialect && form.nativeDialect !== NATIVE_DIALECT_NONE) ? form.nativeDialect : undefined,
     turnstileToken: turnstileToken.value

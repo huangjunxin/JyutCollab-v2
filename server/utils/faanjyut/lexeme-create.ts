@@ -73,6 +73,16 @@ export interface LexemeCreateTx extends CellsTx {
   createLexeme(doc: Record<string, unknown>): Promise<{ id: string }>
   /** 事務內原子遞增 lexeme_sourceKey 計數器（$inc + upsert，returnDocument after），返回遞增後序號 */
   nextSourceKeySeq(): Promise<number>
+  /** 寫入初始格變更歷史（faanjyut_cell_history） */
+  recordCellHistory(doc: {
+    lexemeId: string
+    columnId: string
+    value: string
+    previousValue: string
+    version: number
+    userId: string
+    createdAt?: Date
+  }): Promise<void>
 }
 
 /** 新建詞條批次級 DB 訪問面（事務外等值查詢） */
@@ -235,6 +245,7 @@ export async function createLexeme(
     }
 
     const entries: Array<{ dialectId: string; entryId: string }> = []
+    const now = new Date()
     for (const cell of input.initialCells) {
       const column = columnByDialect.get(cell.dialectId)!
       const raw = cell.raw.trim()
@@ -247,6 +258,15 @@ export async function createLexeme(
           baseVersion: 0,
           projectionEntryId: null,
           flags: { modifiedPendingReview: true, explicitlyAbsent: true }
+        })
+        await tx.recordCellHistory({
+          lexemeId,
+          columnId: column.id,
+          value: '_',
+          previousValue: '',
+          version: 1,
+          userId: user.id,
+          createdAt: now
         })
         continue
       }
@@ -269,6 +289,15 @@ export async function createLexeme(
         raw,
         projectionEntryId: created.id,
         flags: { modifiedPendingReview: true }
+      })
+      await tx.recordCellHistory({
+        lexemeId,
+        columnId: column.id,
+        value: raw,
+        previousValue: '',
+        version: 1,
+        userId: user.id,
+        createdAt: now
       })
       entries.push({ dialectId: cell.dialectId, entryId: created.id })
     }

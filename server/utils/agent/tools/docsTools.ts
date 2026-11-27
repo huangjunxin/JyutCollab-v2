@@ -17,8 +17,9 @@ interface DocIndex {
 let docCache: DocIndex[] | null = null
 
 function parseFrontmatter(content: string): { frontmatter: Record<string, string>, body: string } {
-  const match = content.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
-  if (!match || !match[1] || !match[2]) return { frontmatter: {}, body: content }
+  const normalized = content.replace(/\r\n?/g, '\n')
+  const match = normalized.match(/^---\n([\s\S]*?)\n---\n([\s\S]*)$/)
+  if (!match || !match[1] || !match[2]) return { frontmatter: {}, body: normalized }
   const fmBody = match[1]
   const mainBody = match[2]
   const frontmatter: Record<string, string> = {}
@@ -36,7 +37,7 @@ function loadDocIndex(): DocIndex[] {
   const docsDir = resolve(process.cwd(), 'content/docs')
   try {
     const files = readdirSync(docsDir).filter(f => f.endsWith('.md'))
-    docCache = files.map(file => {
+    const parsed = files.map(file => {
       const slug = file.replace(/\.md$/, '')
       const fullPath = resolve(docsDir, file)
       const raw = readFileSync(fullPath, 'utf-8')
@@ -60,10 +61,10 @@ function loadDocIndex(): DocIndex[] {
         fullPath
       }
     }).sort((a, b) => a.order - b.order)
-    return docCache
+    if (parsed.length > 0) docCache = parsed
+    return parsed
   } catch {
-    docCache = []
-    return docCache
+    return []
   }
 }
 

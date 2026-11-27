@@ -1,5 +1,6 @@
-import type { AsyncData, AsyncDataOptions } from '#app'
-import type { MaybeRefOrGetter } from 'vue'
+import type { AsyncData, AsyncDataOptions, NuxtError } from '#app'
+import type { KeysOf } from '#app/composables/asyncData'
+import type { MaybeRefOrGetter, Ref } from 'vue'
 
 export const CACHE_TTL = {
   stats: 5 * 60 * 1000,
@@ -12,18 +13,32 @@ export const CACHE_TTL = {
 export function useCachedAsyncData<T>(
   key: MaybeRefOrGetter<string>,
   fetcher: () => Promise<T>,
-  options: AsyncDataOptions<T> & { ttl?: number } = {}
-): AsyncData<T | undefined, T> {
+  options: Omit<AsyncDataOptions<T, T, KeysOf<T>, T>, 'getCachedData'> & { ttl?: number; default: () => T | Ref<T> }
+): AsyncData<T, NuxtError | undefined>
+export function useCachedAsyncData<T>(
+  key: MaybeRefOrGetter<string>,
+  fetcher: () => Promise<T>,
+  options?: Omit<AsyncDataOptions<T, T, KeysOf<T>, undefined>, 'getCachedData'> & { ttl?: number }
+): AsyncData<T | undefined, NuxtError | undefined>
+export function useCachedAsyncData<T, DefaultT = undefined>(
+  key: MaybeRefOrGetter<string>,
+  fetcher: () => Promise<T>,
+  options: Omit<AsyncDataOptions<T, T, KeysOf<T>, DefaultT>, 'getCachedData'> & { ttl?: number } = {}
+): AsyncData<T | DefaultT, NuxtError | undefined> {
   const ttl = options.ttl ?? CACHE_TTL.stats
   const nuxtApp = useNuxtApp()
   const resolvedKey = computed(() => toValue(key))
   const tsKey = computed(() => `_ts_${resolvedKey.value}`)
 
-  const result = useAsyncData<T>(resolvedKey, fetcher, {
-    ...options,
-    getCachedData: () => {
-      const timestamp = nuxtApp.payload.data[tsKey.value] as number | undefined
-      const cached = nuxtApp.payload.data[resolvedKey.value]
+  const result = useAsyncData<T, NuxtError, T, KeysOf<T>, DefaultT>(resolvedKey, fetcher, {
+    ...(options as AsyncDataOptions<T, T, KeysOf<T>, DefaultT>),
+    getCachedData: (cachedKey, currentNuxtApp, ctx) => {
+      if (ctx.cause === 'refresh:manual' || ctx.cause === 'refresh:hook') {
+        return undefined
+      }
+
+      const timestamp = currentNuxtApp.payload.data[`_ts_${cachedKey}`] as number | undefined
+      const cached = currentNuxtApp.payload.data[cachedKey]
 
       if (cached !== undefined && timestamp && Date.now() - timestamp < ttl) {
         return cached as T
@@ -32,18 +47,19 @@ export function useCachedAsyncData<T>(
     }
   })
 
-  watch(result.data, (newData) => {
-    if (newData !== undefined && result.status.value === 'success') {
+  watch([result.data, result.status], ([newData, status]) => {
+    if (newData !== undefined && status === 'success') {
       nuxtApp.payload.data[tsKey.value] = Date.now()
     }
   }, { immediate: true })
 
-  return result
+  return result as unknown as AsyncData<T | DefaultT, NuxtError | undefined>
 }
 
 export function clearCacheByKey(keyPattern: string) {
   const nuxtApp = useNuxtApp()
 
+  clearNuxtData(key => key.includes(keyPattern))
   Object.keys(nuxtApp.payload.data).forEach(key => {
     if (key.includes(keyPattern) || key === `_ts_${keyPattern}`) {
       delete nuxtApp.payload.data[key]
@@ -53,9 +69,11 @@ export function clearCacheByKey(keyPattern: string) {
 
 export function clearAllCache() {
   const nuxtApp = useNuxtApp()
+  const isStaticDocKey = (key: string) => key.startsWith('docs-') || key.startsWith('_ts_docs-')
 
+  clearNuxtData(key => !isStaticDocKey(key))
   Object.keys(nuxtApp.payload.data).forEach(key => {
-    if (key.startsWith('_ts_')) {
+    if (!isStaticDocKey(key)) {
       delete nuxtApp.payload.data[key]
     }
   })

@@ -19,6 +19,23 @@ import { buildSearchRegex } from '../../utils/faanjyut/search'
  * 全集 − 有值集合，故返回有值集合供 $nin）。0 列時無格可匹配 → match=[]（與原內存 filter
  * 空列全 false 行為一致）。
  */
+const MAX_DISTINCT_RESULTS = 20000
+
+async function aggregateDistinctIds(
+  model: { aggregate: (pipeline: any[]) => Promise<Array<{ _id: unknown }>> },
+  match: Record<string, unknown>,
+  field: string
+): Promise<string[]> {
+  const rows = await model.aggregate([
+    { $match: match },
+    { $group: { _id: `$${field}` } },
+    { $limit: MAX_DISTINCT_RESULTS }
+  ])
+  return rows
+    .map((row) => row._id)
+    .filter((id): id is string => typeof id === 'string' && id.length > 0)
+}
+
 export async function cellFilterLexemeSelector(
   cellFilter: MatrixCellStateName,
   selectedColumns: MatrixSelectedColumn[]
@@ -28,31 +45,61 @@ export async function cellFilterLexemeSelector(
   const colFilter = { columnId: { $in: columnIds } }
 
   if (cellFilter === 'absent') {
-    return { match: await FaanJyutCellState.distinct('lexemeId', { ...colFilter, 'status.flags.explicitlyAbsent': true }), exclude: null }
+    return {
+      match: await aggregateDistinctIds(
+        FaanJyutCellState,
+        {
+          ...colFilter,
+          'status.flags.restoredNull': { $ne: true },
+          'status.flags.explicitlyAbsent': true
+        },
+        'lexemeId'
+      ),
+      exclude: null
+    }
   }
   if (cellFilter === 'cleared') {
-    return { match: await FaanJyutCellState.distinct('lexemeId', { ...colFilter, 'status.flags.explicitlyCleared': true }), exclude: null }
+    return {
+      match: await aggregateDistinctIds(
+        FaanJyutCellState,
+        {
+          ...colFilter,
+          'status.flags.restoredNull': { $ne: true },
+          'status.flags.explicitlyAbsent': { $ne: true },
+          'status.flags.explicitlyCleared': true
+        },
+        'lexemeId'
+      ),
+      exclude: null
+    }
   }
 
-  // normal / null：有值集合 = cell raw 非空（非 absent/cleared）∪ hasOldNote 格 ∪ domestic entry 有值
-  // fromEntries 須按選中列的方言過濾，否則非選中方言有值的詞條會污染 null 篩選（BUG #2 修復）
   const domesticDialectIds = selectedColumns
     .filter((c) => c.sourceRole === 'domestic' && c.dialectId)
     .map((c) => c.dialectId!)
 
   const [fromCells, fromEntries] = await Promise.all([
-    FaanJyutCellState.distinct('lexemeId', {
-      ...colFilter,
-      'status.flags.explicitlyAbsent': { $ne: true },
-      'status.flags.explicitlyCleared': { $ne: true },
-      $or: [{ raw: { $exists: true, $ne: '' } }, { 'status.flags.hasOldNote': true }]
-    }),
+    aggregateDistinctIds(
+      FaanJyutCellState,
+      {
+        ...colFilter,
+        'status.flags.restoredNull': { $ne: true },
+        'status.flags.explicitlyAbsent': { $ne: true },
+        'status.flags.explicitlyCleared': { $ne: true },
+        $or: [{ raw: { $exists: true, $ne: '' } }, { 'status.flags.hasOldNote': true }]
+      },
+      'lexemeId'
+    ),
     domesticDialectIds.length > 0
-      ? Entry.distinct('lexemeId', {
-          sourceBook: FAANJYUT_SOURCE_BOOK,
-          'dialect.name': { $in: domesticDialectIds },
-          'phonetic.original': { $exists: true, $ne: '' }
-        })
+      ? aggregateDistinctIds(
+          Entry,
+          {
+            sourceBook: FAANJYUT_SOURCE_BOOK,
+            'dialect.name': { $in: domesticDialectIds },
+            'phonetic.original': { $exists: true, $ne: '' }
+          },
+          'lexemeId'
+        )
       : Promise.resolve([] as string[])
   ])
   const hasValue = [...new Set([...fromCells, ...fromEntries])]
@@ -77,34 +124,47 @@ const QuerySchema = z.object({
 export async function searchLexemeIds(q: string): Promise<string[]> {
   const regex = buildSearchRegex(q)
   const [lexemeIds, entryLexemeIds, cellLexemeIds] = await Promise.all([
-    Lexeme.distinct('id', {
-      'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
-      $or: [
-        { id: { $regex: regex } },
-        { 'meta.sourceKey': { $regex: regex } },
-        { 'meta.compositePronunciation.display': { $regex: regex } },
-        { 'meta.compositePronunciation.raw': { $regex: regex } },
-        { 'meta.representativeChar.display': { $regex: regex } },
-        { 'meta.representativeChar.raw': { $regex: regex } },
-        { 'meta.commonCharCandidates': { $regex: regex } },
-        { 'meta.definitionRaw': { $regex: regex } }
-      ]
-    }),
-    Entry.distinct('lexemeId', {
-      sourceBook: FAANJYUT_SOURCE_BOOK,
-      $or: [
-        { 'headword.display': { $regex: regex } },
-        { 'phonetic.original': { $regex: regex } }
-      ]
-    }),
-    FaanJyutCellState.distinct('lexemeId', {
-      raw: { $regex: regex },
-      'status.flags.explicitlyAbsent': { $ne: true },
-      'status.flags.explicitlyCleared': { $ne: true }
-    })
+    aggregateDistinctIds(
+      Lexeme,
+      {
+        'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+        'status.publicationStatus': { $ne: 'archived' },
+        $or: [
+          { id: { $regex: regex } },
+          { 'meta.sourceKey': { $regex: regex } },
+          { 'meta.compositePronunciation.display': { $regex: regex } },
+          { 'meta.compositePronunciation.raw': { $regex: regex } },
+          { 'meta.representativeChar.display': { $regex: regex } },
+          { 'meta.representativeChar.raw': { $regex: regex } },
+          { 'meta.commonCharCandidates': { $regex: regex } },
+          { 'meta.definitionRaw': { $regex: regex } }
+        ]
+      },
+      'id'
+    ),
+    aggregateDistinctIds(
+      Entry,
+      {
+        sourceBook: FAANJYUT_SOURCE_BOOK,
+        $or: [
+          { 'headword.display': { $regex: regex } },
+          { 'phonetic.original': { $regex: regex } }
+        ]
+      },
+      'lexemeId'
+    ),
+    aggregateDistinctIds(
+      FaanJyutCellState,
+      {
+        raw: { $regex: regex },
+        'status.flags.restoredNull': { $ne: true },
+        'status.flags.explicitlyAbsent': { $ne: true },
+        'status.flags.explicitlyCleared': { $ne: true }
+      },
+      'lexemeId'
+    )
   ])
   return [...new Set([...lexemeIds, ...entryLexemeIds, ...cellLexemeIds])]
-    .filter((id): id is string => typeof id === 'string')
 }
 
 export default defineEventHandler(async (event) => {
@@ -152,7 +212,10 @@ export default defineEventHandler(async (event) => {
   // ② Lexeme 分頁（按 meta.matrixOrder 升序）
   // 審計 M25：cellFilter 下沉 DB 層——total/分頁按「滿足狀態篩選的詞條」計算，
   // 不再先取全量頁內 50 行再內存過濾（原實現翻頁大部分頁為空）。
-  const lexemeFilter: Record<string, unknown> = { 'meta.sourceBook': FAANJYUT_SOURCE_BOOK }
+  const lexemeFilter: Record<string, unknown> = {
+    'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+    'status.publicationStatus': { $ne: 'archived' }
+  }
   const lexemeIdConditions: Array<Record<string, unknown>> = []
   const [matchedSearchIds, cellSelector] = await Promise.all([
     q ? searchLexemeIds(q) : Promise.resolve(null),

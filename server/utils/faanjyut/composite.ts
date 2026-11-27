@@ -18,7 +18,7 @@ export const COMPOSITE_SUBSTITUTIONS: ReadonlyArray<readonly [string, string]> =
   ['ngi', 'ji'], ['jiung', 'jung'],
   ['eo', 'a'], ['ooi', 'ui'], ['eoi', 'ui'], ['yk', 'ik'], ['yng', 'ing'],
   ['ae', 'aa'], ['om', 'am'], ['op', 'ap'], ['aw', 'o'],
-  ['?', ''], ['!', '']
+  ['?', ''], ['!', ''], ['？', ''], ['！', '']
 ]
 
 /** 綜合音原文 → 檢索音（display）：順序替換 → `/` 分段去重（保留首現） */
@@ -30,11 +30,11 @@ export function compositeDisplayFromRaw(raw: string): string {
   return [...new Set(result.split('/'))].join('/')
 }
 
-/** 標記解析（與 ETL PanJ2MongoDB.py:502-505 一致：`?`/`？` → hasQuestion，`!` → hasBang） */
+/** 標記解析：`?`/`？` → hasQuestion，`!`/`！` → hasBang */
 export function compositeMarkersFromRaw(raw: string): { hasQuestion: boolean; hasBang: boolean } {
   return {
     hasQuestion: raw.includes('?') || raw.includes('？'),
-    hasBang: raw.includes('!')
+    hasBang: raw.includes('!') || raw.includes('！')
   }
 }
 

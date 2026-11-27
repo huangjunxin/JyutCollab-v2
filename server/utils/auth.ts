@@ -1,6 +1,7 @@
 import bcrypt from 'bcrypt'
-import * as jose from 'jose'
 import type { AuthUser, RegisterData } from './types'
+import { User, type IUser } from './User'
+import { connectDB } from './db'
 
 const SALT_ROUNDS = 12
 
@@ -18,79 +19,36 @@ async function bcryptVerify(password: string, hash: string): Promise<boolean> {
   return bcrypt.compare(password, hash)
 }
 
-// JWT utilities using jose
-export async function generateToken(userId: string): Promise<string> {
-  const config = useRuntimeConfig()
-  
-  if (!config.jwtSecret) {
-    throw new Error('JWT_SECRET 環境變量未設定，生產環境必須配置')
-  }
-  
-  const secret = new TextEncoder().encode(config.jwtSecret)
-
-  return await new jose.SignJWT({ userId, type: 'access' })
-    .setProtectedHeader({ alg: 'HS256' })
-    .setIssuedAt()
-    .setExpirationTime('7d')
-    .sign(secret)
-}
-
-export async function verifyToken(token: string): Promise<{ userId: string } | null> {
-  try {
-    const config = useRuntimeConfig()
-    
-    if (!config.jwtSecret) {
-      console.error('JWT_SECRET 環境變量未設定')
-      return null
-    }
-    
-    const secret = new TextEncoder().encode(config.jwtSecret)
-
-    const { payload } = await jose.jwtVerify(token, secret)
-
-    if (payload.type === 'access' && typeof payload.userId === 'string') {
-      return { userId: payload.userId }
-    }
-    return null
-  } catch {
-    return null
-  }
-}
-
 // User registration
 export async function registerUser(data: RegisterData): Promise<{ user?: AuthUser; error?: string }> {
   try {
     await connectDB()
 
-    // Check if user already exists
+    const normalizedEmail = data.email.toLowerCase()
     const existingUser = await User.findOne({
-      $or: [{ email: data.email.toLowerCase() }, { username: data.username }]
-    })
+      $or: [{ email: normalizedEmail }, { username: data.username }]
+    }).select('_id').lean()
 
     if (existingUser) {
-      if (existingUser.email === data.email.toLowerCase()) {
-        if (existingUser.googleId) {
-          return { error: '此郵箱已通過 Google 登錄，請使用 Google 登錄' }
-        }
-        return { error: '郵箱已被註冊' }
-      }
-      return { error: '用户名已存在' }
+      return { error: '郵箱或用戶名已被使用，請直接登錄或更換資料' }
     }
 
     const passwordHash = await bcryptHash(data.password)
 
-    // 根據用户選擇的方言自動分配貢獻者權限
-    const dialects = data.dialects && data.dialects.length > 0
+    // 根據用戶選擇的方言自動分配貢獻者權限（去重）
+    const rawDialects = data.dialects && data.dialects.length > 0
       ? data.dialects
       : (data.dialect ? [data.dialect] : [])
+    const dialects = [...new Set(rawDialects)]
     const dialectPermissions = dialects.map(name => ({
       dialectName: name,
       role: 'contributor' as const
     }))
 
-    // Create user
     const newUser = await User.create({
-      email: data.email.toLowerCase(),
+      email: normalizedEmail,
+      emailVerified: false,
+      initialSetupCompleted: true,
       username: data.username,
       passwordHash,
       displayName: data.displayName || data.username,
@@ -106,7 +64,10 @@ export async function registerUser(data: RegisterData): Promise<{ user?: AuthUse
     return {
       user: toAuthUser(newUser)
     }
-  } catch (err) {
+  } catch (err: any) {
+    if (err?.code === 11000) {
+      return { error: '郵箱或用戶名已被使用，請直接登錄或更換資料' }
+    }
     console.error('Registration error:', err)
     return { error: '註冊失敗，請稍後重試' }
   }
@@ -117,25 +78,21 @@ export async function loginUser(data: LoginData): Promise<{ user?: AuthUser; err
   try {
     await connectDB()
 
-    // Find user
     const user = await User.findOne({
-      email: data.email.toLowerCase(),
-      isActive: true
+      email: data.email.toLowerCase()
     })
 
-    if (!user) {
+    if (!user || !user.passwordHash) {
       return { error: '郵箱或密碼錯誤' }
     }
 
-    // OAuth-only users have no password
-    if (!user.passwordHash) {
-      return { error: '此帳號使用 Google 登錄，請點擊「使用 Google 登錄」按鈕' }
-    }
-
-    // Verify password
     const isValid = await bcryptVerify(data.password, user.passwordHash)
     if (!isValid) {
       return { error: '郵箱或密碼錯誤' }
+    }
+
+    if (!user.isActive) {
+      return { error: '此帳號已被停用，請聯絡管理員' }
     }
 
     return {
@@ -162,28 +119,51 @@ export interface GoogleUserInfo {
 }
 
 /**
- * Google OAuth login — 3-way match:
- * 1. googleId match → direct login
- * 2. email match → auto-merge (补上 googleId), login
- * 3. no match → create new user, login
+ * Google OAuth login:
+ * 1. googleId match → verify isActive, direct login
+ * 2. email match → only auto-merge if existing account emailVerified === true and has no googleId;
+ *    otherwise reject pre-hijack merge and ask user to log in and link manually in profile
+ * 3. no match → create new user with emailVerified=true and initialSetupCompleted=false
  */
-export async function googleLoginUser(googleUser: GoogleUserInfo): Promise<{ user?: AuthUser; error?: string; merged?: boolean; isNew?: boolean }> {
+export async function googleLoginUser(googleUser: GoogleUserInfo): Promise<{
+  user?: AuthUser
+  error?: string
+  errorCode?: 'google_auth_failed' | 'google_account_disabled' | 'google_email_exists'
+  merged?: boolean
+  isNew?: boolean
+}> {
   try {
     await connectDB()
 
     if (!googleUser.email_verified) {
-      return { error: 'Google 帳號郵箱未驗證，請先驗證郵箱' }
+      return { error: 'Google 帳號郵箱未驗證，請先驗證郵箱', errorCode: 'google_auth_failed' }
     }
 
-    // 1. Find by googleId
-    let dbUser = await User.findOne({ googleId: googleUser.sub, isActive: true })
+    const normalizedEmail = googleUser.email.toLowerCase()
+
+    // 1. Find by googleId (do not filter isActive so disabled users get a clear error instead of E11000 loop)
+    let dbUser = await User.findOne({ googleId: googleUser.sub })
     if (dbUser) {
+      if (!dbUser.isActive) {
+        return { error: '此帳號已被停用，請聯絡管理員', errorCode: 'google_account_disabled' }
+      }
       return { user: toAuthUser(dbUser) }
     }
 
-    // 2. Find by email → auto-merge (email_verified checked above)
-    dbUser = await User.findOne({ email: googleUser.email.toLowerCase(), isActive: true })
+    // 2. Find by email — block auto-merge of unverified email accounts (prevents pre-hijacking ATO)
+    dbUser = await User.findOne({ email: normalizedEmail })
     if (dbUser) {
+      if (!dbUser.isActive) {
+        return { error: '此帳號已被停用，請聯絡管理員', errorCode: 'google_account_disabled' }
+      }
+
+      if (dbUser.emailVerified !== true || dbUser.googleId) {
+        return {
+          error: '此郵箱已註冊帳號，請先使用密碼登錄並在個人資料頁手動連結 Google 帳號',
+          errorCode: 'google_email_exists'
+        }
+      }
+
       try {
         dbUser.googleId = googleUser.sub
         if (!dbUser.avatarUrl && googleUser.picture) {
@@ -193,21 +173,27 @@ export async function googleLoginUser(googleUser: GoogleUserInfo): Promise<{ use
         return { user: toAuthUser(dbUser), merged: true }
       } catch (mergeErr: any) {
         if (mergeErr?.code === 11000) {
-          // Concurrent login race — another request already set googleId; re-fetch and log in
-          const reloaded = await User.findOne({ googleId: googleUser.sub, isActive: true })
-          if (reloaded) return { user: toAuthUser(reloaded), merged: true }
+          const reloaded = await User.findOne({ googleId: googleUser.sub })
+          if (reloaded) {
+            if (!reloaded.isActive) {
+              return { error: '此帳號已被停用，請聯絡管理員', errorCode: 'google_account_disabled' }
+            }
+            return { user: toAuthUser(reloaded), merged: true }
+          }
         }
         throw mergeErr
       }
     }
 
-    // 3. Create new user — retry on duplicate key (concurrent signup race)
-    const baseName = googleUser.name || googleUser.email.split('@')[0]
+    // 3. Create new user — retry on username collision
+    const baseName = googleUser.name || normalizedEmail.split('@')[0] || 'user'
     for (let attempt = 0; attempt < 3; attempt++) {
       try {
         const username = await generateUniqueUsername(baseName, attempt > 0)
         const newUser = await User.create({
-          email: googleUser.email.toLowerCase(),
+          email: normalizedEmail,
+          emailVerified: true,
+          initialSetupCompleted: false,
           username,
           googleId: googleUser.sub,
           displayName: googleUser.name || username,
@@ -225,42 +211,38 @@ export async function googleLoginUser(googleUser: GoogleUserInfo): Promise<{ use
       }
     }
 
-    // Unreachable — fallback to outer catch
     throw new Error('Failed to create user after retries')
   } catch (err) {
     console.error('Google login error:', err)
-    return { error: 'Google 登錄失敗，請稍後重試' }
+    return { error: 'Google 登錄失敗，請稍後重試', errorCode: 'google_auth_failed' }
   }
 }
 
 /** Generate a unique username from a base name — appends random suffix on collision */
 async function generateUniqueUsername(base: string, forceRandom = false): Promise<string> {
-  // Sanitize: replace non-alphanumeric with underscore, trim
   const sanitized = base.replace(/[^a-zA-Z0-9\u4e00-\u9fff\u3400-\u4dbf_-]/g, '_').replace(/_{2,}/g, '_').replace(/^_|_$/g, '').slice(0, 30) || 'user'
 
-  const existing = await User.findOne({ username: sanitized })
+  const existing = await User.findOne({ username: sanitized }).select('_id').lean()
   if (!forceRandom && !existing) return sanitized
 
-  // Append random 4-digit suffix
   for (let i = 0; i < 5; i++) {
     const suffix = Math.floor(1000 + Math.random() * 9000).toString()
     const candidate = `${sanitized.slice(0, 26)}_${suffix}`
-    const dup = await User.findOne({ username: candidate })
+    const dup = await User.findOne({ username: candidate }).select('_id').lean()
     if (!dup) return candidate
   }
 
-  // Fallback with timestamp
   return `${sanitized.slice(0, 20)}_${Date.now().toString(36)}`
 }
 
 /**
- * Link a Google account to an existing user (for profile page "Link Google" flow).
- * Rejects if the Google account is already linked to a different user.
+ * Link a Google account to an active existing user (profile page "Link Google" flow).
+ * Rejects inactive accounts, already-linked different Google accounts, or Google IDs bound to other users.
  */
 export async function linkGoogleToUser(
   userId: string,
   googleUser: GoogleUserInfo
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; user?: AuthUser; error?: string }> {
   try {
     await connectDB()
 
@@ -268,25 +250,33 @@ export async function linkGoogleToUser(
       return { success: false, error: 'Google 帳號郵箱未驗證，請先驗證郵箱' }
     }
 
-    // Check if googleId is already linked to another user
-    const existingGoogle = await User.findOne({ googleId: googleUser.sub })
-    if (existingGoogle) {
-      if (existingGoogle._id.toString() !== userId) {
-        return { success: false, error: '此 Google 帳號已連結到另一個用戶' }
-      }
-      // Already linked to this user — nothing to do
-      return { success: true }
+    const user = await User.findOne({ _id: userId, isActive: true })
+    if (!user) return { success: false, error: '帳戶已停用或不存在' }
+
+    // 禁止靜默覆蓋既有 Google 綁定
+    if (user.googleId && user.googleId !== googleUser.sub) {
+      return { success: false, error: '此帳號已連結其他 Google 帳號，請先解除現有連結' }
     }
 
-    const user = await User.findById(userId)
-    if (!user) return { success: false, error: '用戶不存在' }
+    // 檢查 googleId 是否已被其他用戶佔用
+    const existingGoogle = await User.findOne({ googleId: googleUser.sub }).select('_id').lean()
+    if (existingGoogle && existingGoogle._id.toString() !== userId) {
+      return { success: false, error: '此 Google 帳號已連結到另一個用戶' }
+    }
+
+    if (user.googleId === googleUser.sub) {
+      return { success: true, user: toAuthUser(user) }
+    }
 
     user.googleId = googleUser.sub
+    if (user.email.toLowerCase() === googleUser.email.toLowerCase()) {
+      user.emailVerified = true
+    }
     if (!user.avatarUrl && googleUser.picture) {
       user.avatarUrl = googleUser.picture
     }
     await user.save()
-    return { success: true }
+    return { success: true, user: toAuthUser(user) }
   } catch (err) {
     console.error('Link Google error:', err)
     return { success: false, error: '連結失敗，請稍後重試' }
@@ -303,8 +293,8 @@ export async function unlinkGoogleFromUser(
   try {
     await connectDB()
 
-    const user = await User.findById(userId)
-    if (!user) return { success: false, error: '用戶不存在' }
+    const user = await User.findOne({ _id: userId, isActive: true })
+    if (!user) return { success: false, error: '帳戶已停用或不存在' }
     if (!user.googleId) return { success: false, error: '尚未連結 Google 帳號' }
     if (!user.passwordHash) {
       return { success: false, error: '無法解除連結：請先設定密碼，否則將無法登錄' }
@@ -335,8 +325,8 @@ export async function getAuthUserById(userId: string): Promise<AuthUser | null> 
   return user ? toAuthUser(user) : null
 }
 
-// Convert IUser to AuthUser
-export function toAuthUser(user: IUser): AuthUser {
+// Convert IUser (or lean user document) to AuthUser
+export function toAuthUser(user: Pick<IUser, '_id' | 'email' | 'username' | 'displayName' | 'avatarUrl' | 'role' | 'dialectPermissions'>): AuthUser {
   return {
     id: user._id.toString(),
     email: user.email,
@@ -346,7 +336,7 @@ export function toAuthUser(user: IUser): AuthUser {
     role: user.role,
     dialectPermissions: (user.dialectPermissions || []).map(p => ({
       dialectName: p.dialectName,
-      role: p.role ?? 'contributor'
+      role: p.role === 'reviewer' ? 'reviewer' : 'contributor'
     }))
   }
 }
@@ -375,7 +365,7 @@ export function hasPermission(userRole: string, requiredRole: string): boolean {
   return userLevel >= requiredLevel
 }
 
-/** 方案 A：貢獻者僅能在其方言權限內建/改詞條；審核員與管理員不校驗方言 */
+/** 貢獻者僅能在其方言權限內建/改詞條；審核員與管理員不校驗方言 */
 export function canContributeToDialect(
   auth: { role: string; dialectPermissions?: Array<{ dialectName: string }> },
   dialectName: string
@@ -383,4 +373,33 @@ export function canContributeToDialect(
   if (auth.role === 'reviewer' || auth.role === 'admin') return true
   const allowed = (auth.dialectPermissions || []).map(p => p.dialectName)
   return allowed.length > 0 && allowed.includes(dialectName)
+}
+
+/** 取得用戶可審核的方言範圍：全局 reviewer/admin 回傳 'all'，方言級審核員回傳授權方言 ID 列表 */
+export function getReviewableDialects(
+  auth: { role: string; dialectPermissions?: Array<{ dialectName: string; role?: string }> }
+): 'all' | string[] {
+  if (auth.role === 'admin' || auth.role === 'reviewer') return 'all'
+  return [...new Set(
+    (auth.dialectPermissions || [])
+      .filter(p => p.role === 'reviewer')
+      .map(p => p.dialectName)
+  )]
+}
+
+/** 檢查用戶是否具有任何審核權限（全局審核員/管理員，或至少一個方言的 reviewer 權限） */
+export function hasAnyReviewPermission(
+  auth: { role: string; dialectPermissions?: Array<{ dialectName: string; role?: string }> }
+): boolean {
+  const scope = getReviewableDialects(auth)
+  return scope === 'all' || scope.length > 0
+}
+
+/** 檢查用戶是否有權審核指定方言的詞條 */
+export function canReviewDialect(
+  auth: { role: string; dialectPermissions?: Array<{ dialectName: string; role?: string }> },
+  dialectName: string
+): boolean {
+  const scope = getReviewableDialects(auth)
+  return scope === 'all' || (Boolean(dialectName) && scope.includes(dialectName))
 }

@@ -30,6 +30,7 @@
       :status-options="statusOptions"
       :show-status-filter="false"
       :all-filter-value="ALL_FILTER_VALUE"
+      :extra-filter-count="filterAction ? 1 : 0"
       @search="handleSearch"
     >
       <template #extra-filters>
@@ -39,7 +40,7 @@
           value-key="value"
           placeholder="操作類型"
           size="sm"
-          class="w-28"
+          class="w-full sm:w-28"
         />
       </template>
     </SharedSearchFilterBar>
@@ -96,7 +97,7 @@
                 </span>
                 <UBadge
                   v-if="history.isReverted"
-                  color="gray"
+                  color="neutral"
                   variant="subtle"
                   size="xs"
                 >
@@ -113,18 +114,18 @@
 
           <!-- Right: Changed Fields + Arrow -->
           <div class="flex items-center gap-3 flex-shrink-0">
-            <div v-if="getActualChangedFields(history).length > 0" class="hidden sm:flex items-center gap-1">
+            <div v-if="getChangedFieldsFor(history.id).length > 0" class="hidden sm:flex items-center gap-1">
               <UBadge
-                v-for="field in getActualChangedFields(history).slice(0, 3)"
+                v-for="field in getChangedFieldsFor(history.id).slice(0, 3)"
                 :key="field"
-                color="gray"
+                color="neutral"
                 variant="subtle"
                 size="xs"
               >
                 {{ field }}
               </UBadge>
-              <span v-if="getActualChangedFields(history).length > 3" class="text-xs text-gray-400">
-                +{{ getActualChangedFields(history).length - 3 }}
+              <span v-if="getChangedFieldsFor(history.id).length > 3" class="text-xs text-gray-400">
+                +{{ getChangedFieldsFor(history.id).length - 3 }}
               </span>
             </div>
             <UIcon name="i-heroicons-chevron-right" class="w-5 h-5 text-gray-400" />
@@ -132,20 +133,20 @@
         </div>
 
         <!-- Mobile: Changed Fields on second line -->
-        <div v-if="getActualChangedFields(history).length > 0" class="sm:hidden mt-2 pt-2 border-t border-gray-100 dark:border-gray-700">
+        <div v-if="getChangedFieldsFor(history.id).length > 0" class="sm:hidden mt-2 pt-2 border-t border-gray-100 dark:border-gray-700">
           <span class="text-xs text-gray-500 dark:text-gray-400">修改字段: </span>
           <UBadge
-            v-for="field in getActualChangedFields(history).slice(0, 3)"
+            v-for="field in getChangedFieldsFor(history.id).slice(0, 3)"
             :key="field"
-            color="gray"
+            color="neutral"
             variant="subtle"
             size="xs"
             class="mr-1"
           >
             {{ field }}
           </UBadge>
-          <span v-if="getActualChangedFields(history).length > 3" class="text-xs text-gray-400">
-            +{{ getActualChangedFields(history).length - 3 }}
+          <span v-if="getChangedFieldsFor(history.id).length > 3" class="text-xs text-gray-400">
+            +{{ getChangedFieldsFor(history.id).length - 3 }}
           </span>
         </div>
       </UCard>
@@ -181,12 +182,13 @@
                   {{ getActionLabel(selectedHistory.action) }}
                 </UBadge>
                 <UButton
-                  color="gray"
+                  color="neutral"
                   variant="ghost"
                   icon="i-heroicons-x-mark"
                   size="sm"
+                  aria-label="關閉"
                   class="rounded-none"
-                  @click="diffModalOpen = false"
+                  @click="closeDiffModal"
                 />
               </div>
             </div>
@@ -230,20 +232,20 @@
             <div class="flex items-center gap-2 mb-3">
               <div class="inline-flex shadow-[var(--jc-shadow-hard)] border border-gray-200 dark:border-gray-700 overflow-hidden">
                 <UButton
-                  :color="diffViewMode === 'unified' ? 'primary' : 'gray'"
+                  :color="diffViewMode === 'unified' ? 'primary' : 'neutral'"
                   :variant="diffViewMode === 'unified' ? 'solid' : 'ghost'"
                   size="xs"
                   class="rounded-none [&>*]:rounded-none"
-                  @click="diffViewMode = 'unified'"
+                  @click="setDiffViewMode('unified')"
                 >
                   差異視圖
                 </UButton>
                 <UButton
-                  :color="diffViewMode === 'split' ? 'primary' : 'gray'"
+                  :color="diffViewMode === 'split' ? 'primary' : 'neutral'"
                   :variant="diffViewMode === 'split' ? 'solid' : 'ghost'"
                   size="xs"
                   class="rounded-none border-l border-gray-200 dark:border-gray-700 [&>*]:rounded-none"
-                  @click="diffViewMode = 'split'"
+                  @click="setDiffViewMode('split')"
                 >
                   對比視圖
                 </UButton>
@@ -344,7 +346,7 @@
             <div class="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2">
               <div>
                 <UButton
-                  v-if="selectedHistory && !selectedHistory.isReverted"
+                  v-if="canRevertSelectedHistory"
                   color="warning"
                   variant="soft"
                   icon="i-heroicons-arrow-uturn-left"
@@ -357,7 +359,7 @@
                   撤銷此更改
                 </UButton>
               </div>
-              <UButton color="gray" class="rounded-none [&>*]:rounded-none" @click="diffModalOpen = false">
+              <UButton color="neutral" class="rounded-none [&>*]:rounded-none" @click="closeDiffModal">
                 關閉
               </UButton>
             </div>
@@ -388,7 +390,7 @@
 
           <template #footer>
             <div class="flex flex-col sm:flex-row justify-end gap-2">
-              <UButton color="gray" variant="ghost" class="rounded-none [&>*]:rounded-none" @click="revertConfirmOpen = false">
+              <UButton color="neutral" variant="ghost" class="rounded-none [&>*]:rounded-none" @click="closeRevertConfirm">
                 取消
               </UButton>
               <UButton
@@ -409,23 +411,20 @@
 
 <script setup lang="ts">
 import type { EditHistory, PaginatedResponse } from '~/types'
+import { clearCacheByKey } from '~/composables/useDataCache'
 import { useSearchFilters } from '~/composables/useSearchFilters'
 import { useAgentActions } from '~/composables/useAgentActions'
 
 definePageMeta({
   layout: 'default',
+  middleware: ['auth'],
   name: 'histories-index'
 })
 
-useHead({
-  link: [
-    { rel: 'stylesheet', href: '/fonts/jyutcollab-headword-rare.css' }
-  ]
-})
-
 const toast = useToast()
+const route = useRoute()
 const requestFetch = useRequestFetch()
-const { user, isReviewer } = useAuth()
+const { user, isReviewer, isAdmin } = useAuth()
 
 const currentPage = ref(1)
 const filterAction = ref<string | undefined>(undefined)
@@ -445,7 +444,27 @@ const {
   fetchContributors
 } = useSearchFilters({ includeStatusFilter: false, userFilterAllLabel: '全部歷史' })
 
-const canViewAllHistories = computed(() => isReviewer.value)
+const initialEntryId = typeof route.query.entryId === 'string' ? route.query.entryId.trim() : ''
+searchQuery.value = initialEntryId
+const debouncedQuery = ref(initialEntryId)
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  const trimmed = val.trim()
+  searchDebounceTimer = setTimeout(() => {
+    currentPage.value = 1
+    debouncedQuery.value = trimmed
+  }, 300)
+})
+
+watch(
+  [filterAction, () => filters.dialect, () => filters.theme, () => filters.createdBy],
+  () => {
+    currentPage.value = 1
+  },
+  { flush: 'sync' }
+)
 
 const pagination = reactive({
   total: 0,
@@ -454,12 +473,13 @@ const pagination = reactive({
 })
 
 const cacheKey = computed(() => {
-  const q = searchQuery.value.trim() || 'all'
+  const q = debouncedQuery.value || 'all'
   const action = filterAction.value || 'all'
-  const user = filters.createdBy || 'all'
+  const createdBy = filters.createdBy || 'all'
   const dialect = filters.dialect === ALL_FILTER_VALUE ? 'all' : filters.dialect
   const theme = filters.theme === ALL_FILTER_VALUE ? 'all' : filters.theme
-  return `histories:${currentPage.value}:${q}:${action}:${user}:${dialect}:${theme}`
+  const uid = user.value?.id || 'anon'
+  return `histories:${uid}:${currentPage.value}:${q}:${action}:${createdBy}:${dialect}:${theme}`
 })
 
 const { data: historyResponse, pending: loading, error, refresh: refreshHistories } = useAsyncData<PaginatedResponse<EditHistory>>(
@@ -470,8 +490,8 @@ const { data: historyResponse, pending: loading, error, refresh: refreshHistorie
       perPage: pagination.perPage
     }
 
-    if (searchQuery.value.trim()) {
-      query.query = searchQuery.value.trim()
+    if (debouncedQuery.value) {
+      query.query = debouncedQuery.value
     }
 
     if (filterAction.value) {
@@ -490,11 +510,9 @@ const { data: historyResponse, pending: loading, error, refresh: refreshHistorie
       query.themeIdL3 = Number(filters.theme)
     }
 
-    const response = await requestFetch<PaginatedResponse<EditHistory>>('/api/histories', {
+    return await requestFetch<PaginatedResponse<EditHistory>>('/api/histories', {
       query
     })
-
-    return response
   },
   {
     watch: [cacheKey],
@@ -521,7 +539,6 @@ const reverting = ref(false)
 const revertConfirmOpen = ref(false)
 const diffViewMode = ref<'unified' | 'split'>('unified')
 
-// Diff change type
 interface DiffChange {
   path: string
   type: 'added' | 'removed' | 'modified'
@@ -529,11 +546,9 @@ interface DiffChange {
   newValue?: any
 }
 
-// Compute changes between two objects
 function computeDiff(before: any, after: any, path = ''): DiffChange[] {
   const changes: DiffChange[] = []
 
-  // Handle null/undefined cases
   if (before === null || before === undefined) {
     if (after !== null && after !== undefined) {
       changes.push({ path: path || 'root', type: 'added', newValue: after })
@@ -545,7 +560,6 @@ function computeDiff(before: any, after: any, path = ''): DiffChange[] {
     return changes
   }
 
-  // Handle primitive types
   if (typeof before !== 'object' || typeof after !== 'object') {
     if (before !== after) {
       changes.push({ path: path || 'root', type: 'modified', oldValue: before, newValue: after })
@@ -553,7 +567,6 @@ function computeDiff(before: any, after: any, path = ''): DiffChange[] {
     return changes
   }
 
-  // Handle arrays
   if (Array.isArray(before) && Array.isArray(after)) {
     const maxLen = Math.max(before.length, after.length)
     for (let i = 0; i < maxLen; i++) {
@@ -569,7 +582,6 @@ function computeDiff(before: any, after: any, path = ''): DiffChange[] {
     return changes
   }
 
-  // Handle objects
   const allKeys = new Set([...Object.keys(before), ...Object.keys(after)])
   for (const key of allKeys) {
     const keyPath = path ? `${path}.${key}` : key
@@ -585,14 +597,12 @@ function computeDiff(before: any, after: any, path = ''): DiffChange[] {
   return changes
 }
 
-// Compute diff changes for selected history
 const diffChanges = computed<DiffChange[]>(() => {
   if (!selectedHistory.value) return []
 
   const before = filterSnapshot(selectedHistory.value.beforeSnapshot)
   const after = filterSnapshot(selectedHistory.value.afterSnapshot)
 
-  // Handle create action
   if (selectedHistory.value.action === 'create') {
     return Object.entries(after).map(([key, value]) => ({
       path: key,
@@ -601,7 +611,6 @@ const diffChanges = computed<DiffChange[]>(() => {
     }))
   }
 
-  // Handle delete action
   if (selectedHistory.value.action === 'delete') {
     return Object.entries(before).map(([key, value]) => ({
       path: key,
@@ -610,27 +619,24 @@ const diffChanges = computed<DiffChange[]>(() => {
     }))
   }
 
-  // Compute diff for update actions
   return computeDiff(before, after)
 })
 
-// Extract unique top-level field names from diff changes
 function extractChangedFields(changes: DiffChange[]): string[] {
   const fields = new Set<string>()
   for (const change of changes) {
-    // Get the top-level field name (before first dot or bracket)
     const topLevelField = change.path.split(/[.\[]/)[0]
-    fields.add(topLevelField)
+    if (topLevelField) {
+      fields.add(topLevelField)
+    }
   }
   return Array.from(fields)
 }
 
-// Get actual changed fields for selected history (computed)
 const actualChangedFields = computed<string[]>(() => {
   return extractChangedFields(diffChanges.value)
 })
 
-// Get actual changed fields for any history item (for list display)
 function getActualChangedFields(history: EditHistory): string[] {
   const before = filterSnapshot(history.beforeSnapshot)
   const after = filterSnapshot(history.afterSnapshot)
@@ -656,7 +662,18 @@ function getActualChangedFields(history: EditHistory): string[] {
   return extractChangedFields(changes)
 }
 
-// Filter out internal fields from snapshot
+const changedFieldsById = computed(() => {
+  const map = new Map<string, string[]>()
+  for (const h of historyList.value) {
+    map.set(h.id, getActualChangedFields(h))
+  }
+  return map
+})
+
+function getChangedFieldsFor(historyId: string): string[] {
+  return changedFieldsById.value.get(historyId) ?? []
+}
+
 function filterSnapshot(snapshot: Record<string, unknown> | null | undefined): Record<string, unknown> {
   if (!snapshot) return {}
   return Object.fromEntries(
@@ -666,7 +683,6 @@ function filterSnapshot(snapshot: Record<string, unknown> | null | undefined): R
   )
 }
 
-// Format value for display in diff table
 function formatValue(value: any): string {
   if (value === null) return 'null'
   if (value === undefined) return 'undefined'
@@ -684,13 +700,45 @@ const actionOptions = [
   { label: '已變更狀態', value: 'status_change' }
 ]
 
+const canRevertSelectedHistory = computed(() => {
+  const h = selectedHistory.value
+  const currentUser = user.value
+  if (!h || h.isReverted || !currentUser) return false
+  if (h.entryId.startsWith('faanjyut:')) return false
+
+  const beforeSource = (h.beforeSnapshot as { sourceBook?: string } | undefined)?.sourceBook
+  const afterSource = (h.afterSnapshot as { sourceBook?: string } | undefined)?.sourceBook
+  if (beforeSource === 'faanjyut' || afterSource === 'faanjyut') return false
+
+  if (isAdmin.value) return true
+  if (isReviewer.value) return h.action !== 'delete'
+
+  if (h.userId !== currentUser.id || h.action !== 'update') return false
+  const beforeStatus = (h.beforeSnapshot as { status?: string } | undefined)?.status
+  const afterStatus = (h.afterSnapshot as { status?: string } | undefined)?.status
+  const allowedStatus = (s?: string) => !s || s === 'draft' || s === 'rejected'
+  return allowedStatus(beforeStatus) && allowedStatus(afterStatus)
+})
+
 function showDiff(history: EditHistory) {
   selectedHistory.value = history
   diffModalOpen.value = true
 }
 
+function closeDiffModal() {
+  diffModalOpen.value = false
+}
+
+function setDiffViewMode(mode: 'unified' | 'split') {
+  diffViewMode.value = mode
+}
+
 function showRevertConfirm() {
   revertConfirmOpen.value = true
+}
+
+function closeRevertConfirm() {
+  revertConfirmOpen.value = false
 }
 
 async function confirmRevert() {
@@ -713,9 +761,8 @@ async function confirmRevert() {
     selectedHistory.value = null
     clearCacheByKey('histories')
     await refreshHistories()
-  } catch (error: any) {
-    console.error('Failed to revert:', error)
-    const message = error?.data?.message || '撤銷失敗'
+  } catch (err: any) {
+    const message = err?.data?.message || err?.message || '撤銷失敗'
     toast.add({
       title: '撤銷失敗',
       description: message,
@@ -726,15 +773,22 @@ async function confirmRevert() {
   }
 }
 
-// Get display text for entry
+function resolveDisplaySnapshot(history: EditHistory): Record<string, unknown> | undefined {
+  if (history.action === 'delete') return history.beforeSnapshot
+  if (history.afterSnapshot && Object.keys(history.afterSnapshot).length > 0) {
+    return history.afterSnapshot
+  }
+  return history.beforeSnapshot
+}
+
 function getEntryDisplay(history: EditHistory): string {
-  const snapshot = history.afterSnapshot || history.beforeSnapshot
+  const snapshot = resolveDisplaySnapshot(history)
   if (snapshot) {
-    const headword = (snapshot as any).headword
+    const headword = snapshot.headword as { display?: string } | undefined
     if (headword?.display) {
       return headword.display
     }
-    const text = (snapshot as any).text
+    const text = snapshot.text as string | undefined
     if (text) {
       return text
     }
@@ -742,7 +796,6 @@ function getEntryDisplay(history: EditHistory): string {
   return `ID: ${history.entryId.slice(-8)}`
 }
 
-// Format snapshot for display
 function formatSnapshot(snapshot: Record<string, unknown> | null | undefined): string {
   const filtered = filterSnapshot(snapshot)
   if (Object.keys(filtered).length === 0) {
@@ -752,11 +805,45 @@ function formatSnapshot(snapshot: Record<string, unknown> | null | undefined): s
 }
 
 function handleSearch() {
-  clearCacheByKey('histories')
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  const trimmed = searchQuery.value.trim()
+  const willChangeKey = debouncedQuery.value !== trimmed || currentPage.value !== 1
   currentPage.value = 1
-  refreshHistories()
+  debouncedQuery.value = trimmed
+  clearCacheByKey('histories')
+  if (!willChangeKey) {
+    refreshHistories()
+  }
 }
 
+function syncEntryIdQuery(entryIdParam: unknown) {
+  const next = typeof entryIdParam === 'string' ? entryIdParam.trim() : ''
+  if (next && next !== debouncedQuery.value) {
+    searchQuery.value = next
+    debouncedQuery.value = next
+    currentPage.value = 1
+  }
+}
+
+function resetStateForUser() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  searchQuery.value = ''
+  debouncedQuery.value = ''
+  filterAction.value = undefined
+  filters.dialect = ALL_FILTER_VALUE
+  filters.theme = ALL_FILTER_VALUE
+  filters.createdBy = ''
+  currentPage.value = 1
+  diffModalOpen.value = false
+  revertConfirmOpen.value = false
+  selectedHistory.value = null
+}
 
 provide('agentPageContext', computed(() => ({
   route: '/histories',
@@ -770,43 +857,81 @@ provide('agentPageContext', computed(() => ({
   currentPage: currentPage.value
 })))
 
-// Watch for agent local actions (from AI assistant panel)
 const { pending: agentActions, dequeue: dequeueAgentAction } = useAgentActions()
 watch(agentActions, async (queue) => {
   if (!queue.length) return
-  const action = dequeueAgentAction()
-  if (!action) return
+  const agentAction = dequeueAgentAction()
+  if (!agentAction) return
 
-  switch (action.kind) {
+  switch (agentAction.kind) {
     case 'apply_filters':
-      if (action.filters?.query !== undefined) searchQuery.value = action.filters.query
-      if (action.filters?.dialect) filters.dialect = action.filters.dialect
-      if (action.filters?.theme) filters.theme = action.filters.theme
-      if (action.filters?.createdBy) filters.createdBy = action.filters.createdBy
-      filterAction.value = undefined // reset action filter when agent applies filters
+      if (agentAction.filters?.query !== undefined) {
+        searchQuery.value = agentAction.filters.query
+        debouncedQuery.value = agentAction.filters.query.trim()
+      }
+      if (agentAction.filters?.dialect) filters.dialect = agentAction.filters.dialect
+      if (agentAction.filters?.theme) filters.theme = agentAction.filters.theme
+      if (agentAction.filters?.createdBy) filters.createdBy = agentAction.filters.createdBy
+      filterAction.value = undefined
       currentPage.value = 1
       break
 
     case 'open_entry':
-      if (action.entryId) {
-        searchQuery.value = action.entryId
+      if (agentAction.entryId) {
+        searchQuery.value = agentAction.entryId
+        debouncedQuery.value = agentAction.entryId.trim()
         currentPage.value = 1
       }
       break
   }
 }, { deep: true })
 
-onMounted(() => {
-  const route = useRoute()
-  if (route.query.entryId) {
-    searchQuery.value = route.query.entryId as string
+watch(() => route.query.entryId, (val) => {
+  syncEntryIdQuery(val)
+})
+
+let hasMountedOnce = false
+const lastUserId = ref(user.value?.id)
+
+watch(() => user.value?.id, (newId, oldId) => {
+  if (newId === oldId) return
+  lastUserId.value = newId
+  resetStateForUser()
+  clearCacheByKey('histories')
+  if (newId) {
+    fetchContributors()
+    refreshHistories()
   }
+})
+
+onMounted(() => {
+  hasMountedOnce = true
+  lastUserId.value = user.value?.id
   fetchContributors()
 })
 
-// Helpers
-function getActionColor(action: string) {
-  const colors: Record<string, string> = {
+onActivated(() => {
+  if (!hasMountedOnce) return
+  if (lastUserId.value !== user.value?.id) {
+    lastUserId.value = user.value?.id
+    resetStateForUser()
+    if (user.value?.id) {
+      fetchContributors()
+    }
+  }
+  syncEntryIdQuery(route.query.entryId)
+  refreshHistories()
+})
+
+onBeforeUnmount(() => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+})
+
+function getActionColor(action: string): 'success' | 'info' | 'error' | 'warning' | 'neutral' {
+  const colors: Record<string, 'success' | 'info' | 'error' | 'warning' | 'neutral'> = {
     create: 'success',
     update: 'info',
     delete: 'error',

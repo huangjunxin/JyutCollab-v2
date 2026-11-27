@@ -21,7 +21,7 @@
             :color="mobileFiltersOpen || hasActiveFilters ? 'primary' : 'neutral'"
             size="xs"
             :aria-label="mobileFiltersOpen ? '隱藏搜尋篩選' : '顯示搜尋篩選'"
-            @click="mobileFiltersOpen = !mobileFiltersOpen"
+            @click="toggleMobileFilters"
           />
           <UButton
             icon="i-heroicons-arrow-path"
@@ -140,7 +140,8 @@
         </div>
         <UPagination
           v-model:page="currentPage"
-          :total="totalPages"
+          :total="total"
+          :items-per-page="PER_PAGE"
           size="sm"
           @update:page="fetchUsers"
         />
@@ -171,6 +172,8 @@ definePageMeta({
 
 const toast = useToast()
 
+const PER_PAGE = 20
+
 const users = ref<User[]>([])
 const loading = ref(false)
 const total = ref(0)
@@ -181,6 +184,10 @@ const searchQuery = ref('')
 const roleFilter = ref<string>('all')
 const statusFilter = ref<string>('all')
 const mobileFiltersOpen = ref(false)
+
+function toggleMobileFilters() {
+  mobileFiltersOpen.value = !mobileFiltersOpen.value
+}
 
 const editRoleModalOpen = ref(false)
 const manageDialectsModalOpen = ref(false)
@@ -255,7 +262,7 @@ async function fetchUsers() {
   try {
     const params = new URLSearchParams()
     params.set('page', currentPage.value.toString())
-    params.set('perPage', '20')
+    params.set('perPage', PER_PAGE.toString())
     if (searchQuery.value) params.set('search', searchQuery.value)
     if (roleFilter.value !== 'all') params.set('role', roleFilter.value)
     if (statusFilter.value !== 'all') params.set('isActive', statusFilter.value)

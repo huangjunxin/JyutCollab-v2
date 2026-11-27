@@ -32,6 +32,16 @@ function fakeRollbackDb(options: {
     async getImportBatch(batchId) {
       return batches[batchId] ?? null
     },
+    async acquireRollbackLock(batchId) {
+      const batch = batches[batchId]
+      if (!batch) return { ok: false, status: null }
+      const status = String(batch.status ?? '')
+      if (status !== 'completed' && status !== 'failed' && status !== 'interrupted') {
+        return { ok: false, status }
+      }
+      batch.status = 'rolling_back'
+      return { ok: true, previousStatus: status }
+    },
     async countByBatchId(collection) {
       return deleteCalls.includes(collection) ? 0 : (counts[collection] ?? 0)
     },

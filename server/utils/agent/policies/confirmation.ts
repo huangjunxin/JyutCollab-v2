@@ -11,15 +11,23 @@ export function isExecutableWithoutConfirmation(risk: ToolRisk): boolean {
 }
 
 export function buildConfirmationRequest(input: Omit<ConfirmationRequest, 'id' | 'expiresAt'> & { ttlMs?: number }): ConfirmationRequest {
+  const { ttlMs, ...rest } = input
   return {
-    ...input,
+    ...rest,
     id: crypto.randomUUID(),
-    expiresAt: new Date(Date.now() + (input.ttlMs ?? 5 * 60 * 1000)).toISOString()
+    status: rest.status ?? 'pending',
+    expiresAt: new Date(Date.now() + (ttlMs ?? 5 * 60 * 1000)).toISOString()
   }
+}
+
+export function isConfirmationExpired(expiresAt: string | Date, now = Date.now()): boolean {
+  const ts = expiresAt instanceof Date ? expiresAt.getTime() : new Date(expiresAt).getTime()
+  return !Number.isFinite(ts) || now >= ts
 }
 
 export function confirmationMatches(request: ConfirmationRequest, actorId: string, echo?: string): boolean {
   if (request.actorId !== actorId) return false
+  if (isConfirmationExpired(request.expiresAt)) return false
   if (!request.requiredEcho) return true
   return echo === request.requiredEcho
 }

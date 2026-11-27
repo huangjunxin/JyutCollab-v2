@@ -34,7 +34,7 @@ function loadDotEnv() {
 interface CliArgs {
   batchId: string | null
   confirmWrite: string | null
-  reportDir: string
+  reportDir: string | null
   help: boolean
 }
 
@@ -42,7 +42,7 @@ function parseArgs(argv: string[]): CliArgs {
   const args: CliArgs = {
     batchId: null,
     confirmWrite: null,
-    reportDir: resolve(root, '.artifacts/faanjyut/rollback'),
+    reportDir: null,
     help: false
   }
   for (let i = 0; i < argv.length; i += 1) {
@@ -126,13 +126,23 @@ async function main(): Promise<number> {
     }
 
     console.log(`回滾批次：${args.batchId}`)
-    const result = await runRollback(adaptMongooseWriteDb(mongoose.connection), args.batchId)
+    const writeDb = adaptMongooseWriteDb(mongoose.connection)
+    const batchDoc = await writeDb.getImportBatch(args.batchId)
+    const result = await runRollback(writeDb, args.batchId)
     for (const [collection, n] of Object.entries(result.deleted)) {
       console.log(`  刪除 ${collection}: ${n}（before=${result.countsBefore[collection]} after=${result.countsAfter[collection]}）`)
     }
 
+    // 未顯式指定 --report-dir 時寫回原批次 reportDir，與批次詳情 API 契約對齊
+    const batchReportDir = typeof batchDoc?.reportDir === 'string' && batchDoc.reportDir.length > 0
+      ? batchDoc.reportDir
+      : null
+    const reportDir = args.reportDir ?? batchReportDir ?? resolve(root, '.artifacts/faanjyut/rollback', args.batchId)
     const report = buildImportRollbackReport(result)
-    const paths = writeImportRollbackReports(args.reportDir, report)
+    const paths = writeImportRollbackReports(reportDir, report)
+    if (!batchReportDir) {
+      await writeDb.updateImportBatch(args.batchId, { reportDir })
+    }
     console.log(`報告已寫入:`)
     for (const p of paths) console.log(`  ${p}`)
     console.log(`結果：batchId=${result.batchId} drained=${report.drained} → 退出碼 ${report.drained ? 0 : 1}`)

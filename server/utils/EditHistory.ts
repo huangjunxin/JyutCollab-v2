@@ -4,8 +4,8 @@ export interface IEditHistory {
   _id: string
   entryId: string
   userId: string
-  beforeSnapshot: Record<string, unknown>
-  afterSnapshot: Record<string, unknown>
+  beforeSnapshot: Record<string, any>
+  afterSnapshot: Record<string, any>
   changedFields: string[]
   action: 'create' | 'update' | 'delete' | 'status_change'
   comment?: string
@@ -60,6 +60,7 @@ const EditHistorySchema = new mongoose.Schema<IEditHistory>({
 
 // Indexes
 EditHistorySchema.index({ entryId: 1, createdAt: -1 })
-EditHistorySchema.index({ userId: 1 })
+EditHistorySchema.index({ userId: 1, createdAt: -1 })
+EditHistorySchema.index({ createdAt: -1 })
 
 export const EditHistory: mongoose.Model<IEditHistory> = mongoose.models.EditHistory as mongoose.Model<IEditHistory> || mongoose.model<IEditHistory>('EditHistory', EditHistorySchema)

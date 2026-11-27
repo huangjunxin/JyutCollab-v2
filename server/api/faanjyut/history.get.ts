@@ -1,13 +1,16 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { parseFaanjyutInput } from '../../utils/faanjyut/http'
+
 const Query = z.object({
   lexemeId: z.string().min(1),
   columnId: z.string().min(1),
 })
+
 export default defineEventHandler(async (event) => {
   if (!event.context.auth)
     throw createError({ statusCode: 401, message: '請先登錄' })
-  const query = Query.parse(getQuery(event))
+  const query = parseFaanjyutInput(Query, getQuery(event))
   await connectDB()
   const docs = await mongoose.connection
     .db!.collection<any>('faanjyut_cell_history')

@@ -41,8 +41,7 @@
           placeholder="主題分類"
           size="sm"
           class="min-w-28 max-w-[14rem]"
-          searchable
-          searchable-placeholder="搜索分類..."
+          :search-input="{ placeholder: '搜索分類...' }"
           @update:model-value="$emit('update:filterTheme', $event)"
         />
         <USelectMenu
@@ -68,12 +67,12 @@
       <!-- Mobile: filter toggle + search button row -->
       <div class="flex sm:hidden items-center gap-2">
         <UButton
-          color="gray"
+          color="neutral"
           variant="outline"
           size="sm"
           icon="i-heroicons-funnel"
           class="flex-1"
-          @click="mobileFiltersOpen = !mobileFiltersOpen"
+          @click="toggleMobileFilters"
         >
           篩選
           <span v-if="activeFilterCount > 0" class="ml-1 text-xs bg-primary text-white rounded-full w-5 h-5 flex items-center justify-center">
@@ -116,8 +115,7 @@
           placeholder="主題分類"
           size="sm"
           class="col-span-2"
-          searchable
-          searchable-placeholder="搜索分類..."
+          :search-input="{ placeholder: '搜索分類...' }"
           @update:model-value="$emit('update:filterTheme', $event)"
         />
         <USelectMenu
@@ -151,6 +149,8 @@ const props = defineProps<{
   searchPlaceholder?: string
   /** Sentinel value meaning "no filter" (e.g. '__all__' from useSearchFilters). Excluded from active count. */
   allFilterValue?: string
+  /** Optional count of active filters rendered inside #extra-filters */
+  extraFilterCount?: number
 }>()
 
 defineEmits<{
@@ -164,15 +164,18 @@ defineEmits<{
 
 const mobileFiltersOpen = ref(false)
 
+function toggleMobileFilters() {
+  mobileFiltersOpen.value = !mobileFiltersOpen.value
+}
+
 function isFilterActive(value: string | number | undefined): boolean {
   if (!value) return false
   if (props.allFilterValue && value === props.allFilterValue) return false
   return true
 }
 
-// Count active filters to show badge
 const activeFilterCount = computed(() => {
-  let count = 0
+  let count = props.extraFilterCount ?? 0
   if (isFilterActive(props.filterUser)) count++
   if (isFilterActive(props.filterDialect)) count++
   if (isFilterActive(props.filterTheme)) count++

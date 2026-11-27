@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import type { SuggestionType, UserAction } from './types'
+import { getLLMModel } from './ai'
 
 export interface IAISuggestion {
   _id: string
@@ -52,7 +53,7 @@ const AISuggestionSchema = new mongoose.Schema<IAISuggestion>({
   },
   modelName: {
     type: String,
-    default: 'deepseek-v4-flash'
+    default: () => getLLMModel()
   },
   promptVersion: {
     type: String,
@@ -80,4 +81,4 @@ AISuggestionSchema.index({ clientEntryKey: 1 })
 AISuggestionSchema.index({ suggestionType: 1, userAction: 1 })
 AISuggestionSchema.index({ field: 1 })
 
-export const AISuggestion = mongoose.models.AISuggestion || mongoose.model<IAISuggestion>('AISuggestion', AISuggestionSchema)
+export const AISuggestion: mongoose.Model<IAISuggestion> = (mongoose.models.AISuggestion as mongoose.Model<IAISuggestion>) || mongoose.model<IAISuggestion>('AISuggestion', AISuggestionSchema)

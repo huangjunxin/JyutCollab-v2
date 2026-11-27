@@ -235,6 +235,27 @@ export async function sha256File(filePath: string): Promise<string> {
   return hash.digest('hex')
 }
 
+/** 單遍流式掃描 NDJSON：同時計算原始字節 SHA-256、統計非空行數並逐行回調（消除三遍重複讀盤） */
+async function processNdjsonWithHash(
+  filePath: string,
+  onLine: (line: string, lineNumber: number) => Promise<void> | void
+): Promise<{ sha256: string; lineCount: number }> {
+  const hash = createHash('sha256')
+  const stream = createReadStream(filePath)
+  stream.on('data', (chunk) => hash.update(chunk))
+  const rl = createInterface({ input: stream, crlfDelay: Infinity })
+  let lineCount = 0
+  for await (const rawLine of rl) {
+    if (rawLine.trim() === '') continue
+    lineCount += 1
+    await onLine(rawLine, lineCount)
+  }
+  return { sha256: hash.digest('hex'), lineCount }
+}
+
+/** 內部複合鍵分隔符（避開表名/字段中可能出現的 `|`） */
+const COMPOSITE_KEY_SEP = '\x1f'
+
 /** 逐行處理 NDJSON（跳過空行），回調可為 async；返回非空行數 */
 export async function processNdjsonLines(
   filePath: string,
@@ -785,7 +806,7 @@ interface IntegrityContext {
   activeDomesticByDialect: Map<string, ColumnCore[]>
   activeExternalByLanguage: Map<string, ColumnCore[]>
   headerSeen: Map<string, { line: number; id: string }>
-  positionSeen: Map<string, { line: number; id: string }>
+  positionSeen: Map<string, { line: number; id: string; sourceSheet: string; sourceColumnIndex: number }>
   linkOrdinalBySource: Map<string, number>
 }
 
@@ -854,7 +875,7 @@ function collectRecordCore(ctx: IntegrityContext, record: Record<string, unknown
       if (id !== expected) {
         b.push({ code: FINDING_CODES.stableIdMismatch, severity: 'blocker', objectType: 'entries', file: fileName, line: lineNumber, objectId: id, message: `穩定 ID 與契約 §4 重算不符：期望 ${expected}` })
       }
-      const cellKey = `${record.lexemeId as string}|${dialectName}`
+      const cellKey = `${record.lexemeId as string}${COMPOSITE_KEY_SEP}${dialectName}`
       const seenCell = ctx.entryCellSeen.get(cellKey)
       if (seenCell) {
         addDuplicate(FINDING_CODES.duplicateCell, seenCell, 'entries')
@@ -912,12 +933,12 @@ function collectRecordCore(ctx: IntegrityContext, record: Record<string, unknown
       if (id !== expected) {
         b.push({ code: FINDING_CODES.stableIdMismatch, severity: 'blocker', objectType: 'faanjyut_columns', file: fileName, line: lineNumber, objectId: id, message: `穩定 ID 與契約 §4 重算不符：期望 ${expected}` })
       }
-      const positionKey = `${sourceSheet}|${sourceColumnIndex}`
+      const positionKey = `${sourceSheet}${COMPOSITE_KEY_SEP}${sourceColumnIndex}`
       const seenPos = ctx.positionSeen.get(positionKey)
       if (seenPos) {
         addDuplicate(FINDING_CODES.duplicateCell, seenPos, 'faanjyut_columns')
       } else {
-        ctx.positionSeen.set(positionKey, { line: lineNumber, id })
+        ctx.positionSeen.set(positionKey, { line: lineNumber, id, sourceSheet, sourceColumnIndex })
       }
       if (ctx.columnById.has(id)) {
         addDuplicate(FINDING_CODES.duplicateId, ctx.columnById.get(id)!, 'faanjyut_columns')
@@ -938,7 +959,7 @@ function collectRecordCore(ctx: IntegrityContext, record: Record<string, unknown
       if (sourceColumn === null) {
         w.push({ code: FINDING_CODES.emptyHeaderColumn, severity: 'warning', objectType: 'faanjyut_columns', file: fileName, line: lineNumber, objectId: id, message: `第 ${sourceColumnIndex} 列表頭為空（sourceColumn=null）` })
       } else {
-        const headerKey = `${sourceSheet}|${sourceColumn}`
+        const headerKey = `${sourceSheet}${COMPOSITE_KEY_SEP}${sourceColumn}`
         if (ctx.headerSeen.has(headerKey)) {
           w.push({ code: FINDING_CODES.duplicateHeaderColumn, severity: 'warning', objectType: 'faanjyut_columns', file: fileName, line: lineNumber, objectId: id, message: `同名表頭 '${sourceColumn}' 重複（第 ${sourceColumnIndex} 列）` })
         } else {
@@ -962,7 +983,7 @@ function collectRecordCore(ctx: IntegrityContext, record: Record<string, unknown
       if (id !== expected) {
         b.push({ code: FINDING_CODES.stableIdMismatch, severity: 'blocker', objectType: 'faanjyut_cell_states', file: fileName, line: lineNumber, objectId: id, message: `穩定 ID 與契約 §4 重算不符：期望 ${expected}` })
       }
-      const cellKey = `${lexemeIdV}|${columnIdV}`
+      const cellKey = `${lexemeIdV}${COMPOSITE_KEY_SEP}${columnIdV}`
       const seenCell = ctx.cellStateCellSeen.get(cellKey)
       if (seenCell) {
         addDuplicate(FINDING_CODES.duplicateCell, seenCell, 'faanjyut_cell_states')
@@ -1020,7 +1041,7 @@ function collectRecordCore(ctx: IntegrityContext, record: Record<string, unknown
     case 'links.ndjson': {
       const fromLexemeId = record.fromLexemeId as string
       const rawSource = record.rawSource as string
-      const pairKey = `${fromLexemeId}|${rawSource}`
+      const pairKey = `${fromLexemeId}${COMPOSITE_KEY_SEP}${rawSource}`
       const ordinal = (ctx.linkOrdinalBySource.get(pairKey) ?? 0) + 1
       ctx.linkOrdinalBySource.set(pairKey, ordinal)
       const expected = linkId(fromLexemeId, rawSource, ordinal)
@@ -1063,7 +1084,7 @@ function runIntegrityChecks(ctx: IntegrityContext): void {
     if (lexeme.sourceKey !== entry.sourceKey) {
       w.push({ code: FINDING_CODES.invariantViolation, severity: 'warning', objectType: 'entries', file: 'entries.ndjson', line: entry.line, objectId: entry.id, sourceKey: entry.sourceKey, message: `Entry sourceKey '${entry.sourceKey}' 與 Lexeme '${lexeme.sourceKey}' 不一致` })
     }
-    const column = ctx.columnByIndex.get(`${manifest.sourceSheet}|${entry.sourceColumnIndex}`)
+    const column = ctx.columnByIndex.get(`${manifest.sourceSheet}${COMPOSITE_KEY_SEP}${entry.sourceColumnIndex}`)
     if (!column) {
       w.push({ code: FINDING_CODES.invariantViolation, severity: 'warning', objectType: 'entries', file: 'entries.ndjson', line: entry.line, objectId: entry.id, sourceKey: entry.sourceKey, message: `Entry 引用不存在的源列 index ${entry.sourceColumnIndex}` })
     } else if (column.dialectId !== entry.dialectName) {
@@ -1079,7 +1100,7 @@ function runIntegrityChecks(ctx: IntegrityContext): void {
     if (!ctx.lexemeById.has(ext.lexemeId)) {
       b.push({ code: FINDING_CODES.missingReference, severity: 'blocker', objectType: 'external_etymons', file: 'external_etymons.ndjson', line: ext.line, objectId: ext.id, sourceKey: ext.sourceKey, message: `ExternalEtymon 引用不存在的 lexemeId '${ext.lexemeId}'` })
     }
-    const column = ctx.columnByIndex.get(`${manifest.sourceSheet}|${ext.sourceColumnIndex}`)
+    const column = ctx.columnByIndex.get(`${manifest.sourceSheet}${COMPOSITE_KEY_SEP}${ext.sourceColumnIndex}`)
     if (!column) {
       w.push({ code: FINDING_CODES.invariantViolation, severity: 'warning', objectType: 'external_etymons', file: 'external_etymons.ndjson', line: ext.line, objectId: ext.id, sourceKey: ext.sourceKey, message: `ExternalEtymon 引用不存在的源列 index ${ext.sourceColumnIndex}` })
     } else if (column.languageCode !== ext.languageCode) {
@@ -1260,12 +1281,54 @@ export async function validateExportPackage(inputDir: string, environment: Envir
       counts[fileName] = { input: 0, valid: 0, invalid: 0 }
       continue
     }
-    const objectType = FILE_TO_COLLECTION[fileName]
+    const objectType = FILE_TO_COLLECTION[fileName] ?? fileName
     const schema = NDJSON_SCHEMAS[fileName]
-    counts[fileName] = { input: 0, valid: 0, invalid: 0 }
+    const fileCounts: FileCounts = { input: 0, valid: 0, invalid: 0 }
+    counts[fileName] = fileCounts
+
+    let chunk: Array<{ raw: Record<string, unknown>; line: number }> = []
+    const flushChunk = async () => {
+      if (chunk.length > 0) {
+        await mongooseCheckChunk(objectType, chunk, blockers, warnings)
+        chunk = []
+      }
+    }
+
+    // 單遍流式完成 SHA-256、行計數、JSON/Zod 校驗與 Mongoose 分塊驗證
+    const { sha256, lineCount } = await processNdjsonWithHash(filePath, async (line, lineNumber) => {
+      let raw: unknown
+      try {
+        raw = JSON.parse(line)
+      } catch {
+        fileCounts.invalid += 1
+        blockers.push({
+          code: FINDING_CODES.contractInvalidField,
+          severity: 'blocker',
+          objectType,
+          file: fileName,
+          line: lineNumber,
+          message: 'JSON 解析失敗'
+        })
+        return
+      }
+      if (!schema) return
+      const parsed = schema.safeParse(raw)
+      if (!parsed.success) {
+        fileCounts.invalid += 1
+        blockers.push(...classifyZodIssues(parsed.error.issues, fileName, lineNumber, objectType))
+        return
+      }
+      fileCounts.valid += 1
+      const record = parsed.data as Record<string, unknown>
+      collectRecordCore(ctx, record, fileName, lineNumber)
+      chunk.push({ raw: record, line: lineNumber })
+      if (chunk.length >= CHUNK_SIZE) {
+        await flushChunk()
+      }
+    })
+    await flushChunk()
 
     // 行數 / SHA-256 與 manifest 對賬（契約 §3：Node 必須復算）
-    const [sha256, lineCount] = await Promise.all([sha256File(filePath), countNdjsonLines(filePath)])
     const fileMeta = manifest.files[fileName]
     if (!fileMeta) {
       blockers.push({ code: FINDING_CODES.manifestMismatch, severity: 'blocker', file: fileName, message: `manifest.files 缺少 ${fileName}` })
@@ -1278,50 +1341,10 @@ export async function validateExportPackage(inputDir: string, environment: Envir
       }
     }
     const countKey = FILE_TO_COUNT_KEY[fileName]
-    if (manifest.counts[countKey] !== lineCount) {
+    if (countKey && manifest.counts[countKey] !== lineCount) {
       blockers.push({ code: FINDING_CODES.manifestMismatch, severity: 'blocker', file: fileName, message: `counts.${countKey}=${manifest.counts[countKey]} 與實測 ${lineCount} 不一致` })
     }
-    counts[fileName].input = lineCount
-
-    let chunk: Array<{ raw: Record<string, unknown>; line: number }> = []
-    const flushChunk = async () => {
-      if (chunk.length > 0) {
-        await mongooseCheckChunk(objectType, chunk, blockers, warnings)
-        chunk = []
-      }
-    }
-
-    await processNdjsonLines(filePath, async (line, lineNumber) => {
-      let raw: unknown
-      try {
-        raw = JSON.parse(line)
-      } catch {
-        counts[fileName].invalid += 1
-        blockers.push({
-          code: FINDING_CODES.contractInvalidField,
-          severity: 'blocker',
-          objectType,
-          file: fileName,
-          line: lineNumber,
-          message: 'JSON 解析失敗'
-        })
-        return
-      }
-      const parsed = schema.safeParse(raw)
-      if (!parsed.success) {
-        counts[fileName].invalid += 1
-        blockers.push(...classifyZodIssues(parsed.error.issues, fileName, lineNumber, objectType))
-        return
-      }
-      counts[fileName].valid += 1
-      const record = parsed.data as Record<string, unknown>
-      collectRecordCore(ctx, record, fileName, lineNumber)
-      chunk.push({ raw: record, line: lineNumber })
-      if (chunk.length >= CHUNK_SIZE) {
-        await flushChunk()
-      }
-    })
-    await flushChunk()
+    fileCounts.input = lineCount
   }
 
   // 跨文件引用完整與不變量
@@ -1342,27 +1365,27 @@ export async function validateExportPackage(inputDir: string, environment: Envir
   }
 }
 
-async function countNdjsonLines(filePath: string): Promise<number> {
-  let count = 0
-  await processNdjsonLines(filePath, () => { count += 1 })
-  return count
-}
-
 function buildConflictFacts(ctx: IntegrityContext): ConflictFacts {
+  const lexemeIds = [...ctx.lexemeById.keys()]
+  const entryCells: Array<{ lexemeId: string; dialectName: string }> = []
+  for (const e of ctx.entryById.values()) {
+    entryCells.push({ lexemeId: e.lexemeId, dialectName: e.dialectName })
+  }
+  const columnPositions: Array<{ sourceSheet: string; sourceColumnIndex: number }> = []
+  for (const pos of ctx.positionSeen.values()) {
+    columnPositions.push({ sourceSheet: pos.sourceSheet, sourceColumnIndex: pos.sourceColumnIndex })
+  }
   return {
     lexemeSourceKeys: [...ctx.sourceKeySeen.keys()],
-    lexemeIds: [...ctx.lexemeById.keys()],
-    entryCells: [...ctx.entryById.values()].map((e) => ({ lexemeId: e.lexemeId, dialectName: e.dialectName })),
-    columnPositions: [...ctx.positionSeen.keys()].map((key) => {
-      const [sourceSheet, sourceColumnIndex] = key.split('|')
-      return { sourceSheet, sourceColumnIndex: Number(sourceColumnIndex) }
-    }),
+    lexemeIds,
+    entryCells,
+    columnPositions,
     columnActiveMappings: [
       ...[...ctx.activeDomesticByDialect.entries()].flatMap(([key, cols]) => cols.map(() => ({ sourceRole: 'domestic' as const, key }))),
       ...[...ctx.activeExternalByLanguage.entries()].flatMap(([key, cols]) => cols.map(() => ({ sourceRole: 'external' as const, key })))
     ],
     allIds: {
-      lexemes: [...ctx.lexemeById.keys()],
+      lexemes: lexemeIds,
       entries: [...ctx.entryById.keys()],
       external_etymons: [...ctx.externalById.keys()],
       faanjyut_columns: [...ctx.columnById.keys()],

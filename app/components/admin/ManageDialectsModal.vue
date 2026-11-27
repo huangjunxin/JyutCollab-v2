@@ -13,6 +13,7 @@
               variant="ghost"
               size="sm"
               icon="i-heroicons-x-mark"
+              aria-label="關閉"
               @click="$emit('update:open', false)"
             />
           </div>
@@ -45,9 +46,10 @@
                   />
                   <UButton
                     icon="i-heroicons-x-mark"
-                    color="gray"
+                    color="neutral"
                     variant="ghost"
                     size="xs"
+                    aria-label="移除方言權限"
                     @click="removePermission(index)"
                   />
                 </div>
@@ -75,7 +77,7 @@
 
         <template #footer>
           <div class="flex justify-end gap-2">
-            <UButton color="gray" variant="ghost" @click="$emit('update:open', false)">
+            <UButton color="neutral" variant="ghost" @click="$emit('update:open', false)">
               取消
             </UButton>
             <UButton color="primary" :loading="loading" @click="handleSave">
@@ -90,7 +92,7 @@
 
 <script setup lang="ts">
 import type { User, DialectPermission } from '~/types'
-import { DIALECT_LABELS, DIALECT_IDS } from '~shared/dialects'
+import { DIALECT_LABELS, DIALECT_IDS, type DialectId } from '~shared/dialects'
 
 const props = defineProps<{
   user: User | null
@@ -105,7 +107,7 @@ const emit = defineEmits<{
 const toast = useToast()
 
 const localPermissions = ref<DialectPermission[]>([])
-const newDialect = ref('')
+const newDialect = ref<DialectId | undefined>(undefined)
 const loading = ref(false)
 
 const dialectRoleOptions = [
@@ -117,7 +119,6 @@ function getDialectLabel(dialectName: string): string {
   return DIALECT_LABELS[dialectName as keyof typeof DIALECT_LABELS] || dialectName
 }
 
-// 可用的方言選項（排除已添加的）
 const availableDialectOptions = computed(() => {
   const addedDialects = new Set(localPermissions.value.map(p => p.dialectName))
   return DIALECT_IDS
@@ -128,10 +129,10 @@ const availableDialectOptions = computed(() => {
     }))
 })
 
-// Watch for user changes
-watch(() => props.user, (newUser) => {
-  if (newUser) {
-    localPermissions.value = [...(newUser.dialectPermissions || [])]
+watch([() => props.open, () => props.user], ([isOpen, newUser]) => {
+  if (isOpen && newUser) {
+    localPermissions.value = (newUser.dialectPermissions || []).map(p => ({ ...p }))
+    newDialect.value = undefined
   }
 }, { immediate: true })
 
@@ -141,7 +142,7 @@ function addPermission() {
     dialectName: newDialect.value,
     role: 'contributor'
   })
-  newDialect.value = ''
+  newDialect.value = undefined
 }
 
 function removePermission(index: number) {

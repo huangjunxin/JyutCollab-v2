@@ -9,9 +9,25 @@ const faanjyutArtifactsRoot = process.env.NUXT_FAANJYUT_ARTIFACTS_ROOT
   ? resolve(__dirname, process.env.NUXT_FAANJYUT_ARTIFACTS_ROOT)
   : join(__dirname, '.artifacts/faanjyut')
 
+const isProduction = process.env.NODE_ENV === 'production'
+
+const contentSecurityPolicy = [
+  "default-src 'self'",
+  "base-uri 'self'",
+  "object-src 'none'",
+  "frame-ancestors 'none'",
+  "script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval' https://challenges.cloudflare.com",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data: blob: https:",
+  "font-src 'self' data:",
+  "connect-src 'self' https://challenges.cloudflare.com https://res.cloudinary.com",
+  "frame-src https://challenges.cloudflare.com",
+  "worker-src 'self' blob:"
+].join('; ')
+
 export default defineNuxtConfig({
   compatibilityDate: '2025-07-15',
-  devtools: { enabled: true },
+  devtools: { enabled: !isProduction },
 
   ignore: [
     '.claude/**',
@@ -42,11 +58,19 @@ export default defineNuxtConfig({
 
   runtimeConfig: {
     // Server-side only
-    mongodbUri: process.env.MONGODB_URI || '',
-    // JWT Secret: 生产环境必须设置，开发环境使用默认值
-    jwtSecret: process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? undefined : 'dev-jwt-secret-do-not-use-in-production'),
-    openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
-    openrouterModel: process.env.OPENROUTER_MODEL || 'deepseek-v4-flash',
+    mongodbUri: process.env.NUXT_MONGODB_URI || process.env.MONGODB_URI || '',
+    openrouterApiKey: process.env.NUXT_OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || '',
+    openrouterModel: process.env.NUXT_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3-0324',
+    session: {
+      name: 'nuxt-session',
+      password: process.env.NUXT_SESSION_PASSWORD || '',
+      maxAge: 60 * 60 * 24 * 7,
+      cookie: {
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isProduction
+      }
+    },
     // 泛粵導入報告產物根目錄（絕對路徑；可用 NUXT_FAANJYUT_ARTIFACTS_ROOT 覆蓋）
     faanjyutArtifactsRoot,
     // 泛粵寫接口開關（FaanjyutV1Design.md §9；P3 恒 false，P4 寫接口啟用）
@@ -82,11 +106,24 @@ export default defineNuxtConfig({
 
   // Nitro configuration
   nitro: {
+    routeRules: {
+      '/**': {
+        headers: {
+          'X-Content-Type-Options': 'nosniff',
+          'X-Frame-Options': 'DENY',
+          'Referrer-Policy': 'strict-origin-when-cross-origin',
+          'Permissions-Policy': 'camera=(), microphone=(), geolocation=()',
+          ...(isProduction ? { 'Strict-Transport-Security': 'max-age=31536000; includeSubDomains' } : {}),
+          'Content-Security-Policy': contentSecurityPolicy
+        }
+      }
+    },
     prerender: {
       routes: [
         '/docs',
         '/docs/quick-start',
         '/docs/account-and-permissions',
+        '/docs/home-navigation',
         '/docs/entries-table',
         '/docs/entry-fields',
         '/docs/workflows',
@@ -124,9 +161,15 @@ export default defineNuxtConfig({
   // App configuration
   app: {
     head: {
+      htmlAttrs: {
+        lang: 'zh-HK'
+      },
       title: 'JyutCollab v2',
       meta: [
         { name: 'description', content: '粵方言詞語編纂協作平台' }
+      ],
+      link: [
+        { rel: 'stylesheet', href: '/fonts/jyutcollab-headword-rare.css' }
       ]
     }
   },

@@ -119,10 +119,11 @@ export default defineEventHandler(async (event) => {
       byType: byTypeRows
     }
   } catch (error: any) {
-    console.error('[Reference Helper Stats API]', error?.message || error)
+    console.error('[Reference Helper Stats API]', error)
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '獲取參考資料輔助統計失敗'
+      message: '獲取參考資料輔助統計失敗'
     })
   }
 })

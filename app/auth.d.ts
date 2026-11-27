@@ -1,4 +1,4 @@
-import type { AuthUser } from './types/auth'
+import type { AuthUser } from '~/types/auth'
 
 declare module '#auth-utils' {
   interface User extends AuthUser {}

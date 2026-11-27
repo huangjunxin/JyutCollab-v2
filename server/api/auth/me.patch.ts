@@ -1,15 +1,24 @@
 import { z } from 'zod'
 import { Entry } from '../../utils/Entry'
 import { User } from '../../utils/User'
-import { getActiveAuthUserById } from '../../utils/auth'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { getActiveAuthUserById, toAuthUser } from '../../utils/auth'
+import { VALID_DIALECTS } from '../../utils/dialects'
+import { formatZodErrorToMessage, isSafeHttpUrl } from '../../utils/validation'
 
 const UpdateProfileSchema = z.object({
   displayName: z.string().trim().max(100, '顯示名稱最多100個字符').optional(),
   location: z.string().trim().max(100, '所在地最多100個字符').optional(),
-  nativeDialect: z.string().trim().max(50).optional(),
+  nativeDialect: z.string().trim().max(50).refine(
+    val => val === '' || VALID_DIALECTS.includes(val),
+    { message: '請選擇有效的母語方言' }
+  ).optional(),
   bio: z.string().trim().max(500, '簡介最多500個字符').optional(),
-  avatarUrl: z.union([z.string().url('請輸入有效的頭像網址'), z.literal('')]).optional()
+  avatarUrl: z.union([
+    z.literal(''),
+    z.string().trim().max(500, '頭像網址過長').refine(isSafeHttpUrl, {
+      message: '請輸入有效的 HTTPS 頭像網址'
+    })
+  ]).optional()
 }).strict()
 
 const PROFILE_FIELD_LABELS: Record<string, string> = {
@@ -38,7 +47,7 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const body = await readBody(event).catch(() => ({}))
+  const body = (await readBody(event).catch(() => ({}))) ?? {}
   const parsed = UpdateProfileSchema.safeParse(body)
   if (!parsed.success) {
     const errorText = formatZodErrorToMessage(parsed.error, PROFILE_FIELD_LABELS)
@@ -48,23 +57,32 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  const updates = parsed.data as Record<string, unknown>
-  if (updates.avatarUrl === '') {
-    updates.avatarUrl = undefined
-  }
-  const allowed: Record<string, unknown> = {}
-  for (const key of ['displayName', 'location', 'nativeDialect', 'bio', 'avatarUrl']) {
-    if (key in updates && updates[key] !== undefined) {
-      allowed[key] = updates[key]
+  const updates = parsed.data
+  const setFields: Record<string, unknown> = {}
+  const unsetFields: Record<string, 1> = {}
+
+  for (const key of ['displayName', 'location', 'nativeDialect', 'bio', 'avatarUrl'] as const) {
+    const val = updates[key]
+    if (val === undefined) continue
+    if (val === '') {
+      unsetFields[key] = 1
+    } else {
+      setFields[key] = val
     }
   }
 
+  const mongoUpdate: Record<string, unknown> = {}
+  if (Object.keys(setFields).length > 0) mongoUpdate.$set = setFields
+  if (Object.keys(unsetFields).length > 0) mongoUpdate.$unset = unsetFields
+
   await connectDB()
-  const doc = await User.findByIdAndUpdate(
-    session.user.id,
-    { $set: allowed },
-    { returnDocument: 'after', runValidators: true }
-  ).lean()
+  const doc = Object.keys(mongoUpdate).length > 0
+    ? await User.findByIdAndUpdate(
+        session.user.id,
+        mongoUpdate,
+        { returnDocument: 'after', runValidators: true }
+      ).lean()
+    : await User.findById(session.user.id).lean()
 
   if (!doc) {
     throw createError({
@@ -73,22 +91,8 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const u = doc as Record<string, unknown>
-  delete u.passwordHash
-
-  // 更新 session，使前端 useUserSession().user 立即反映新的 dialectPermissions 等
-  const sessionUser = {
-    id: u._id?.toString(),
-    email: u.email,
-    username: u.username,
-    displayName: u.displayName,
-    avatarUrl: u.avatarUrl,
-    role: u.role,
-    dialectPermissions: (u.dialectPermissions as Array<{ dialectName: string; role?: string }>)?.map(p => ({
-      dialectName: p.dialectName,
-      role: p.role ?? 'contributor'
-    })) ?? []
-  }
+  // 更新 session，使前端 useUserSession().user 立即反映最新資料（含已清除的 avatarUrl）
+  const sessionUser = toAuthUser(doc)
   await setUserSession(event, {
     user: sessionUser,
     loggedInAt: (session as { loggedInAt?: number }).loggedInAt ?? Date.now()
@@ -103,23 +107,20 @@ export default defineEventHandler(async (event) => {
   return {
     success: true,
     data: {
-      id: u._id?.toString(),
-      email: u.email,
-      username: u.username,
-      displayName: u.displayName,
-      avatarUrl: u.avatarUrl,
-      location: u.location,
-      nativeDialect: u.nativeDialect,
-      role: u.role,
-      bio: u.bio,
-      dialectPermissions: (u.dialectPermissions as Array<{ dialectName: string; role?: string }>)?.map(p => ({
-        dialectName: p.dialectName,
-        role: p.role ?? 'contributor'
-      })) ?? [],
-      hasGoogle: !!u.googleId,
+      id: doc._id.toString(),
+      email: doc.email,
+      username: doc.username,
+      displayName: doc.displayName,
+      avatarUrl: doc.avatarUrl,
+      location: doc.location,
+      nativeDialect: doc.nativeDialect,
+      role: doc.role,
+      bio: doc.bio,
+      dialectPermissions: sessionUser.dialectPermissions,
+      hasGoogle: !!doc.googleId,
       contributionCount,
       reviewCount,
-      updatedAt: u.updatedAt
+      updatedAt: doc.updatedAt
     }
   }
 })

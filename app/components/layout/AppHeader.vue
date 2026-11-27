@@ -4,18 +4,19 @@
       <div class="flex justify-between items-center h-14 sm:h-16 gap-2">
         <div class="flex items-center gap-2 sm:gap-3 min-w-0 shrink-0">
           <UButton
-            v-if="isAuthenticated"
-            color="gray"
+            ref="mobileNavTriggerRef"
+            color="neutral"
             variant="ghost"
             icon="i-heroicons-bars-3"
             square
             class="md:hidden shrink-0"
             aria-label="開啟導航"
-            @click="mobileNavOpen = true"
+            :aria-expanded="mobileNavOpen"
+            @click="openMobileNav"
           />
 
           <NuxtLink to="/" class="flex items-center gap-2 sm:gap-3 group shrink-0">
-            <div class="w-8 h-8 sm:w-10 sm:h-10 aspect-square flex items-center justify-center bg-[var(--jc-accent)] text-white shadow-[var(--jc-shadow-hard)] transition-transform group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 shrink-0">
+            <div class="w-8 h-8 sm:w-10 sm:h-10 aspect-square flex items-center justify-center bg-[var(--jc-accent-surface)] text-white shadow-[var(--jc-shadow-hard)] transition-transform group-hover:-translate-x-0.5 group-hover:-translate-y-0.5 shrink-0">
               <UIcon name="i-heroicons-book-open" class="w-5 h-5 sm:w-6 sm:h-6 text-white" />
             </div>
             <div class="hidden sm:flex flex-col">
@@ -32,7 +33,7 @@
           <UButton
             to="/"
             variant="ghost"
-            color="gray"
+            color="neutral"
             icon="i-heroicons-home"
             :class="[$route.path === '/' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
@@ -41,7 +42,7 @@
           <UButton
             to="/docs"
             variant="ghost"
-            color="gray"
+            color="neutral"
             icon="i-heroicons-book-open"
             :class="[$route.path.startsWith('/docs') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
@@ -50,7 +51,7 @@
           <UButton
             to="/entries"
             variant="ghost"
-            color="gray"
+            color="neutral"
             icon="i-heroicons-document-text"
             :class="[$route.path.startsWith('/entries') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
@@ -60,7 +61,7 @@
             v-if="isAuthenticated"
             to="/faanjyut"
             variant="ghost"
-            color="gray"
+            color="neutral"
             icon="i-heroicons-table-cells"
             :class="[$route.path.startsWith('/faanjyut') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
@@ -70,16 +71,17 @@
             v-if="canReview"
             to="/review"
             variant="ghost"
-            color="gray"
+            color="neutral"
             icon="i-heroicons-clipboard-document-check"
             :class="[$route.path === '/review' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             審核隊列
           </UButton>
           <UButton
+            v-if="isAuthenticated"
             to="/histories"
             variant="ghost"
-            color="gray"
+            color="neutral"
             icon="i-heroicons-clock"
             :class="[$route.path === '/histories' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
@@ -95,12 +97,16 @@
           <template v-if="isAuthenticated">
             <div ref="notificationRef" class="relative">
               <UButton
-                color="gray"
+                ref="notificationTriggerRef"
+                color="neutral"
                 variant="ghost"
                 icon="i-heroicons-bell"
                 square
                 class="relative"
-                @click="notificationOpen = !notificationOpen"
+                aria-label="通知"
+                aria-haspopup="true"
+                :aria-expanded="notificationOpen"
+                @click="toggleNotifications"
               >
                 <template v-if="unreadCount > 0">
                   <span class="absolute -top-1 -right-1 w-5 h-5 bg-red-500 text-white text-xs rounded-full flex items-center justify-center">
@@ -126,7 +132,7 @@
                   </button>
                 </div>
 
-                <div v-if="notificationsLoading" class="p-4">
+                <div v-if="notificationsLoading && notifications.length === 0" class="p-4">
                   <USkeleton class="h-12 w-full mb-2" />
                   <USkeleton class="h-12 w-full mb-2" />
                   <USkeleton class="h-12 w-full" />
@@ -138,7 +144,7 @@
 
                 <div v-else class="divide-y divide-gray-100 dark:divide-gray-800">
                   <NuxtLink
-                    v-for="notification in notifications.slice(0, 5)"
+                    v-for="notification in notifications"
                     :key="notification.id"
                     :to="notification.actionUrl || '#'"
                     class="block p-3 hover:bg-gray-50 dark:hover:bg-gray-800"
@@ -163,6 +169,17 @@
                       </div>
                     </div>
                   </NuxtLink>
+
+                  <div v-if="hasMoreNotifications" class="p-2 text-center">
+                    <button
+                      type="button"
+                      class="text-xs text-primary hover:underline disabled:opacity-50"
+                      :disabled="notificationsLoading"
+                      @click="loadMoreNotifications"
+                    >
+                      {{ notificationsLoading ? '載入中...' : `載入更多（共 ${totalNotifications} 條）` }}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -171,12 +188,14 @@
           <template v-if="isAuthenticated">
             <div ref="userMenuRef" class="relative inline-block">
               <UButton
-                color="gray"
+                ref="userMenuTriggerRef"
+                color="neutral"
                 variant="ghost"
                 class="gap-2"
+                aria-label="用戶選單"
                 aria-haspopup="true"
                 :aria-expanded="userMenuOpen"
-                @click="userMenuOpen = !userMenuOpen"
+                @click="toggleUserMenu"
               >
                 <UAvatar
                   :alt="user?.username"
@@ -197,7 +216,7 @@
                   to="/profile"
                   class="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
                   role="menuitem"
-                  @click="userMenuOpen = false"
+                  @click="closeUserMenu()"
                 >
                   <UIcon name="i-heroicons-user-circle" class="w-4 h-4" />
                   個人資料
@@ -207,7 +226,7 @@
                   to="/admin/users"
                   class="flex items-center gap-2 px-3 py-2 text-sm text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800"
                   role="menuitem"
-                  @click="userMenuOpen = false"
+                  @click="closeUserMenu()"
                 >
                   <UIcon name="i-heroicons-cog-6-tooth" class="w-4 h-4" />
                   用戶管理
@@ -240,7 +259,7 @@
           <template v-else>
             <UButton
               to="/login"
-              color="gray"
+              color="neutral"
               variant="ghost"
             >
               登錄
@@ -263,9 +282,12 @@
       <div
         v-if="mobileNavOpen"
         class="fixed inset-0 z-[70] md:hidden"
+        role="dialog"
+        aria-modal="true"
+        aria-label="導航選單"
       >
         <!-- Backdrop -->
-        <div class="absolute inset-0 bg-black/40" @click="mobileNavOpen = false" />
+        <div class="absolute inset-0 bg-black/40" @click="closeMobileNav()" />
         <!-- Panel -->
         <Transition name="nav-slide">
           <div
@@ -275,13 +297,13 @@
             <div class="flex items-center justify-between p-4 border-b border-gray-100 dark:border-gray-800">
               <span class="jc-serif text-lg font-bold text-[var(--jc-accent)]">JyutCollab</span>
               <UButton
-                color="gray"
+                color="neutral"
                 variant="ghost"
                 icon="i-heroicons-x-mark"
                 square
                 size="sm"
                 aria-label="關閉導航"
-                @click="mobileNavOpen = false"
+                @click="closeMobileNav(true)"
               />
             </div>
 
@@ -294,7 +316,7 @@
                 :class="$route.path === item.to || ($route.path.startsWith(item.to) && item.to !== '/')
                   ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]'
                   : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800'"
-                @click="mobileNavOpen = false"
+                @click="closeMobileNav()"
               >
                 <UIcon :name="item.icon" class="w-5 h-5 shrink-0" />
                 {{ item.label }}
@@ -327,7 +349,6 @@ import { useAgentChat } from '../../composables/useAgentChat'
 import type { Notification, NotificationType } from '../../composables/useNotifications'
 
 const { user, isAuthenticated, canReview, isAdmin, logout } = useAuth()
-const router = useRouter()
 const $route = useRoute()
 const { open: agentOpen } = useAgentChat()
 
@@ -338,31 +359,62 @@ function toggleAgent() {
 const mobileNavOpen = ref(false)
 const userMenuOpen = ref(false)
 const userMenuRef = ref<HTMLElement | null>(null)
+const mobileNavTriggerRef = ref<{ $el?: HTMLElement } | null>(null)
+const notificationTriggerRef = ref<{ $el?: HTMLElement } | null>(null)
+const userMenuTriggerRef = ref<{ $el?: HTMLElement } | null>(null)
+
+function focusElement(target: { $el?: HTMLElement } | null) {
+  nextTick(() => {
+    target?.$el?.focus?.()
+  })
+}
+
+function openMobileNav() {
+  mobileNavOpen.value = true
+}
+
+function closeMobileNav(restoreFocus = false) {
+  mobileNavOpen.value = false
+  if (restoreFocus) {
+    focusElement(mobileNavTriggerRef.value)
+  }
+}
 
 // Mobile nav items
 const mobileNavItems = computed(() => {
+  if (!isAuthenticated.value) {
+    return [
+      { to: '/docs', icon: 'i-heroicons-book-open', label: '使用指南' },
+      { to: '/entries', icon: 'i-heroicons-document-text', label: '詞條列表' },
+      { to: '/login', icon: 'i-heroicons-arrow-right-on-rectangle', label: '登錄' },
+      { to: '/register', icon: 'i-heroicons-user-plus', label: '註冊' }
+    ]
+  }
+
   const items = [
     { to: '/', icon: 'i-heroicons-home', label: '首頁' },
     { to: '/docs', icon: 'i-heroicons-book-open', label: '使用指南' },
     { to: '/entries', icon: 'i-heroicons-document-text', label: '詞條列表' },
-    { to: '/histories', icon: 'i-heroicons-clock', label: '編輯歷史' },
-    { to: '/profile', icon: 'i-heroicons-user-circle', label: '個人資料' },
+    { to: '/faanjyut', icon: 'i-heroicons-table-cells', label: '泛粵字表' }
   ]
-  if (isAuthenticated.value) {
-    items.splice(3, 0, { to: '/faanjyut', icon: 'i-heroicons-table-cells', label: '泛粵字表' })
-  }
   if (canReview.value) {
-    items.splice(3, 0, { to: '/review', icon: 'i-heroicons-clipboard-document-check', label: '審核隊列' })
+    items.push({ to: '/review', icon: 'i-heroicons-clipboard-document-check', label: '審核隊列' })
   }
+  items.push(
+    { to: '/histories', icon: 'i-heroicons-clock', label: '編輯歷史' },
+    { to: '/profile', icon: 'i-heroicons-user-circle', label: '個人資料' }
+  )
   if (isAdmin.value) {
     items.push({ to: '/admin/users', icon: 'i-heroicons-cog-6-tooth', label: '用戶管理' })
   }
   return items
 })
 
-// Close mobile nav on route change
+// Close mobile nav and menus on route change
 watch(() => $route.path, () => {
   mobileNavOpen.value = false
+  notificationOpen.value = false
+  userMenuOpen.value = false
 })
 
 // Notification state
@@ -371,16 +423,36 @@ const notificationRef = ref<HTMLElement | null>(null)
 const {
   notifications,
   unreadCount,
+  totalCount: totalNotifications,
+  currentPage: notificationPage,
   loading: notificationsLoading,
   fetchNotifications,
+  clearNotifications,
   markAsRead,
   markAllAsRead,
   getNotificationIcon: getIcon,
   getNotificationColor: getColor
 } = useNotifications()
 
-// 輪詢計時器與 visibilitychange 監聽器
+const hasMoreNotifications = computed(() => notifications.value.length < totalNotifications.value)
+
 let pollInterval: ReturnType<typeof setInterval> | null = null
+
+function stopPolling() {
+  if (pollInterval) {
+    clearInterval(pollInterval)
+    pollInterval = null
+  }
+}
+
+function startPolling() {
+  stopPolling()
+  pollInterval = setInterval(() => {
+    if (isAuthenticated.value) {
+      fetchNotifications()
+    }
+  }, 60_000)
+}
 
 function handleVisibilityChange() {
   if (document.visibilityState === 'visible' && isAuthenticated.value) {
@@ -388,21 +460,58 @@ function handleVisibilityChange() {
   }
 }
 
-// Fetch notifications on mount + start polling + visibility listener
-onMounted(() => {
-  if (isAuthenticated.value) {
-    fetchNotifications()
-    // 每 60 秒輪詢一次
-    pollInterval = setInterval(() => {
-      if (isAuthenticated.value) {
-        fetchNotifications()
-      }
-    }, 60_000)
+function handleKeydown(event: KeyboardEvent) {
+  if (event.key !== 'Escape') return
+  if (mobileNavOpen.value) {
+    closeMobileNav(true)
+    return
   }
+  if (notificationOpen.value) {
+    notificationOpen.value = false
+    focusElement(notificationTriggerRef.value)
+    return
+  }
+  if (userMenuOpen.value) {
+    closeUserMenu(true)
+  }
+}
+
+onMounted(() => {
   document.addEventListener('visibilitychange', handleVisibilityChange)
+  document.addEventListener('keydown', handleKeydown)
+
+  watch(
+    [isAuthenticated, () => user.value?.id],
+    ([authed]) => {
+      if (authed) {
+        clearNotifications()
+        fetchNotifications()
+        startPolling()
+      } else {
+        stopPolling()
+        clearNotifications()
+        notificationOpen.value = false
+        userMenuOpen.value = false
+      }
+    },
+    { immediate: true }
+  )
 })
 
-// Helper functions
+function toggleNotifications() {
+  notificationOpen.value = !notificationOpen.value
+  if (notificationOpen.value) {
+    userMenuOpen.value = false
+  }
+}
+
+function toggleUserMenu() {
+  userMenuOpen.value = !userMenuOpen.value
+  if (userMenuOpen.value) {
+    notificationOpen.value = false
+  }
+}
+
 function getNotificationIcon(type: NotificationType): string {
   return getIcon(type)
 }
@@ -438,7 +547,10 @@ async function handleMarkAllRead() {
   await markAllAsRead()
 }
 
-// Close notification dropdown on outside click
+async function loadMoreNotifications() {
+  await fetchNotifications(notificationPage.value + 1, 20)
+}
+
 function onNotificationClickOutside(event: MouseEvent) {
   if (notificationRef.value && !notificationRef.value.contains(event.target as Node)) {
     notificationOpen.value = false
@@ -447,7 +559,6 @@ function onNotificationClickOutside(event: MouseEvent) {
 
 watch(notificationOpen, (open) => {
   if (open) {
-    // 打開下拉時立即刷新通知
     fetchNotifications(1, 20)
     nextTick(() => {
       document.addEventListener('click', onNotificationClickOutside)
@@ -457,8 +568,11 @@ watch(notificationOpen, (open) => {
   }
 })
 
-function closeUserMenu() {
+function closeUserMenu(restoreFocus = false) {
   userMenuOpen.value = false
+  if (restoreFocus) {
+    focusElement(userMenuTriggerRef.value)
+  }
 }
 
 function onClickOutside(event: MouseEvent) {
@@ -481,10 +595,8 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', onClickOutside)
   document.removeEventListener('click', onNotificationClickOutside)
   document.removeEventListener('visibilitychange', handleVisibilityChange)
-  if (pollInterval) {
-    clearInterval(pollInterval)
-    pollInterval = null
-  }
+  document.removeEventListener('keydown', handleKeydown)
+  stopPolling()
 })
 
 async function handleLogoutClick() {

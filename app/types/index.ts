@@ -1,5 +1,6 @@
 // Re-export from auth types
 export * from './auth'
+import type { DialectPermission } from './auth'
 
 // Entry types - 根據 PRD 要求設計；方言與 shared/dialects 統一
 export type { DialectId as Region } from '~shared/dialects'
@@ -101,6 +102,7 @@ export interface Entry {
   headword: Headword
   phonetic: Phonetic
   entryType: EntryType
+  sourceBook?: string
   senses: Sense[]
   refs?: EntryRef[]
   theme: ThemeClassification
@@ -216,11 +218,6 @@ export interface User {
   isActive: boolean
   createdAt: string
   updatedAt: string
-}
-
-export interface DialectPermission {
-  dialectName: string
-  role: 'contributor' | 'reviewer'
 }
 
 // API Response types

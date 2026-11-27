@@ -110,7 +110,8 @@ function keyText(item: IndexPlanItem): string {
   const opts = [
     item.options.unique ? 'unique' : '',
     item.options.sparse ? 'sparse' : '',
-    item.options.partialFilterExpression ? `partial(${JSON.stringify(item.options.partialFilterExpression)})` : ''
+    item.options.partialFilterExpression ? `partial(${JSON.stringify(item.options.partialFilterExpression)})` : '',
+    item.options.expireAfterSeconds !== undefined ? `ttl(${item.options.expireAfterSeconds}s)` : ''
   ].filter(Boolean).join(' ')
   return `${item.collection} {${key}} ${opts}${item.name ? ` (name=${item.name})` : ''}${item.reason === 'plan_b_residue' ? ' [方案B殘留]' : ''}`
 }
@@ -183,7 +184,12 @@ async function runIndexPlan(reportDir: string, mongoUri: string, confirmWrite: s
         collection,
         name: i.name,
         key: i.key,
-        options: { unique: i.unique, sparse: i.sparse, partialFilterExpression: i.partialFilterExpression }
+        options: {
+          unique: i.unique,
+          sparse: i.sparse,
+          partialFilterExpression: i.partialFilterExpression,
+          expireAfterSeconds: i.expireAfterSeconds
+        }
       }))
     }
 
@@ -250,6 +256,7 @@ async function applyIndexPlan(plan: IndexPlan): Promise<{ created: IndexPlanItem
     if (item.options.unique) options.unique = true
     if (item.options.sparse) options.sparse = true
     if (item.options.partialFilterExpression) options.partialFilterExpression = item.options.partialFilterExpression
+    if (item.options.expireAfterSeconds !== undefined) options.expireAfterSeconds = item.options.expireAfterSeconds
     await db.collection(item.collection).createIndex(item.key as Record<string, number>, options)
     created.push(item)
     console.log(`  [created] ${keyText(item)}`)

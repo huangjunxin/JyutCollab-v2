@@ -2,9 +2,9 @@ import type { EditHistory } from '~/types'
 import { useCachedAsyncData, CACHE_TTL } from './useDataCache'
 
 export const useRecentActivities = (limit: number = 5, scope: 'mine' | 'all' = 'mine') => {
-  const { isAuthenticated } = useAuth()
-  
-  const cacheKey = `activities:${scope}:${limit}`
+  const { user, isAuthenticated } = useAuth()
+
+  const cacheKey = computed(() => `activities:${scope}:${limit}:${user.value?.id || 'anon'}`)
 
   const result = useCachedAsyncData<EditHistory[]>(
     cacheKey,
@@ -35,10 +35,14 @@ export const useRecentActivities = (limit: number = 5, scope: 'mine' | 'all' = '
   )
 
   const activities = computed(() => result.data.value ?? [])
-  const loading = computed(() => result.pending.value)
+  const loading = computed(() => isAuthenticated.value && (result.pending.value || result.status.value === 'idle'))
   const error = computed(() => result.error.value?.message || null)
 
   async function fetchActivities() {
+    await result.execute({ cause: 'initial' })
+  }
+
+  async function refresh() {
     await result.execute()
   }
 
@@ -47,6 +51,6 @@ export const useRecentActivities = (limit: number = 5, scope: 'mine' | 'all' = '
     loading,
     error,
     fetchActivities,
-    refresh: fetchActivities
+    refresh
   }
 }

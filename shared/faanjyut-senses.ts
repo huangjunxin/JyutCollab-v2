@@ -83,6 +83,9 @@ export function parseFaanjyutSenses(
     parts.splice(0, parts.length, ...unnumbered)
   }
   const warnings: string[] = []
+  if (stack.length > 0) {
+    warnings.push('括號未閉合')
+  }
   const senses = parts.map((part, position) => {
     const senseIndex = part.index ?? position + 1
     if (!part.text) warnings.push(`義項 ${senseIndex} 沒有內容`)

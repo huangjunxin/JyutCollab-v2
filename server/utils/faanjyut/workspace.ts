@@ -47,5 +47,5 @@ export function normalizeDefinition(value: string): string {
     if (char === '$' && stack.length === 0) result += '；'
     else result += char
   }
-  return result.replace(/；\s*$/, '').trim()
+  return result.replace(/[；;\s]+$/, '').trim()
 }

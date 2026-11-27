@@ -32,7 +32,7 @@
     </div>
 
     <!-- Quick Actions Grid -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div :class="['grid gap-3', canReview ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 sm:grid-cols-3']">
       <NuxtLink
         to="/entries"
         class="flex flex-col items-center gap-2 p-4 border border-[var(--jc-border)] bg-white dark:border-[var(--jc-dark-border)] dark:bg-slate-800 hover:bg-[var(--jc-accent-soft)] dark:hover:bg-slate-700/70 shadow-[var(--jc-shadow-hard)] transition-colors"
@@ -68,7 +68,7 @@
     </div>
 
     <!-- Stats Cards Grid -->
-    <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div :class="['grid gap-4', canReview ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 md:grid-cols-3']">
       <!-- My Stats Card -->
       <UCard
         v-if="isAuthenticated"
@@ -85,6 +85,10 @@
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
+        </div>
+        <div v-else-if="userStatsError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ userStatsError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryStats">重試</UButton>
         </div>
         <div v-else class="space-y-3">
           <div class="flex items-center justify-between">
@@ -133,6 +137,10 @@
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
         </div>
+        <div v-else-if="reviewerStatsError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ reviewerStatsError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryStats">重試</UButton>
+        </div>
         <div v-else class="space-y-3">
           <NuxtLink
             to="/review"
@@ -167,6 +175,10 @@
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
+        </div>
+        <div v-else-if="siteStatsError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ siteStatsError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryStats">重試</UButton>
         </div>
         <div v-else class="space-y-3">
           <div class="flex items-center justify-between">
@@ -213,6 +225,10 @@
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
         </div>
+        <div v-else-if="siteStatsError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ siteStatsError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryStats">重試</UButton>
+        </div>
         <div v-else class="space-y-3">
           <div class="flex items-center justify-between">
             <span class="text-sm text-gray-600 dark:text-gray-400 flex items-center gap-2">
@@ -240,11 +256,9 @@
     </div>
 
     <!-- Enhanced Stats Section -->
-    <div v-if="isAuthenticated" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div v-if="isAuthenticated" :class="['grid gap-4', canReview ? 'grid-cols-1 md:grid-cols-2 lg:grid-cols-4' : 'grid-cols-1 md:grid-cols-2']">
       <!-- My Contribution Stats (Enhanced) -->
-      <UCard
-        class="jc-card border border-[var(--jc-border)]"
-      >
+      <UCard class="jc-card border border-[var(--jc-border)]">
         <template #header>
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-2">
@@ -257,6 +271,10 @@
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
+        </div>
+        <div v-else-if="enhancedUserError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ enhancedUserError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryEnhancedStats">重試</UButton>
         </div>
         <div v-else class="space-y-4">
           <!-- Streak Badge -->
@@ -322,6 +340,10 @@
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
         </div>
+        <div v-else-if="enhancedReviewerError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ enhancedReviewerError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryEnhancedStats">重試</UButton>
+        </div>
         <div v-else class="space-y-4">
           <!-- Urgency Buckets -->
           <div>
@@ -376,7 +398,7 @@
                 :color="assistanceStatsTab === 'ai' ? 'primary' : 'neutral'"
                 :variant="assistanceStatsTab === 'ai' ? 'solid' : 'ghost'"
                 size="xs"
-                @click="assistanceStatsTab = 'ai'"
+                @click="setAssistanceTab('ai')"
               >
                 AI 建議
               </UButton>
@@ -384,135 +406,155 @@
                 :color="assistanceStatsTab === 'references' ? 'primary' : 'neutral'"
                 :variant="assistanceStatsTab === 'references' ? 'solid' : 'ghost'"
                 size="xs"
-                @click="assistanceStatsTab = 'references'"
+                @click="setAssistanceTab('references')"
               >
                 參考資料
               </UButton>
             </div>
           </div>
         </template>
-        <div v-if="assistanceStatsTab === 'ai' && (aiSuggestionStatsLoading || !aiSuggestionStats)" class="space-y-3">
-          <USkeleton class="h-6 w-full" />
-          <USkeleton class="h-6 w-full" />
-        </div>
-        <div v-else-if="assistanceStatsTab === 'ai'" class="space-y-3">
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <p class="text-xs text-gray-500 dark:text-gray-400">總建議</p>
-              <p class="text-xl font-bold text-gray-900 dark:text-white">{{ aiSuggestionStats.total }}</p>
-            </div>
-            <div>
-              <p class="text-xs text-green-700 dark:text-green-300">採納率</p>
-              <p class="text-xl font-bold text-green-700 dark:text-green-300">{{ formatPercent(aiAdoptionRate) }}</p>
-            </div>
-            <div>
-              <p class="text-xs text-blue-700 dark:text-blue-300">待審閱</p>
-              <p class="text-xl font-bold text-blue-700 dark:text-blue-300">{{ aiSuggestionStats.pending }}</p>
-            </div>
-            <div>
-              <p class="text-xs text-gray-500 dark:text-gray-400">互動率</p>
-              <p class="text-xl font-bold text-gray-900 dark:text-white">{{ formatPercent(aiSuggestionStats.engagementRate) }}</p>
-            </div>
+
+        <template v-if="assistanceStatsTab === 'ai'">
+          <div v-if="aiSuggestionStatsLoading" class="space-y-3">
+            <USkeleton class="h-6 w-full" />
+            <USkeleton class="h-6 w-full" />
           </div>
-
-          <div class="space-y-3 pt-3 border-t border-gray-100 dark:border-gray-800">
-            <div class="grid grid-cols-2 gap-x-4 gap-y-2">
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">直接採納</span>
-                <span class="font-bold text-green-600 dark:text-green-400">{{ aiSuggestionStats.accepted }}</span>
+          <div v-else-if="aiSuggestionError" class="py-4 text-center space-y-2">
+            <p class="text-sm text-red-600 dark:text-red-400">{{ aiSuggestionError }}</p>
+            <UButton size="xs" color="neutral" variant="outline" @click="retryAISuggestionStats">重試</UButton>
+          </div>
+          <div v-else-if="aiSuggestionStats" class="space-y-3">
+            <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">總建議</p>
+                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ aiSuggestionStats.total }}</p>
               </div>
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">修改採納</span>
-                <span class="font-bold text-blue-600 dark:text-blue-400">{{ aiSuggestionStats.modified }}</span>
+              <div>
+                <p class="text-xs text-green-700 dark:text-green-300">採納率</p>
+                <p class="text-xl font-bold text-green-700 dark:text-green-300">{{ formatPercent(aiAdoptionRate) }}</p>
               </div>
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">已拒絕</span>
-                <span class="font-bold text-red-600 dark:text-red-400">{{ aiSuggestionStats.rejected }}</span>
+              <div>
+                <p class="text-xs text-blue-700 dark:text-blue-300">待審閱</p>
+                <p class="text-xl font-bold text-blue-700 dark:text-blue-300">{{ aiSuggestionStats.pending }}</p>
               </div>
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">已忽略</span>
-                <span class="font-bold text-gray-500 dark:text-gray-400">{{ aiSuggestionStats.ignored }}</span>
-              </div>
-              <div class="flex items-center justify-between text-sm col-span-2">
-                <span class="text-gray-600 dark:text-gray-400">已決策（接受+修改+拒絕）</span>
-                <span class="font-bold text-gray-900 dark:text-white">{{ aiReviewedCount }}</span>
+              <div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">互動率</p>
+                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ formatPercent(aiSuggestionStats.engagementRate) }}</p>
               </div>
             </div>
 
-            <div v-if="aiSuggestionStats.byType.length > 0">
-              <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">按建議類型</p>
-              <div class="space-y-2">
-                <div
-                  v-for="item in aiSuggestionStats.byType"
-                  :key="item.type"
-                  class="flex items-center justify-between text-sm"
-                >
-                  <span class="text-gray-600 dark:text-gray-400">{{ item.label }}</span>
-                  <span class="font-medium text-gray-900 dark:text-white">
-                    {{ item.total }} · 採納 {{ formatPercent(getTypeAdoptionRate(item)) }}
-                  </span>
+            <div class="space-y-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+              <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">直接採納</span>
+                  <span class="font-bold text-green-600 dark:text-green-400">{{ aiSuggestionStats.accepted }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">修改採納</span>
+                  <span class="font-bold text-blue-600 dark:text-blue-400">{{ aiSuggestionStats.modified }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">已拒絕</span>
+                  <span class="font-bold text-red-600 dark:text-red-400">{{ aiSuggestionStats.rejected }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">已忽略</span>
+                  <span class="font-bold text-gray-500 dark:text-gray-400">{{ aiSuggestionStats.ignored }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm col-span-2">
+                  <span class="text-gray-600 dark:text-gray-400">已決策（接受+修改+拒絕）</span>
+                  <span class="font-bold text-gray-900 dark:text-white">{{ aiReviewedCount }}</span>
+                </div>
+              </div>
+
+              <div v-if="aiSuggestionStats.byType.length > 0">
+                <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">按建議類型</p>
+                <div class="space-y-2">
+                  <div
+                    v-for="item in aiSuggestionStats.byType"
+                    :key="item.type"
+                    class="flex items-center justify-between text-sm"
+                  >
+                    <span class="text-gray-600 dark:text-gray-400">{{ item.label }}</span>
+                    <span class="font-medium text-gray-900 dark:text-white">
+                      {{ item.total }} · 採納 {{ formatPercent(getTypeAdoptionRate(item)) }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
-        <div v-else-if="assistanceStatsTab === 'references' && (referenceHelperStatsLoading || !referenceHelperStats)" class="space-y-3">
-          <USkeleton class="h-6 w-full" />
-          <USkeleton class="h-6 w-full" />
-        </div>
-        <div v-else class="space-y-3">
-          <div class="grid grid-cols-3 gap-3">
-            <div>
-              <p class="text-xs text-gray-500 dark:text-gray-400">總參考</p>
-              <p class="text-xl font-bold text-gray-900 dark:text-white">{{ referenceHelperStats.total }}</p>
-            </div>
-            <div>
-              <p class="text-xs text-green-700 dark:text-green-300">採用率</p>
-              <p class="text-xl font-bold text-green-700 dark:text-green-300">{{ formatPercent(referenceAdoptionRate) }}</p>
-            </div>
-            <div>
-              <p class="text-xs text-blue-700 dark:text-blue-300">待處理</p>
-              <p class="text-xl font-bold text-blue-700 dark:text-blue-300">{{ referenceHelperStats.pending }}</p>
-            </div>
+          <div v-else class="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+            暫無 AI 建議統計
           </div>
+        </template>
 
-          <div class="space-y-3 pt-3 border-t border-gray-100 dark:border-gray-800">
-            <div class="grid grid-cols-2 gap-x-4 gap-y-2">
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">直接採用</span>
-                <span class="font-bold text-green-600 dark:text-green-400">{{ referenceHelperStats.accepted }}</span>
+        <template v-else>
+          <div v-if="referenceHelperStatsLoading" class="space-y-3">
+            <USkeleton class="h-6 w-full" />
+            <USkeleton class="h-6 w-full" />
+          </div>
+          <div v-else-if="referenceHelperError" class="py-4 text-center space-y-2">
+            <p class="text-sm text-red-600 dark:text-red-400">{{ referenceHelperError }}</p>
+            <UButton size="xs" color="neutral" variant="outline" @click="retryReferenceHelperStats">重試</UButton>
+          </div>
+          <div v-else-if="referenceHelperStats" class="space-y-3">
+            <div class="grid grid-cols-3 gap-3">
+              <div>
+                <p class="text-xs text-gray-500 dark:text-gray-400">總參考</p>
+                <p class="text-xl font-bold text-gray-900 dark:text-white">{{ referenceHelperStats.total }}</p>
               </div>
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">修改採用</span>
-                <span class="font-bold text-blue-600 dark:text-blue-400">{{ referenceHelperStats.modified }}</span>
+              <div>
+                <p class="text-xs text-green-700 dark:text-green-300">採用率</p>
+                <p class="text-xl font-bold text-green-700 dark:text-green-300">{{ formatPercent(referenceAdoptionRate) }}</p>
               </div>
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">已略過</span>
-                <span class="font-bold text-red-600 dark:text-red-400">{{ referenceHelperStats.rejected }}</span>
-              </div>
-              <div class="flex items-center justify-between text-sm">
-                <span class="text-gray-600 dark:text-gray-400">已決策</span>
-                <span class="font-bold text-gray-900 dark:text-white">{{ referenceReviewedCount }}</span>
+              <div>
+                <p class="text-xs text-blue-700 dark:text-blue-300">待處理</p>
+                <p class="text-xl font-bold text-blue-700 dark:text-blue-300">{{ referenceHelperStats.pending }}</p>
               </div>
             </div>
 
-            <div v-if="displayedReferenceHelperTypes.length > 0">
-              <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">按參考類型</p>
-              <div class="space-y-2">
-                <div
-                  v-for="item in displayedReferenceHelperTypes"
-                  :key="item.type"
-                  class="flex items-center justify-between text-sm"
-                >
-                  <span class="text-gray-600 dark:text-gray-400">{{ item.label }}</span>
-                  <span class="font-medium text-gray-900 dark:text-white">
-                    {{ item.total }} · 採用 {{ formatPercent(getReferenceTypeAdoptionRate(item)) }}
-                  </span>
+            <div class="space-y-3 pt-3 border-t border-gray-100 dark:border-gray-800">
+              <div class="grid grid-cols-2 gap-x-4 gap-y-2">
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">直接採用</span>
+                  <span class="font-bold text-green-600 dark:text-green-400">{{ referenceHelperStats.accepted }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">修改採用</span>
+                  <span class="font-bold text-blue-600 dark:text-blue-400">{{ referenceHelperStats.modified }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">已略過</span>
+                  <span class="font-bold text-red-600 dark:text-red-400">{{ referenceHelperStats.rejected }}</span>
+                </div>
+                <div class="flex items-center justify-between text-sm">
+                  <span class="text-gray-600 dark:text-gray-400">已決策</span>
+                  <span class="font-bold text-gray-900 dark:text-white">{{ referenceReviewedCount }}</span>
+                </div>
+              </div>
+
+              <div v-if="displayedReferenceHelperTypes.length > 0">
+                <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">按參考類型</p>
+                <div class="space-y-2">
+                  <div
+                    v-for="item in displayedReferenceHelperTypes"
+                    :key="item.type"
+                    class="flex items-center justify-between text-sm"
+                  >
+                    <span class="text-gray-600 dark:text-gray-400">{{ item.label }}</span>
+                    <span class="font-medium text-gray-900 dark:text-white">
+                      {{ item.total }} · 採用 {{ formatPercent(getReferenceTypeAdoptionRate(item)) }}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
           </div>
-        </div>
+          <div v-else class="py-4 text-center text-sm text-gray-500 dark:text-gray-400">
+            暫無參考資料統計
+          </div>
+        </template>
       </UCard>
 
       <!-- Dialect Coverage Card -->
@@ -523,12 +565,16 @@
             <span class="font-semibold text-gray-900 dark:text-white">方言覆蓋</span>
           </div>
         </template>
-        <div v-if="dialectLoading || !dialectCoverage" class="space-y-3">
+        <div v-if="dialectLoading" class="space-y-3">
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
           <USkeleton class="h-6 w-full" />
         </div>
-        <div v-else class="space-y-4">
+        <div v-else-if="dialectError" class="py-4 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ dialectError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryCoverage">重試</UButton>
+        </div>
+        <div v-else-if="dialectCoverage" class="space-y-4">
           <!-- Coverage Rate -->
           <div class="flex items-center justify-between">
             <span class="text-sm text-gray-600 dark:text-gray-400">覆蓋率</span>
@@ -560,11 +606,14 @@
             暫無方言數據
           </div>
         </div>
+        <div v-else class="py-4 text-center text-gray-500 dark:text-gray-400 text-sm">
+          暫無方言數據
+        </div>
       </UCard>
     </div>
 
     <!-- Recent Activities (Side by Side) -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div :class="['grid gap-4', canReview ? 'grid-cols-1 lg:grid-cols-2' : 'grid-cols-1']">
       <!-- My Recent Activities -->
       <UCard
         v-if="isAuthenticated"
@@ -581,6 +630,11 @@
           <USkeleton class="h-12 w-full" />
           <USkeleton class="h-12 w-full" />
           <USkeleton class="h-12 w-full" />
+        </div>
+
+        <div v-else-if="myActivitiesError" class="py-6 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ myActivitiesError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryMyActivities">重試</UButton>
         </div>
 
         <div v-else-if="myActivities.length === 0" class="py-8 text-center text-gray-500 dark:text-gray-400">
@@ -610,6 +664,7 @@
             </div>
             <div class="flex items-center gap-2">
               <UButton
+                v-if="activity.action !== 'delete' && getHeadword(activity) !== '未知詞條'"
                 :to="`/entries?search=${encodeURIComponent(getHeadword(activity))}`"
                 size="xs"
                 color="primary"
@@ -648,6 +703,11 @@
           <USkeleton class="h-12 w-full" />
         </div>
 
+        <div v-else-if="allActivitiesError" class="py-6 text-center space-y-2">
+          <p class="text-sm text-red-600 dark:text-red-400">{{ allActivitiesError }}</p>
+          <UButton size="xs" color="neutral" variant="outline" @click="retryAllActivities">重試</UButton>
+        </div>
+
         <div v-else-if="allActivities.length === 0" class="py-8 text-center text-gray-500 dark:text-gray-400">
           暫無活動記錄
         </div>
@@ -675,6 +735,7 @@
             </div>
             <div class="flex items-center gap-2">
               <UButton
+                v-if="activity.action !== 'delete' && getHeadword(activity) !== '未知詞條'"
                 :to="`/entries?search=${encodeURIComponent(getHeadword(activity))}`"
                 size="xs"
                 color="primary"
@@ -708,45 +769,64 @@ definePageMeta({
 })
 
 const { user, isAuthenticated, canReview } = useAuth()
-const { siteStats, userStats, reviewerStats, loading: statsLoading, fetchStats } = useStats()
+const {
+  siteStats,
+  userStats,
+  reviewerStats,
+  loading: statsLoading,
+  siteError: siteStatsError,
+  userError: userStatsError,
+  reviewerError: reviewerStatsError,
+  fetchStats,
+  refresh: refreshStats
+} = useStats()
 const {
   stats: aiSuggestionStats,
   loading: aiSuggestionStatsLoading,
-  fetchStats: fetchAISuggestionStats
+  error: aiSuggestionError,
+  fetchStats: fetchAISuggestionStats,
+  refresh: refreshAISuggestionStats
 } = useAISuggestionStats()
 const {
   stats: referenceHelperStats,
   loading: referenceHelperStatsLoading,
-  fetchStats: fetchReferenceHelperStats
+  error: referenceHelperError,
+  fetchStats: fetchReferenceHelperStats,
+  refresh: refreshReferenceHelperStats
 } = useReferenceHelperStats()
 
-// 增強統計
 const {
   userStats: enhancedUserStats,
   reviewerStats: enhancedReviewerStats,
   loading: enhancedStatsLoading,
-  fetchStats: fetchEnhancedStats
+  userError: enhancedUserError,
+  reviewerError: enhancedReviewerError,
+  fetchStats: fetchEnhancedStats,
+  refresh: refreshEnhancedStats
 } = useEnhancedStats()
 
-// 方言覆蓋度
 const {
   data: dialectCoverage,
   loading: dialectLoading,
-  fetchCoverage
+  error: dialectError,
+  fetchCoverage,
+  refresh: refreshCoverage
 } = useDialectCoverage()
 
-// 我的最近活動 - 所有登錄用戶可見
 const {
   activities: myActivities,
   loading: myActivitiesLoading,
-  fetchActivities: fetchMyActivities
+  error: myActivitiesError,
+  fetchActivities: fetchMyActivities,
+  refresh: refreshMyActivities
 } = useRecentActivities(5, 'mine')
 
-// 全站最近活動 - 僅 reviewer/admin 可見
 const {
   activities: allActivities,
   loading: allActivitiesLoading,
-  fetchActivities: fetchAllActivities
+  error: allActivitiesError,
+  fetchActivities: fetchAllActivities,
+  refresh: refreshAllActivities
 } = useRecentActivities(5, 'all')
 
 const welcomeTitle = computed(() => {
@@ -796,11 +876,9 @@ const aiAdoptedCount = computed(() => {
   const stats = aiSuggestionStats.value
   return stats ? stats.accepted + stats.modified : 0
 })
-const aiAdoptionRate = computed(() => {
-  const stats = aiSuggestionStats.value
-  // 使用 API 回傳的 acceptanceRate（已正確以 reviewedTotal 為分母）
-  return stats ? stats.acceptanceRate : 0
-})
+const aiAdoptionRate = computed(() =>
+  aiReviewedCount.value > 0 ? aiAdoptedCount.value / aiReviewedCount.value : 0
+)
 const referenceReviewedCount = computed(() => {
   const stats = referenceHelperStats.value
   return stats ? stats.accepted + stats.modified + stats.rejected : 0
@@ -812,17 +890,61 @@ const referenceAdoptedCount = computed(() => {
 const referenceAdoptionRate = computed(() => referenceReviewedCount.value > 0 ? referenceAdoptedCount.value / referenceReviewedCount.value : 0)
 const displayedReferenceHelperTypes = computed(() => referenceHelperStats.value?.byType || [])
 
+function setAssistanceTab(tab: 'ai' | 'references') {
+  assistanceStatsTab.value = tab
+}
+
+function retryStats() {
+  refreshStats()
+}
+
+function retryEnhancedStats() {
+  refreshEnhancedStats()
+}
+
+function retryAISuggestionStats() {
+  refreshAISuggestionStats()
+}
+
+function retryReferenceHelperStats() {
+  refreshReferenceHelperStats()
+}
+
+function retryCoverage() {
+  refreshCoverage()
+}
+
+function retryMyActivities() {
+  refreshMyActivities()
+}
+
+function retryAllActivities() {
+  refreshAllActivities()
+}
+
+async function loadDashboardData() {
+  await Promise.all([
+    fetchStats(),
+    fetchCoverage(),
+    isAuthenticated.value ? fetchMyActivities() : Promise.resolve(),
+    isAuthenticated.value ? fetchEnhancedStats() : Promise.resolve(),
+    isAuthenticated.value && canReview.value ? fetchAllActivities() : Promise.resolve(),
+    isAuthenticated.value && canReview.value ? fetchAISuggestionStats() : Promise.resolve(),
+    isAuthenticated.value && canReview.value ? fetchReferenceHelperStats() : Promise.resolve()
+  ])
+}
+
 async function refreshAll() {
   isRefreshing.value = true
   try {
     await Promise.all([
-      fetchStats(),
-      fetchCoverage(),
-      fetchEnhancedStats(),
-      fetchMyActivities(),
-      canReview.value ? fetchAllActivities() : Promise.resolve(),
-      canReview.value ? fetchAISuggestionStats() : Promise.resolve(),
-      canReview.value ? fetchReferenceHelperStats() : Promise.resolve()
+      refreshStats(),
+      refreshCoverage(),
+      isAuthenticated.value ? refreshMyActivities() : Promise.resolve(),
+      isAuthenticated.value ? refreshEnhancedStats() : Promise.resolve(),
+      isAuthenticated.value && canReview.value ? refreshAllActivities() : Promise.resolve(),
+      isAuthenticated.value && canReview.value ? refreshAISuggestionStats() : Promise.resolve(),
+      isAuthenticated.value && canReview.value ? refreshReferenceHelperStats() : Promise.resolve()
     ])
   } finally {
     isRefreshing.value = false
@@ -874,7 +996,11 @@ function getActionLabel(action: EditHistoryAction): string {
 }
 
 function getHeadword(activity: EditHistory): string {
-  const snapshot = activity.afterSnapshot || activity.beforeSnapshot
+  const snapshot = activity.action === 'delete'
+    ? activity.beforeSnapshot
+    : (activity.afterSnapshot && Object.keys(activity.afterSnapshot).length > 0
+        ? activity.afterSnapshot
+        : activity.beforeSnapshot)
   if (snapshot && typeof snapshot === 'object') {
     const headword = snapshot.headword as { display?: string } | undefined
     if (headword?.display) return headword.display
@@ -903,17 +1029,30 @@ function formatTime(dateStr: string): string {
   })
 }
 
+let hasMountedOnce = false
+const lastUserId = ref(user.value?.id)
+
+watch(() => user.value?.id, (newId, oldId) => {
+  if (newId === oldId) return
+  lastUserId.value = newId
+  if (newId) {
+    loadDashboardData()
+  }
+})
+
 onMounted(() => {
-  fetchStats()
-  fetchCoverage()
-  if (isAuthenticated.value) {
-    fetchMyActivities()
-    fetchEnhancedStats()
-    if (canReview.value) {
-      fetchAllActivities()
-      fetchAISuggestionStats()
-      fetchReferenceHelperStats()
-    }
+  hasMountedOnce = true
+  lastUserId.value = user.value?.id
+  loadDashboardData()
+})
+
+onActivated(() => {
+  if (!hasMountedOnce) return
+  if (lastUserId.value !== user.value?.id) {
+    lastUserId.value = user.value?.id
+  }
+  if (user.value?.id) {
+    loadDashboardData()
   }
 })
 </script>

@@ -44,7 +44,8 @@ export const STABLE_ID_TEST_VECTORS = [
 
 /** 穩定 ID 正則：prefix + 24 位十六進制 */
 export function stableIdRegex(prefix: string): RegExp {
-  return new RegExp(`^${prefix}[0-9a-f]{24}$`)
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`^${escaped}[0-9a-f]{24}$`)
 }
 
 export function isStableId(id: string, prefix: string): boolean {

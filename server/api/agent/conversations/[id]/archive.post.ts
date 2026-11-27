@@ -1,5 +1,5 @@
 import { AgentConversation } from '../../../../utils/AgentConversation'
-import { isValidAgentConversationId } from '../../../../utils/agent/persistence'
+import { isValidAgentConversationId, recordAgentAuditEvent } from '../../../../utils/agent/persistence'
 import { connectDB } from '../../../../utils/db'
 
 export default defineEventHandler(async (event) => {
@@ -12,15 +12,27 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, message: '對話不存在或無權訪問' })
   }
   await connectDB()
-  const conversation = await AgentConversation.findOneAndUpdate(
-    { _id: id, ownerId: event.context.auth.id },
+
+  const archived = await AgentConversation.findOneAndUpdate(
+    { _id: id, ownerId: event.context.auth.id, archivedAt: { $exists: false } },
     { $set: { archivedAt: new Date() } },
     { returnDocument: 'after' }
   ).lean()
 
-  if (!conversation) {
+  if (archived) {
+    await recordAgentAuditEvent({
+      conversationId: archived._id.toString(),
+      actorId: event.context.auth.id,
+      eventType: 'conversation_archived',
+      metadata: { title: archived.title }
+    })
+    return { ok: true }
+  }
+
+  const existing = await AgentConversation.findOne({ _id: id, ownerId: event.context.auth.id }).select('_id archivedAt').lean()
+  if (!existing) {
     throw createError({ statusCode: 404, message: '對話不存在或無權訪問' })
   }
 
-  return { ok: true }
+  return { ok: true, alreadyArchived: true }
 })

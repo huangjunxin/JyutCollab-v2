@@ -114,4 +114,4 @@ ReferenceHelperEventSchema.index({ lexemeId: 1, createdAt: -1 })
 ReferenceHelperEventSchema.index({ helperType: 1, userAction: 1 })
 ReferenceHelperEventSchema.index({ sourceProvider: 1, userAction: 1 })
 
-export const ReferenceHelperEvent = mongoose.models.ReferenceHelperEvent || mongoose.model<IReferenceHelperEvent>('ReferenceHelperEvent', ReferenceHelperEventSchema)
+export const ReferenceHelperEvent: mongoose.Model<IReferenceHelperEvent> = (mongoose.models.ReferenceHelperEvent as mongoose.Model<IReferenceHelperEvent>) || mongoose.model<IReferenceHelperEvent>('ReferenceHelperEvent', ReferenceHelperEventSchema)

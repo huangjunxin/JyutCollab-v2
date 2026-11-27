@@ -30,9 +30,6 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  const u = doc as Record<string, unknown>
-  delete u.passwordHash
-
   const userId = session.user.id
   const [contributionCount, reviewCount] = await Promise.all([
     Entry.countDocuments({ createdBy: userId }),
@@ -42,24 +39,24 @@ export default defineEventHandler(async (event) => {
   return {
     success: true,
     data: {
-      id: u._id?.toString(),
-      email: u.email,
-      username: u.username,
-      displayName: u.displayName,
-      avatarUrl: u.avatarUrl,
-      location: u.location,
-      nativeDialect: u.nativeDialect,
-      role: u.role,
-      bio: u.bio,
-      dialectPermissions: (u.dialectPermissions as Array<{ dialectName: string; role?: string }>)?.map(p => ({
+      id: doc._id.toString(),
+      email: doc.email,
+      username: doc.username,
+      displayName: doc.displayName,
+      avatarUrl: doc.avatarUrl,
+      location: doc.location,
+      nativeDialect: doc.nativeDialect,
+      role: doc.role,
+      bio: doc.bio,
+      dialectPermissions: (doc.dialectPermissions || []).map(p => ({
         dialectName: p.dialectName,
         role: p.role ?? 'contributor'
-      })) ?? [],
-      hasGoogle: !!u.googleId,
+      })),
+      hasGoogle: !!doc.googleId,
       contributionCount,
       reviewCount,
-      createdAt: u.createdAt,
-      updatedAt: u.updatedAt
+      createdAt: doc.createdAt,
+      updatedAt: doc.updatedAt
     }
   }
 })

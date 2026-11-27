@@ -1,17 +1,17 @@
 import { z } from 'zod'
 import { ReferenceHelperEvent } from '../../../../utils/ReferenceHelperEvent'
 import { connectDB } from '../../../../utils/db'
-import { formatZodErrorToMessage } from '../../../../utils/validation'
+import { assertValidObjectId, boundedRecord, boundedUnknown, formatZodErrorToMessage } from '../../../../utils/validation'
 
 const ActionSchema = z.object({
   action: z.enum(['accepted', 'rejected', 'modified']),
-  entryId: z.string().optional(),
-  clientEntryKey: z.string().optional(),
-  lexemeId: z.string().optional(),
-  field: z.string().optional(),
-  acceptedContent: z.unknown().optional(),
-  finalContent: z.unknown().optional(),
-  metadata: z.record(z.string(), z.unknown()).optional()
+  entryId: z.string().max(64).optional(),
+  clientEntryKey: z.string().max(128).optional(),
+  lexemeId: z.string().max(64).optional(),
+  field: z.string().max(100).optional(),
+  acceptedContent: boundedUnknown().optional(),
+  finalContent: boundedUnknown().optional(),
+  metadata: boundedRecord().optional()
 })
 
 export default defineEventHandler(async (event) => {
@@ -24,15 +24,9 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const id = getRouterParam(event, 'id')
-    if (!id) {
-      throw createError({
-        statusCode: 400,
-        message: '缺少參考資料輔助事件 ID'
-      })
-    }
+    const id = assertValidObjectId(getRouterParam(event, 'id'), '參考資料輔助事件 ID')
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = ActionSchema.safeParse(body)
 
     if (!validated.success) {
@@ -104,10 +98,10 @@ export default defineEventHandler(async (event) => {
     }
   } catch (error: any) {
     console.error('[Reference Helper Action] Error:', error)
-    if (error.statusCode) throw error
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '更新參考資料輔助事件失敗'
+      message: '更新參考資料輔助事件失敗'
     })
   }
 })

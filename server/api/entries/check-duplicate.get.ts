@@ -1,16 +1,18 @@
 import { z } from 'zod'
 import { connectDB } from '../../utils/db'
 import { Entry } from '../../utils/Entry'
+import { getReviewableDialects } from '../../utils/auth'
+import { isValidObjectId } from '../../utils/validation'
 
 const QuerySchema = z.object({
-  headword: z.string().min(1),
-  dialect: z.string().min(1),
-  excludeId: z.string().optional()
+  headword: z.string().min(1).max(200),
+  dialect: z.string().min(1).max(50),
+  excludeId: z.string().max(64).optional()
 })
 
 /** 同方言 / 其他方言詞條均帶 senses、theme、meta 供前端預覽釋義與分類 */
 const mapEntryWithPreview = (e: any) => ({
-  id: e._id?.toString() || e.id,
+  id: e.id || e._id?.toString(),
   headword: e.headword,
   dialect: e.dialect,
   status: e.status,
@@ -22,11 +24,18 @@ const mapEntryWithPreview = (e: any) => ({
 
 /**
  * 檢查數據庫中是否已有相同詞頭的詞條（用於新建時重複性與參考提示）。
- * - sameDialect: 相同詞頭+相同方言（真正重複，需提示用戶）
- * - otherDialects: 相同詞頭、不同方言（可參考其他方言點已有詞條）
+ * 需認證；非審核員/管理員僅能檢視已發佈或本人建立的詞條。
  */
 export default defineEventHandler(async (event) => {
   try {
+    const auth = event.context.auth
+    if (!auth) {
+      throw createError({
+        statusCode: 401,
+        message: '請先登錄'
+      })
+    }
+
     await connectDB()
 
     const query = getQuery(event)
@@ -44,13 +53,27 @@ export default defineEventHandler(async (event) => {
       return { sameDialect: [], otherDialects: [] }
     }
 
-    const excludeFilter = excludeId ? { id: { $ne: excludeId } } : {}
+    const excludeFilter: Record<string, any> = {}
+    if (excludeId) {
+      excludeFilter.id = { $ne: excludeId }
+      if (isValidObjectId(excludeId)) {
+        excludeFilter._id = { $ne: excludeId }
+      }
+    }
+
+    const reviewScope = getReviewableDialects(auth)
+    const visibilityFilter: Record<string, any> = reviewScope === 'all'
+      ? {}
+      : reviewScope.length > 0
+        ? { $or: [{ status: 'approved' }, { createdBy: auth.id }, { 'dialect.name': { $in: reviewScope } }] }
+        : { $or: [{ status: 'approved' }, { createdBy: auth.id }] }
 
     const [sameDialectRaw, otherDialectsRaw] = await Promise.all([
       Entry.find({
         'headword.display': displayTrimmed,
         'dialect.name': dialect,
-        ...excludeFilter
+        ...excludeFilter,
+        ...visibilityFilter
       })
         .select('id headword dialect status createdAt senses theme meta')
         .sort({ createdAt: -1 })
@@ -59,7 +82,8 @@ export default defineEventHandler(async (event) => {
       Entry.find({
         'headword.display': displayTrimmed,
         'dialect.name': { $ne: dialect },
-        ...excludeFilter
+        ...excludeFilter,
+        ...visibilityFilter
       })
         .select('id headword dialect status createdAt senses theme meta')
         .sort({ createdAt: -1 })

@@ -9,6 +9,8 @@ export interface IUser {
   _id: string
   username: string
   email: string
+  emailVerified?: boolean
+  initialSetupCompleted?: boolean
   passwordHash?: string
   googleId?: string
   displayName?: string
@@ -43,6 +45,14 @@ const UserSchema = new mongoose.Schema<IUser>({
     unique: true,
     lowercase: true,
     trim: true
+  },
+  emailVerified: {
+    type: Boolean,
+    default: false
+  },
+  initialSetupCompleted: {
+    type: Boolean,
+    default: true
   },
   passwordHash: {
     type: String,

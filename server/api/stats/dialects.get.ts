@@ -1,9 +1,7 @@
 /**
- * 返回方言覆蓋度統計
- * 直接顯示每個方言點的詞條數量
+ * 返回方言覆蓋度統計（含 45 秒快取與別名貢獻者 Set 去重）
  */
 import { Entry } from '../../utils/Entry'
-import { User } from '../../utils/User'
 import { connectDB } from '../../utils/db'
 import { DIALECT_IDS, DIALECT_LABELS, getDialectColor, type DialectId } from '~shared/dialects'
 
@@ -34,81 +32,105 @@ function resolveDialectId(value: string | undefined | null): DialectId | null {
   return DIALECT_NAME_TO_ID.get(value) || null
 }
 
-export default defineEventHandler(async (event) => {
-  const userId = event.context.auth?.id
+const CACHE_TTL_MS = 45_000
+let dialectStatsCache: {
+  dialectMap: Map<string, { entries: number; approved: number; contributors: number }>
+  dialects: DialectCoverage[]
+  expiresAt: number
+} | null = null
 
-  try {
-    await connectDB()
+async function getGlobalDialectStats() {
+  const now = Date.now()
+  if (dialectStatsCache && now < dialectStatsCache.expiresAt) {
+    return dialectStatsCache
+  }
 
-    // 獲取每個方言的詞條統計
-    const dialectStats = await Entry.aggregate([
-      {
-        $group: {
-          _id: '$dialect.name',
-          total: { $sum: 1 },
-          approved: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
-          contributors: { $addToSet: '$createdBy' }
-        }
-      }
-    ])
+  await connectDB()
 
-    // 獲取用戶的方言權限
-    let userDialectPermissions: string[] = []
-    if (userId) {
-      const user = await User.findById(userId).select('dialectPermissions').lean()
-      if (user?.dialectPermissions) {
-        userDialectPermissions = user.dialectPermissions.map((p: any) => p.dialectName)
+  const dialectStats = await Entry.aggregate([
+    {
+      $group: {
+        _id: '$dialect.name',
+        total: { $sum: 1 },
+        approved: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
+        contributors: { $addToSet: '$createdBy' }
       }
     }
+  ])
 
-    // 構建方言覆蓋數據
-    const dialectMap = new Map<string, { entries: number; approved: number; contributors: number }>()
+  // 合併方言別名時以 Set 去重貢獻者，避免同一人重複計算
+  const rawMap = new Map<string, { entries: number; approved: number; contributorSet: Set<string> }>()
 
-    dialectStats.forEach(stat => {
-      const dialectId = resolveDialectId(stat._id) || 'other'
-      const existing = dialectMap.get(dialectId) || { entries: 0, approved: 0, contributors: 0 }
-      dialectMap.set(dialectId, {
-        entries: existing.entries + stat.total,
-        approved: existing.approved + stat.approved,
-        contributors: existing.contributors + (stat.contributors?.length || 0)
-      })
-    })
-
-    // 構建方言列表（只返回有詞條的方言）
-    const dialects: DialectCoverage[] = DIALECT_IDS
-      .filter(id => id !== 'other')
-      .map(id => {
-        const name = DIALECT_LABELS[id]
-        const stats = dialectMap.get(id)
-        if (!stats || stats.entries === 0) return null
-        return {
-          id,
-          name,
-          entries: stats.entries,
-          approved: stats.approved,
-          contributors: stats.contributors,
-          color: getDialectColor(id)
-        }
-      })
-      .filter((d): d is DialectCoverage => d !== null)
-      .sort((a, b) => b.entries - a.entries)
-
-    // 統計覆蓋的方言數量
-    const coveredCount = dialects.length
-    const totalDialects = DIALECT_IDS.length - 1 // 排除 'other'
-
-    // 用戶有權限方言的統計
-    const userDialects: UserDialectStats[] = userId ? userDialectPermissions.map(dialectName => {
-      const id = resolveDialectId(dialectName)
-      const stats = id ? dialectMap.get(id) || { entries: 0, approved: 0 } : { entries: 0, approved: 0 }
-      return {
-        id: id || '',
-        name: id ? DIALECT_LABELS[id] : dialectName,
-        entries: stats.entries,
-        approved: stats.approved,
-        hasPermission: true
+  for (const stat of dialectStats) {
+    const dialectId = resolveDialectId(stat._id) || 'other'
+    let existing = rawMap.get(dialectId)
+    if (!existing) {
+      existing = { entries: 0, approved: 0, contributorSet: new Set<string>() }
+      rawMap.set(dialectId, existing)
+    }
+    existing.entries += stat.total
+    existing.approved += stat.approved
+    if (Array.isArray(stat.contributors)) {
+      for (const c of stat.contributors) {
+        if (c) existing.contributorSet.add(String(c))
       }
-    }) : []
+    }
+  }
+
+  const dialectMap = new Map<string, { entries: number; approved: number; contributors: number }>()
+  for (const [dialectId, agg] of rawMap) {
+    dialectMap.set(dialectId, {
+      entries: agg.entries,
+      approved: agg.approved,
+      contributors: agg.contributorSet.size
+    })
+  }
+
+  const dialects: DialectCoverage[] = []
+  for (const id of DIALECT_IDS) {
+    if (id === 'other') continue
+    const stats = dialectMap.get(id)
+    if (!stats || stats.entries === 0) continue
+    dialects.push({
+      id,
+      name: DIALECT_LABELS[id],
+      entries: stats.entries,
+      approved: stats.approved,
+      contributors: stats.contributors,
+      color: getDialectColor(id)
+    })
+  }
+  dialects.sort((a, b) => b.entries - a.entries)
+
+  dialectStatsCache = { dialectMap, dialects, expiresAt: now + CACHE_TTL_MS }
+  return dialectStatsCache
+}
+
+export default defineEventHandler(async (event) => {
+  const auth = event.context.auth
+
+  try {
+    const { dialectMap, dialects } = await getGlobalDialectStats()
+
+    const coveredCount = dialects.length
+    const totalDialects = DIALECT_IDS.length - 1
+
+    const userDialectPermissions: string[] = (auth?.dialectPermissions || []).map(
+      (p: { dialectName: string }) => p.dialectName
+    )
+    const userDialects: UserDialectStats[] = auth
+      ? userDialectPermissions.map((dialectName: string) => {
+          const id = resolveDialectId(dialectName)
+          const stats = id ? dialectMap.get(id) || { entries: 0, approved: 0 } : { entries: 0, approved: 0 }
+          return {
+            id: id || '',
+            name: id ? DIALECT_LABELS[id] : dialectName,
+            entries: stats.entries,
+            approved: stats.approved,
+            hasPermission: true
+          }
+        })
+      : []
 
     return {
       totalDialects,
@@ -118,10 +140,11 @@ export default defineEventHandler(async (event) => {
       userDialects
     }
   } catch (error: any) {
-    console.error('[Stats Dialects API]', error?.message || error)
+    console.error('[Stats Dialects API]', error)
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '獲取方言統計失敗'
+      message: '獲取方言統計失敗'
     })
   }
 })

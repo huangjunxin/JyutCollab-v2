@@ -36,7 +36,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, message: `找不到原表格 ${cell} 對應的格` })
   }
 
-  const lexeme = await Lexeme.findOne({ id: cellState.lexemeId, 'meta.sourceBook': FAANJYUT_SOURCE_BOOK })
+  const lexeme = await Lexeme.findOne({
+    id: cellState.lexemeId,
+    'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+    'status.publicationStatus': { $ne: 'archived' }
+  })
     .select('meta.matrixOrder meta.sourceKey')
     .lean()
   if (!lexeme) {
@@ -47,9 +51,10 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, message: `原表格 ${cell} 對應的詞條缺少排序鍵` })
   }
 
-  // 排序位置 = matrixOrder ≤ 目標的詞條數（同值詞條按 id 次排序，頁碼近似）
+  // 排序位置 = matrixOrder ≤ 目標的未歸檔詞條數（同值詞條按 id 次排序，頁碼近似）
   const position = await Lexeme.countDocuments({
     'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+    'status.publicationStatus': { $ne: 'archived' },
     'meta.matrixOrder': { $lte: matrixOrder }
   })
   const page = Math.max(1, Math.ceil(position / perPage))

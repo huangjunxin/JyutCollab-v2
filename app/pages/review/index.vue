@@ -11,7 +11,7 @@
             審核隊列
           </h1>
           <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">
-            待審核詞條 <span class="font-semibold text-amber-600 dark:text-amber-400">{{ pagination.total }}</span> 個
+            {{ statusCountLabel }} <span class="font-semibold text-amber-600 dark:text-amber-400">{{ pagination.total }}</span> 個
           </p>
         </div>
       </div>
@@ -28,6 +28,7 @@
       :dialect-options="dialectOptions"
       :theme-filter-options="themeFilterOptions"
       :status-options="statusOptions"
+      :show-status-filter="true"
       :all-filter-value="ALL_FILTER_VALUE"
       @search="handleSearch"
     />
@@ -39,7 +40,7 @@
       </div>
       <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-2">載入失敗</h3>
       <p class="text-gray-500 dark:text-gray-400 mb-4">{{ error?.message || '無法載入審核隊列，請檢查網絡後重新整理頁面' }}</p>
-      <UButton color="primary" size="sm" @click="refreshEntries">重新載入</UButton>
+      <UButton color="primary" size="sm" @click="reloadEntries">重新載入</UButton>
     </div>
 
     <!-- Loading state -->
@@ -57,7 +58,7 @@
         <UIcon name="i-heroicons-check-circle" class="w-10 h-10 text-green-500" />
       </div>
       <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-2">審核隊列已清空</h3>
-      <p class="text-gray-500 dark:text-gray-400">所有詞條都已審核完畢</p>
+      <p class="text-gray-500 dark:text-gray-400">目前篩選條件下沒有需要處理的詞條</p>
     </div>
 
     <!-- Entry list (DictCard-style)，復用 EntryDetailCard -->
@@ -122,10 +123,11 @@
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <label for="review-reject-reason" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
               拒絕理由 <span class="text-red-500">*</span>
             </label>
             <UTextarea
+              id="review-reject-reason"
               v-model="rejectReason"
               placeholder="請説明拒絕原因，幫助貢獻者改進..."
               :rows="5"
@@ -135,7 +137,7 @@
 
           <template #footer>
             <div class="flex flex-col sm:flex-row justify-end gap-2">
-              <UButton color="neutral" variant="ghost" class="rounded-none [&>*]:rounded-none" @click="rejectModalOpen = false">
+              <UButton color="neutral" variant="ghost" class="rounded-none [&>*]:rounded-none" @click="closeRejectModal">
                 取消
               </UButton>
               <UButton
@@ -152,12 +154,12 @@
         </UCard>
       </template>
     </UModal>
-
   </div>
 </template>
 
 <script setup lang="ts">
 import type { Entry } from '~/types'
+import { useAuth } from '~/composables/useAuth'
 import { useSearchFilters } from '~/composables/useSearchFilters'
 import { useAgentActions } from '~/composables/useAgentActions'
 import { entryToDisplay } from '~/composables/useEntryDisplay'
@@ -168,11 +170,8 @@ definePageMeta({
   name: 'review-index'
 })
 
-useHead({
-  link: [
-    { rel: 'stylesheet', href: '/fonts/jyutcollab-headword-rare.css' }
-  ]
-})
+const toast = useToast()
+const { user } = useAuth()
 
 const currentPage = ref(1)
 const processing = ref<string | null>(null)
@@ -193,6 +192,30 @@ const {
   fetchContributors
 } = useSearchFilters({ statusDefault: 'pending_review' })
 
+const debouncedQuery = ref('')
+let searchDebounceTimer: ReturnType<typeof setTimeout> | null = null
+
+watch(searchQuery, (val) => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  const trimmed = val.trim()
+  searchDebounceTimer = setTimeout(() => {
+    currentPage.value = 1
+    debouncedQuery.value = trimmed
+  }, 300)
+})
+
+watch(
+  [() => filters.dialect, () => filters.status, () => filters.theme, () => filters.createdBy],
+  () => {
+    currentPage.value = 1
+  },
+  { flush: 'sync' }
+)
+
+const statusCountLabel = computed(() =>
+  filters.status === 'pending_review' ? '待審核詞條' : '符合條件詞條'
+)
+
 const pagination = reactive({
   total: 0,
   perPage: 10,
@@ -208,9 +231,10 @@ const cacheKey = computed(() => {
   const dialect = filters.dialect === ALL_FILTER_VALUE ? 'all' : filters.dialect
   const status = filters.status === ALL_FILTER_VALUE ? 'all' : filters.status
   const theme = filters.theme === ALL_FILTER_VALUE ? 'all' : filters.theme
-  const user = filters.createdBy || 'all'
-  const q = searchQuery.value.trim() || 'none'
-  return `review-live:${currentPage.value}:${dialect}:${status}:${theme}:${user}:${q}`
+  const createdBy = filters.createdBy || 'all'
+  const q = debouncedQuery.value || 'none'
+  const uid = user.value?.id || 'anon'
+  return `review-live:${uid}:${currentPage.value}:${dialect}:${status}:${theme}:${createdBy}:${q}`
 })
 
 interface ReviewResponse {
@@ -227,8 +251,8 @@ const { data: entries, pending: loading, refresh: refreshEntries, error } = useA
       perPage: pagination.perPage
     }
 
-    if (searchQuery.value.trim()) {
-      query.query = searchQuery.value.trim()
+    if (debouncedQuery.value) {
+      query.query = debouncedQuery.value
     }
     if (filters.dialect && filters.dialect !== ALL_FILTER_VALUE) {
       query.dialectName = filters.dialect
@@ -261,14 +285,44 @@ const { data: entries, pending: loading, refresh: refreshEntries, error } = useA
 const entryList = computed(() => entries.value?.data ?? [])
 
 watch(entryList, (list) => {
-  if (list.length === 0 && pagination.total > 0 && currentPage.value > 1 && !loading) {
+  if (list.length === 0 && pagination.total > 0 && currentPage.value > 1 && !loading.value) {
     currentPage.value = 1
   }
 })
 
-function handleSearch() {
-  currentPage.value = 1
+function reloadEntries() {
   refreshEntries()
+}
+
+function handleSearch() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  const trimmed = searchQuery.value.trim()
+  const willChangeKey = debouncedQuery.value !== trimmed || currentPage.value !== 1
+  currentPage.value = 1
+  debouncedQuery.value = trimmed
+  if (!willChangeKey) {
+    refreshEntries()
+  }
+}
+
+function resetStateForUser() {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
+  searchQuery.value = ''
+  debouncedQuery.value = ''
+  filters.dialect = ALL_FILTER_VALUE
+  filters.status = 'pending_review'
+  filters.theme = ALL_FILTER_VALUE
+  filters.createdBy = ''
+  currentPage.value = 1
+  rejectModalOpen.value = false
+  rejectingEntry.value = null
+  rejectReason.value = ''
 }
 
 provide('agentPageContext', computed(() => ({
@@ -284,35 +338,71 @@ provide('agentPageContext', computed(() => ({
   currentPage: currentPage.value
 })))
 
-// Watch for agent local actions (from AI assistant panel)
 const { pending: agentActions, dequeue: dequeueAgentAction } = useAgentActions()
 watch(agentActions, async (queue) => {
   if (!queue.length) return
-  const action = dequeueAgentAction()
-  if (!action) return
+  const agentAction = dequeueAgentAction()
+  if (!agentAction) return
 
-  switch (action.kind) {
+  switch (agentAction.kind) {
     case 'apply_filters':
-      if (action.filters?.query !== undefined) searchQuery.value = action.filters.query
-      if (action.filters?.dialect) filters.dialect = action.filters.dialect
-      if (action.filters?.status) filters.status = action.filters.status
-      if (action.filters?.theme) filters.theme = action.filters.theme
-      if (action.filters?.createdBy) filters.createdBy = action.filters.createdBy
+      if (agentAction.filters?.query !== undefined) {
+        searchQuery.value = agentAction.filters.query
+        debouncedQuery.value = agentAction.filters.query.trim()
+      }
+      if (agentAction.filters?.dialect) filters.dialect = agentAction.filters.dialect
+      if (agentAction.filters?.status) filters.status = agentAction.filters.status
+      if (agentAction.filters?.theme) filters.theme = agentAction.filters.theme
+      if (agentAction.filters?.createdBy) filters.createdBy = agentAction.filters.createdBy
       currentPage.value = 1
       break
 
     case 'open_entry':
-      if (action.entryId) {
-        searchQuery.value = action.entryId
+      if (agentAction.entryId) {
+        searchQuery.value = agentAction.entryId
+        debouncedQuery.value = agentAction.entryId.trim()
         currentPage.value = 1
       }
       break
   }
 }, { deep: true })
 
+let hasMountedOnce = false
+const lastUserId = ref(user.value?.id)
+
+watch(() => user.value?.id, (newId, oldId) => {
+  if (newId === oldId) return
+  lastUserId.value = newId
+  resetStateForUser()
+  if (newId) {
+    fetchContributors()
+    refreshEntries()
+  }
+})
+
 onMounted(() => {
-  refreshEntries()
+  hasMountedOnce = true
+  lastUserId.value = user.value?.id
   fetchContributors()
+})
+
+onActivated(() => {
+  if (!hasMountedOnce) return
+  if (lastUserId.value !== user.value?.id) {
+    lastUserId.value = user.value?.id
+    resetStateForUser()
+    if (user.value?.id) {
+      fetchContributors()
+    }
+  }
+  refreshEntries()
+})
+
+onBeforeUnmount(() => {
+  if (searchDebounceTimer) {
+    clearTimeout(searchDebounceTimer)
+    searchDebounceTimer = null
+  }
 })
 
 async function handleApprove(id: string) {
@@ -322,11 +412,18 @@ async function handleApprove(id: string) {
     await $fetch(`/api/reviews/${id}/approve`, {
       method: 'POST'
     })
+    toast.add({
+      title: '已通過審核',
+      color: 'success'
+    })
     await refreshEntries()
-  } catch (error: any) {
-    console.error('Failed to approve:', error)
-    const errorMessage = error?.data?.message || error?.message || '審核操作失敗'
-    alert(errorMessage)
+  } catch (err: any) {
+    const errorMessage = err?.data?.message || err?.message || '審核操作失敗'
+    toast.add({
+      title: '審核操作失敗',
+      description: errorMessage,
+      color: 'error'
+    })
     await refreshEntries()
   } finally {
     processing.value = null
@@ -338,6 +435,10 @@ function showRejectModal(entry: Entry) {
   rejectingEntry.value = entry
   rejectReason.value = ''
   rejectModalOpen.value = true
+}
+
+function closeRejectModal() {
+  rejectModalOpen.value = false
 }
 
 async function handleReject() {
@@ -353,18 +454,24 @@ async function handleReject() {
       }
     })
     rejectModalOpen.value = false
-    await refreshEntries()
     rejectingEntry.value = null
-  } catch (error: any) {
-    console.error('Failed to reject:', error)
-    const errorMessage = error?.data?.message || error?.message || '審核操作失敗'
-    alert(errorMessage)
+    toast.add({
+      title: '已拒絕詞條',
+      color: 'success'
+    })
+    await refreshEntries()
+  } catch (err: any) {
+    const errorMessage = err?.data?.message || err?.message || '審核操作失敗'
+    toast.add({
+      title: '審核操作失敗',
+      description: errorMessage,
+      color: 'error'
+    })
     await refreshEntries()
   } finally {
     rejecting.value = false
   }
 }
-
 </script>
 
 <style scoped>

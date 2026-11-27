@@ -1,12 +1,10 @@
 /**
  * 泛粵字表詞條詳情聚合（FaanjyutV1Design §7、§12 API 面清單）。
- *
- * 薄壳：按 id + sourceBook=faanjyut 取 Lexeme（找不到 404），其餘六路等值查詢全 lean，
- * 交由 assembleLexemeDetail（server/utils/faanjyut/lexeme-detail.ts）組裝七區塊。
- * 批注/歷史查詢先依本詞條的 cell/etymon/entry id 集合收窄，純函數內再做歸屬過濾（自洽可測）。
  */
+import mongoose from 'mongoose'
 import { assembleLexemeDetail } from '../../../utils/faanjyut/lexeme-detail'
 import { checkWriteFlag } from '../../../utils/faanjyut/cells'
+import { cellStateId } from '../../../utils/faanjyut/stable-id'
 import { Lexeme } from '../../../utils/Lexeme'
 import { Entry } from '../../../utils/Entry'
 import { ExternalEtymon } from '../../../utils/ExternalEtymon'
@@ -36,9 +34,8 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const [columns, cells, entries, etymons, links] = await Promise.all([
-      // 詳情頁「各方言點方音」只展示域內列；域外列/meta/boundary 由 externalMaterials 等獨立區塊承載
-      FaanJyutColumn.find({ sourceBook: 'faanjyut', status: 'active', sourceRole: { $in: ['domestic'] } })
+    const [allActiveColumns, cells, entries, etymons, links] = await Promise.all([
+      FaanJyutColumn.find({ sourceBook: 'faanjyut', status: 'active' })
         .select('id label shortLabel sourceRole dialectId languageCode regionCode order style status')
         .lean(),
       FaanJyutCellState.find({ lexemeId: id })
@@ -48,14 +45,16 @@ export default defineEventHandler(async (event) => {
         .select('_id id dialect headword phonetic senses')
         .lean(),
       ExternalEtymon.find({ lexemeId: id, 'meta.sourceBook': 'faanjyut', 'meta.softDeleted': { $ne: true } })
-        .select('id languageCode scriptForm raw phonetic gloss sourceType sourceDetail note meta')
+        .select('_id id languageCode scriptForm raw phonetic gloss sourceType sourceDetail note meta')
         .lean(),
       FaanJyutLink.find({ fromLexemeId: id })
         .select('id fromLexemeId toLexemeId targetKey targetRaw type rawSource rawLabel rawValue status')
         .lean()
     ])
 
-    // 鏈接目標詞條解析：toLexemeId 命中 → 附目標 representativeChar/sourceKey
+    const domesticColumns = allActiveColumns.filter((col: any) => col.sourceRole === 'domestic')
+    const columnLabelById = new Map(allActiveColumns.map((col: any) => [col.id, col.label]))
+
     const linkTargetIds = [...new Set(
       links
         .map((link: any) => link.toLexemeId)
@@ -81,11 +80,14 @@ export default defineEventHandler(async (event) => {
       }
     })
 
-    // 批注：僅取可能屬於本詞條的目標（lexeme=自身 / cell=本詞條格集 / etymon=本詞條域外集）
-    const cellIds = cells.map((cell: any) => cell.id)
+    // 批注：按現有 CellState + 全量 active 列預計算的 cellStateId 查詢，避免漏查無 CellState 的格批注
+    const cellIds = [...new Set([
+      ...cells.map((cell: any) => cell.id),
+      ...allActiveColumns.map((col: any) => cellStateId(id, col.id))
+    ])]
     const etymonIds = etymons.map((etymon: any) => etymon.id)
     const comments = await FaanJyutComment.find({
-      deletedAt: null,  // 审计 L10：软删批注不展示
+      deletedAt: null,
       $or: [
         { targetType: 'lexeme', targetId: id },
         ...(cellIds.length ? [{ targetType: 'cell', targetId: { $in: cellIds } }] : []),
@@ -93,33 +95,71 @@ export default defineEventHandler(async (event) => {
       ]
     }).lean()
 
-    // 編輯歷史：按本詞條泛粵 entries 的 _id（Mongo ObjectId 字符串）聚合。
-    // 平台所有寫側一律存 entry._id.toString()，此處按同一約定查詢（見 FaanjyutV1Design §13.1 既有問題 1；
-    // P2 導入不寫 EditHistory，故此前按應用層 fj_ id 查詢的錯誤從未暴露）。
-    const entryIds = entries
-      .map((entry: any) => entry._id?.toString?.() ?? entry._id)
-      .filter((value: unknown): value is string => typeof value === 'string' && value.length > 0)
-    const histories = entryIds.length
-      ? await EditHistory.find({ entryId: { $in: entryIds } }).lean()
-      : []
+    // 編輯歷史：聚合 Entry、ExternalEtymon、元數據列 EditHistory 以及 faanjyut_cell_history
+    const historyEntryIds = [
+      ...entries.map((entry: any) => entry._id?.toString?.() ?? entry._id),
+      ...etymons.map((etymon: any) => etymon._id?.toString?.() ?? etymon._id),
+      ...allActiveColumns.map((col: any) => `faanjyut:${id}:${col.id}`)
+    ].filter((value: unknown): value is string => typeof value === 'string' && value.length > 0)
+
+    const [editHistories, cellHistories] = await Promise.all([
+      historyEntryIds.length
+        ? EditHistory.find({ entryId: { $in: historyEntryIds } }).sort({ createdAt: -1 }).limit(200).lean()
+        : Promise.resolve([]),
+      mongoose.connection.db
+        ? mongoose.connection.db
+            .collection<any>('faanjyut_cell_history')
+            .find({ lexemeId: id })
+            .sort({ createdAt: -1 })
+            .limit(200)
+            .toArray()
+        : Promise.resolve([])
+    ])
+
+    // 僅補充 EditHistory 未覆蓋的格變更（如已刪 Entry 的格清空、新建初始格等）
+    const existingHistoryKeys = new Set(
+      editHistories.map((h: any) => {
+        const ts = h.createdAt ? Math.floor(new Date(h.createdAt).getTime() / 2000) : 0
+        return `${h.userId}:${ts}`
+      })
+    )
+    const supplementaryHistories = cellHistories
+      .filter((ch: any) => {
+        const ts = ch.createdAt ? Math.floor(new Date(ch.createdAt).getTime() / 2000) : 0
+        return !existingHistoryKeys.has(`${ch.userId}:${ts}`)
+      })
+      .map((ch: any) => ({
+        _id: String(ch._id),
+        entryId: `faanjyut:${ch.lexemeId}:${ch.columnId}`,
+        userId: String(ch.userId ?? ''),
+        action: ch.previousValue ? (ch.value ? 'update' : 'delete') : 'create',
+        changedFields: [columnLabelById.get(ch.columnId) ?? ch.columnId],
+        beforeSnapshot: { value: ch.previousValue ?? '' },
+        afterSnapshot: { value: ch.value ?? '' },
+        createdAt: ch.createdAt
+      }))
 
     const data = assembleLexemeDetail({
       lexeme,
-      columns: columns.map(column => ({ ...column, style: column.style ? { ...column.style } : null })),
+      columns: domesticColumns.map((column: any) => ({ ...column, style: column.style ? { ...column.style } : null })),
+      allColumns: allActiveColumns.map((column: any) => ({ ...column, style: column.style ? { ...column.style } : null })),
       cells,
-      entries: entries.map(entry => ({ ...entry, headword: entry.headword ? { ...entry.headword } : null, phonetic: entry.phonetic ? { ...entry.phonetic } : null, senses: entry.senses?.map(sense => ({ ...sense })) })),
+      entries: entries.map((entry: any) => ({
+        ...entry,
+        headword: entry.headword ? { ...entry.headword } : null,
+        phonetic: entry.phonetic ? { ...entry.phonetic } : null,
+        senses: entry.senses?.map((sense: any) => ({ ...sense }))
+      })),
       etymons,
       links: enrichedLinks,
       comments,
-      histories
+      histories: [...editHistories, ...supplementaryHistories] as any
     })
 
-    // 2026-08-06 方案 A：詳情頁綜合音編輯權限（admin && 寫入 flag），與 cells 同源判定
     const config = useRuntimeConfig(event)
     const writeEnabled = !checkWriteFlag(config)
-    const canEditComposite = writeEnabled && event.context.auth?.role === 'admin'
 
-    return { success: true, data, writeEnabled, canEditComposite }
+    return { success: true, data, writeEnabled }
   } catch (error: any) {
     console.error('Get faanjyut lexeme detail error:', error?.message ?? error)
     if (error?.statusCode) throw error

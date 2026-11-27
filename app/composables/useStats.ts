@@ -2,7 +2,10 @@ import type { SiteStats, UserStats, ReviewerStats } from '~/types'
 import { useCachedAsyncData, CACHE_TTL } from './useDataCache'
 
 export const useStats = () => {
-  const { isAuthenticated, canReview } = useAuth()
+  const { user, isAuthenticated, canReview } = useAuth()
+
+  const userStatsKey = computed(() => `stats:user:${user.value?.id || 'anon'}`)
+  const reviewerStatsKey = computed(() => `stats:reviewer:${user.value?.id || 'anon'}`)
 
   const siteStatsAsync = useCachedAsyncData<SiteStats>(
     'stats:site',
@@ -16,8 +19,8 @@ export const useStats = () => {
   )
 
   const userStatsAsync = useCachedAsyncData<UserStats | null>(
-    'stats:user',
-    () => $fetch<UserStats>('/api/stats/mine').catch(() => null),
+    userStatsKey,
+    () => $fetch<UserStats>('/api/stats/mine'),
     {
       ttl: CACHE_TTL.stats,
       lazy: true,
@@ -27,8 +30,8 @@ export const useStats = () => {
   )
 
   const reviewerStatsAsync = useCachedAsyncData<ReviewerStats | null>(
-    'stats:reviewer',
-    () => $fetch<ReviewerStats>('/api/stats/reviewer').catch(() => null),
+    reviewerStatsKey,
+    () => $fetch<ReviewerStats>('/api/stats/reviewer'),
     {
       ttl: CACHE_TTL.stats,
       lazy: true,
@@ -37,30 +40,33 @@ export const useStats = () => {
     }
   )
 
-  const loading = computed(() => 
-    siteStatsAsync.pending.value || 
-    (isAuthenticated.value && userStatsAsync.pending.value) ||
-    (canReview.value && reviewerStatsAsync.pending.value)
+  const loading = computed(() =>
+    siteStatsAsync.pending.value ||
+    siteStatsAsync.status.value === 'idle' ||
+    (isAuthenticated.value && (userStatsAsync.pending.value || userStatsAsync.status.value === 'idle')) ||
+    (canReview.value && (reviewerStatsAsync.pending.value || reviewerStatsAsync.status.value === 'idle'))
   )
 
-  const error = ref<string | null>(null)
+  const siteError = computed(() => siteStatsAsync.error.value?.message || null)
+  const userError = computed(() => userStatsAsync.error.value?.message || null)
+  const reviewerError = computed(() => reviewerStatsAsync.error.value?.message || null)
+  const error = computed(() => siteError.value || userError.value || reviewerError.value || null)
+
+  async function runFetch(cause?: 'initial') {
+    const opts = cause ? { cause } : undefined
+    await Promise.all([
+      siteStatsAsync.execute(opts),
+      isAuthenticated.value ? userStatsAsync.execute(opts) : Promise.resolve(),
+      canReview.value ? reviewerStatsAsync.execute(opts) : Promise.resolve()
+    ])
+  }
 
   async function fetchStats() {
-    error.value = null
-    
-    try {
-      await Promise.all([
-        siteStatsAsync.execute(),
-        isAuthenticated.value ? userStatsAsync.execute() : Promise.resolve(),
-        canReview.value ? reviewerStatsAsync.execute() : Promise.resolve()
-      ])
-    } catch (e: any) {
-      error.value = e?.message || '獲取統計失敗'
-    }
+    await runFetch('initial')
   }
 
   async function refresh() {
-    await fetchStats()
+    await runFetch()
   }
 
   return {
@@ -68,6 +74,9 @@ export const useStats = () => {
     userStats: userStatsAsync.data,
     reviewerStats: reviewerStatsAsync.data,
     loading,
+    siteError,
+    userError,
+    reviewerError,
     error,
     fetchStats,
     refresh

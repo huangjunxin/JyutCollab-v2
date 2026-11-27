@@ -1,7 +1,9 @@
-export interface AuthUserDialectPermission {
+export interface DialectPermission {
   dialectName: string
   role: 'contributor' | 'reviewer'
 }
+
+export type AuthUserDialectPermission = DialectPermission
 
 export interface AuthUser {
   id: string
@@ -10,7 +12,7 @@ export interface AuthUser {
   displayName?: string
   avatarUrl?: string
   role: 'contributor' | 'reviewer' | 'admin'
-  dialectPermissions: AuthUserDialectPermission[]
+  dialectPermissions: DialectPermission[]
 }
 
 export interface RegisterData {
@@ -20,7 +22,9 @@ export interface RegisterData {
   displayName?: string
   location?: string
   nativeDialect?: string
-  dialect?: string
+  /** 可編輯的方言點（多選，至少一項） */
+  dialects: string[]
+  turnstileToken?: string
 }
 
 export interface LoginData {

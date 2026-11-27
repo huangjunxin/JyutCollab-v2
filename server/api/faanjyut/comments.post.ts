@@ -2,22 +2,49 @@ import { randomUUID } from 'node:crypto'
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { FaanJyutComment } from '../../utils/FaanJyutComment'
+import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
+import { Lexeme } from '../../utils/Lexeme'
 import { User } from '../../utils/User'
+import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
+import { checkWriteFlag } from '../../utils/faanjyut/cells'
 import { cellStateId } from '../../utils/faanjyut/stable-id'
+import { parseFaanjyutInput } from '../../utils/faanjyut/http'
+
 const Body = z.object({
   lexemeId: z.string().min(1),
   columnId: z.string().min(1).optional(),
   body: z.string().trim().min(1).max(5000),
   parentId: z.string().optional(),
 })
+
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
-  const body = Body.parse(await readBody(event))
+  const flagError = checkWriteFlag(useRuntimeConfig(event))
+  if (flagError) throw createError({ statusCode: 503, message: flagError })
+
+  const body = parseFaanjyutInput(Body, await readBody(event))
   await connectDB()
-  const profile = await User.findById(user.id)
-    .select('displayName username')
-    .lean()
+
+  const [lexemeExists, columnExists, profile] = await Promise.all([
+    Lexeme.exists({
+      id: body.lexemeId,
+      'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+    }),
+    body.columnId
+      ? FaanJyutColumn.exists({
+          id: body.columnId,
+          sourceBook: FAANJYUT_SOURCE_BOOK,
+          status: 'active',
+        })
+      : Promise.resolve(true),
+    User.findById(user.id).select('displayName username').lean(),
+  ])
+  if (!lexemeExists)
+    throw createError({ statusCode: 404, message: '詞條不存在' })
+  if (!columnExists)
+    throw createError({ statusCode: 404, message: '目標列不存在' })
+
   const targetId = body.columnId
     ? cellStateId(body.lexemeId, body.columnId)
     : body.lexemeId
@@ -55,32 +82,28 @@ export default defineEventHandler(async (event) => {
         { session },
       )
       if (parent?.authorId && parent.authorId !== user.id)
-        await db
-          .collection('notifications')
-          .insertOne(
-            {
-              id: randomUUID(),
-              userId: parent.authorId,
-              type: 'system',
-              title: '泛粵批註有新回覆',
-              message: `${profile?.displayName || profile?.username || '協作者'}：${body.body.slice(0, 200)}`,
-              actionUrl: `/faanjyut/lexemes/${body.lexemeId}?tab=comments${body.columnId ? `&column=${encodeURIComponent(body.columnId)}` : ''}`,
-              isRead: false,
-              createdAt: now,
-            },
-            { session },
-          )
-      await db
-        .collection('faanjyut_events')
-        .insertOne(
+        await db.collection('notifications').insertOne(
           {
-            type: 'comment.changed',
-            payload: { lexemeId: body.lexemeId, columnId: body.columnId },
+            id: randomUUID(),
+            userId: parent.authorId,
+            type: 'system',
+            title: '泛粵批註有新回覆',
+            message: `${profile?.displayName || profile?.username || '協作者'}：${body.body.slice(0, 200)}`,
+            actionUrl: `/faanjyut/lexemes/${encodeURIComponent(body.lexemeId)}?tab=comments${body.columnId ? `&column=${encodeURIComponent(body.columnId)}` : ''}`,
+            isRead: false,
             createdAt: now,
-            expiresAt: new Date(now.getTime() + 86400000),
           },
           { session },
         )
+      await db.collection('faanjyut_events').insertOne(
+        {
+          type: 'comment.changed',
+          payload: { lexemeId: body.lexemeId, columnId: body.columnId },
+          createdAt: now,
+          expiresAt: new Date(now.getTime() + 86400000),
+        },
+        { session },
+      )
     })
   } finally {
     await session.endSession()

@@ -1,14 +1,17 @@
 import { z } from 'zod'
+import { canReviewDialect } from '../../../utils/auth'
+import { ENTRY_VERSION_CONFLICT_MESSAGE, entryVersion } from '../../../utils/entry-version'
+import { formatZodErrorToMessage, isValidObjectId } from '../../../utils/validation'
 import { createNotificationSafely, getEntryNotificationRecipients } from '../../../utils/Notification'
 import { assertNotFaanJyutEntry } from '../../../utils/faanjyut/intercept'
 
 const ApproveSchema = z.object({
-  notes: z.string().optional()
+  notes: z.string().trim().max(500, '審核備註最多500個字符').optional(),
+  baseVersion: z.number().int().min(0).optional()
 })
 
 export default defineEventHandler(async (event) => {
   try {
-    // 檢查認證
     if (!event.context.auth) {
       throw createError({
         statusCode: 401,
@@ -17,12 +20,6 @@ export default defineEventHandler(async (event) => {
     }
 
     const user = event.context.auth
-    if (user.role !== 'reviewer' && user.role !== 'admin') {
-      throw createError({
-        statusCode: 403,
-        message: '無權執行審核操作'
-      })
-    }
 
     await connectDB()
 
@@ -34,14 +31,17 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const body = await readBody(event)
-    const validated = ApproveSchema.safeParse(body || {})
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
+    const validated = ApproveSchema.safeParse(body)
+    if (!validated.success) {
+      throw createError({
+        statusCode: 400,
+        message: formatZodErrorToMessage(validated.error)
+      })
+    }
 
-    // 先用自定義 id 查找，如果失敗且 id 格式像 ObjectId 再嘗試 _id
     let entry = await Entry.findOne({ id })
-
-    // 如果沒找到，且 id 看起來像 MongoDB ObjectId，再嘗試用 _id 查找
-    if (!entry && /^[a-f\d]{24}$/i.test(id)) {
+    if (!entry && isValidObjectId(id)) {
       entry = await Entry.findById(id)
     }
 
@@ -52,10 +52,23 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 泛粵字表數據一律拒絕普通寫入口（FaanjyutV1Design.md §9）
     assertNotFaanJyutEntry(entry)
 
-    // 檢查是否已被其他審核員審核（並發保護）
+    if (!canReviewDialect(user, entry.dialect?.name || '')) {
+      throw createError({
+        statusCode: 403,
+        message: '無權審核此方言詞條'
+      })
+    }
+
+    // 雙人複核控制：非管理員審核員不可審批本人建立的詞條
+    if (user.role !== 'admin' && entry.createdBy === user.id) {
+      throw createError({
+        statusCode: 403,
+        message: '審核員不可審批自己建立的詞條'
+      })
+    }
+
     if (entry.status !== 'pending_review') {
       throw createError({
         statusCode: 400,
@@ -63,35 +76,45 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 保存審核前快照
+    const { notes, baseVersion } = validated.data
+    if (baseVersion !== undefined && entryVersion(entry) !== baseVersion) {
+      throw createError({
+        statusCode: 409,
+        message: ENTRY_VERSION_CONFLICT_MESSAGE
+      })
+    }
+
     const beforeSnapshot = entry.toObject()
 
-    // 使用 findOneAndUpdate 進行原子操作，確保並發安全
+    const updateFilter: Record<string, any> = {
+      _id: entry._id,
+      status: 'pending_review'
+    }
+    if (baseVersion !== undefined) {
+      updateFilter.__v = baseVersion
+    }
+
     const updatedEntry = await Entry.findOneAndUpdate(
-      {
-        _id: entry._id,
-        status: 'pending_review'
-      },
+      updateFilter,
       {
         $set: {
           status: 'approved',
           reviewedBy: user.id,
           reviewedAt: new Date(),
-          ...(validated.data?.notes ? { reviewNotes: validated.data.notes } : {})
-        }
+          ...(notes ? { reviewNotes: notes } : {})
+        },
+        $inc: { __v: 1 }
       },
       { returnDocument: 'after' }
     )
 
-    // 如果更新失敗，說明狀態已被其他請求修改
     if (!updatedEntry) {
       throw createError({
         statusCode: 409,
-        message: '該詞條已被其他審核員處理'
+        message: baseVersion !== undefined ? ENTRY_VERSION_CONFLICT_MESSAGE : '該詞條已被其他審核員處理'
       })
     }
 
-    // 創建編輯歷史
     await EditHistory.create({
       entryId: updatedEntry._id.toString(),
       userId: user.id,
@@ -102,7 +125,6 @@ export default defineEventHandler(async (event) => {
       comment: '審核通過'
     })
 
-    // 發送審核通過通知給詞條相關用戶（createdBy/updatedBy 去重，排除審核者本人）
     const recipients = getEntryNotificationRecipients(updatedEntry.toObject(), user.id)
     const entryHeadword = updatedEntry.headword?.display || ''
     const entryDialect = updatedEntry.dialect?.name || ''
@@ -124,7 +146,8 @@ export default defineEventHandler(async (event) => {
       message: '詞條已通過審核',
       data: {
         id: updatedEntry.id,
-        status: updatedEntry.status
+        status: updatedEntry.status,
+        version: entryVersion(updatedEntry)
       }
     }
   } catch (error: any) {

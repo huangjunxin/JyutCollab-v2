@@ -215,17 +215,17 @@ function main(): void {
     process.exit(1)
   }
 
-  // 审计 L15：默认产物目录按模式分离（写模式 → write/，dry-run → dry-run/，防报告混放）
-  const reportDir = args.reportDir ?? (writeMode
-    ? resolve(root, '.artifacts/faanjyut/write')
-    : resolve(root, '.artifacts/faanjyut/dry-run'))
-
   const runId = `fjdr_${nanoid(16)}`
+  const batchId = writeMode ? `fjb_${nanoid(16)}` : null
+  // 寫入模式默認按 batchId 獨立落盤，避免新批次覆蓋歷史批次報告
+  const reportDir = args.reportDir ?? (writeMode
+    ? resolve(root, '.artifacts/faanjyut/write', batchId as string)
+    : resolve(root, '.artifacts/faanjyut/dry-run'))
   const startedAt = new Date().toISOString()
   const environment = args.environment as Environment
 
   const run = writeMode
-    ? runWrite(args.input, args.mode as 'initial' | 'final_cutover', environment, args.confirmWrite as string, reportDir, runId, startedAt, mongoUri)
+    ? runWrite(args.input, args.mode as 'initial' | 'final_cutover', environment, args.confirmWrite as string, reportDir, runId, batchId as string, startedAt, mongoUri)
     : runDryRun(args.input, environment, reportDir, runId, startedAt, mongoUri)
 
   run
@@ -296,6 +296,7 @@ async function runWrite(
   confirmWrite: string,
   reportDir: string,
   runId: string,
+  batchId: string,
   startedAt: string,
   mongoUri: string
 ): Promise<number> {
@@ -328,15 +329,15 @@ async function runWrite(
       dbPhaseWarnings: dbResult.warnings
     })
     console.log(`預檢完成：blockers=${precheck.blockers.length} warnings=${precheck.warnings.length}`)
+    // 無論通過或失敗皆落盤預檢與索引計劃報告，對齊批次詳情 API 契約
+    const precheckPaths = writeDryRunReports(reportDir, precheck, dbResult.indexPlan)
     if (!precheck.passed) {
-      const paths = writeDryRunReports(reportDir, precheck, dbResult.indexPlan)
       console.error('預檢存在 blocker，整批中止（契約 §9：insert-only，任何目標衝突寫前中止）')
-      for (const p of paths) console.error(`  預檢報告: ${p}`)
+      for (const p of precheckPaths) console.error(`  預檢報告: ${p}`)
       return 2
     }
 
     // 2) 批次寫入
-    const batchId = `fjb_${nanoid(16)}`
     console.log(`預檢通過，開始寫入：batchId=${batchId} mode=${mode} bulkSize=${DEFAULT_BULK_SIZE}`)
     const result = await runWriteImport(adaptMongooseWriteDb(mongoose.connection), input, validated, {
       batchId,
@@ -344,6 +345,7 @@ async function runWrite(
       environment,
       precheckRunId: runId,
       reportDir,
+      skipRevalidation: true,
       onProgress: (collection, written) => console.log(`  寫入 ${collection}: ${written}`)
     })
 

@@ -16,7 +16,7 @@ export interface IFaanJyutImportBatch {
   sourceExportedAt?: Date
   mode: 'initial' | 'final_cutover'
   environment: 'local' | 'staging' | 'production'
-  status: 'running' | 'completed' | 'failed' | 'interrupted' | 'rolled_back'
+  status: 'running' | 'completed' | 'failed' | 'interrupted' | 'rolling_back' | 'rolled_back'
   source: {
     sourceWorkbook: string
     sourceFileSha256: string
@@ -70,7 +70,7 @@ const FaanJyutImportBatchSchema = new mongoose.Schema<IFaanJyutImportBatch>({
   sourceExportedAt: { type: Date },
   mode: { type: String, enum: ['initial', 'final_cutover'], required: true },
   environment: { type: String, enum: ['local', 'staging', 'production'], required: true },
-  status: { type: String, enum: ['running', 'completed', 'failed', 'interrupted', 'rolled_back'], required: true },
+  status: { type: String, enum: ['running', 'completed', 'failed', 'interrupted', 'rolling_back', 'rolled_back'], required: true },
   source: {
     sourceWorkbook: { type: String, required: true },
     sourceFileSha256: { type: String, required: true },
@@ -119,4 +119,6 @@ FaanJyutImportBatchSchema.index({ sourceBook: 1, sourceFileSha256: 1 })
 FaanJyutImportBatchSchema.index({ status: 1, startedAt: -1 })
 FaanJyutImportBatchSchema.index({ mode: 1, startedAt: -1 })
 
-export const FaanJyutImportBatch = mongoose.models.FaanJyutImportBatch || mongoose.model<IFaanJyutImportBatch>('FaanJyutImportBatch', FaanJyutImportBatchSchema)
+export const FaanJyutImportBatch: mongoose.Model<IFaanJyutImportBatch> =
+  (mongoose.models.FaanJyutImportBatch as mongoose.Model<IFaanJyutImportBatch>) ||
+  mongoose.model<IFaanJyutImportBatch>('FaanJyutImportBatch', FaanJyutImportBatchSchema)

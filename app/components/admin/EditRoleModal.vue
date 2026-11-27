@@ -17,6 +17,7 @@
               variant="ghost"
               size="sm"
               icon="i-heroicons-x-mark"
+              aria-label="關閉"
               @click="$emit('update:open', false)"
             />
           </div>
@@ -28,8 +29,9 @@
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">角色 <span class="text-red-500">*</span></label>
+            <label for="edit-role-select" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">角色 <span class="text-red-500">*</span></label>
             <USelect
+              id="edit-role-select"
               v-model="selectedRole"
               :items="roleOptions"
               placeholder="選擇角色"
@@ -46,7 +48,7 @@
 
         <template #footer>
           <div class="flex justify-end gap-2">
-            <UButton color="gray" variant="ghost" @click="$emit('update:open', false)">
+            <UButton color="neutral" variant="ghost" @click="$emit('update:open', false)">
               取消
             </UButton>
             <UButton color="primary" :loading="loading" @click="handleSave">
@@ -83,9 +85,8 @@ const roleOptions = [
   { value: 'admin', label: '管理員' }
 ]
 
-// Watch for user changes to update selected role
-watch(() => props.user, (newUser) => {
-  if (newUser) {
+watch([() => props.open, () => props.user], ([isOpen, newUser]) => {
+  if (isOpen && newUser) {
     selectedRole.value = newUser.role
   }
 }, { immediate: true })

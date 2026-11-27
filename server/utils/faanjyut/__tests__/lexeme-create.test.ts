@@ -149,8 +149,9 @@ class FakeLexemeCreateDb implements LexemeCreateDb {
         return { id: lexeme.id as string }
       },
       nextSourceKeySeq: async () => (this.counterSeq += 1),
+      recordCellHistory: async () => {},
       // 域外列寫入方法 stub（新建詞條只用域內列，永不調用）
-      findExternalEtymon: async () => null,
+      findExternalEtymons: async () => [],
       createExternalEtymon: async () => { throw new Error('域外列寫入不適用於新建詞條') },
       updateExternalEtymon: async () => { throw new Error('域外列寫入不適用於新建詞條') },
       deleteExternalEtymon: async () => { throw new Error('域外列寫入不適用於新建詞條') }

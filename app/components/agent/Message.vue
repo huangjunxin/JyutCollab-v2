@@ -24,10 +24,10 @@
       </div>
     </div>
 
-    <div class="agent-markdown text-sm text-gray-900 dark:text-gray-100" v-html="renderMarkdown(primaryMarkdown)" />
+    <div v-if="primaryMarkdown" class="agent-markdown text-sm text-gray-900 dark:text-gray-100" v-html="renderMarkdown(primaryMarkdown)" />
 
     <details
-      v-if="message.streamingToolCall || message.toolCall"
+      v-if="hasToolDetails"
       class="mt-3 rounded-md border border-blue-100 bg-blue-50/60 p-2 text-xs dark:border-blue-900 dark:bg-blue-950/20"
       @toggle="emit('content-resize')"
     >
@@ -43,13 +43,17 @@
         </div>
         <pre v-if="message.streamingToolCall.argumentsText" class="max-h-28 overflow-auto rounded bg-gray-50 p-2 text-[11px] dark:bg-gray-950">{{ message.streamingToolCall.argumentsText }}</pre>
       </div>
-      <div v-if="message.toolCall" class="mt-2 rounded-md border border-gray-200 bg-white p-2 dark:border-gray-800 dark:bg-gray-900">
+      <div
+        v-for="(tc, idx) in allToolCalls"
+        :key="`${tc.name}-${idx}`"
+        class="mt-2 rounded-md border border-gray-200 bg-white p-2 dark:border-gray-800 dark:bg-gray-900"
+      >
         <div class="mb-1 flex items-center justify-between gap-2">
-          <span class="font-medium">{{ message.toolCall.name }}</span>
-          <UBadge color="success" variant="soft">{{ formatRisk(message.toolCall.risk) }}</UBadge>
+          <span class="font-medium">{{ tc.name }}</span>
+          <UBadge :color="riskBadgeColor(tc.risk)" variant="soft">{{ formatRisk(tc.risk) }}</UBadge>
         </div>
-        <p>{{ message.toolCall.summary }}</p>
-        <pre v-if="showRawData" class="mt-2 max-h-40 overflow-auto rounded bg-gray-50 p-2 text-[11px] dark:bg-gray-950">{{ formatData(message.toolCall.data) }}</pre>
+        <p>{{ tc.summary }}</p>
+        <pre v-if="showRawData && tc.data" class="mt-2 max-h-40 overflow-auto rounded bg-gray-50 p-2 text-[11px] dark:bg-gray-950">{{ formatData(tc.data) }}</pre>
       </div>
     </details>
 
@@ -58,7 +62,7 @@
     <div v-if="message.toolCall && (entryResults.length || dialectResults.length || docResults.length || historyResults.length || auditResults.length)" class="mt-3 rounded-md border border-gray-200 bg-gray-50 p-2 text-xs dark:border-gray-800 dark:bg-gray-950">
       <div class="mb-1 flex items-center justify-between gap-2">
         <span class="font-medium">查詢結果</span>
-        <UBadge color="success" variant="soft">{{ formatRisk(message.toolCall.risk) }}</UBadge>
+        <UBadge :color="riskBadgeColor(message.toolCall.risk)" variant="soft">{{ formatRisk(message.toolCall.risk) }}</UBadge>
       </div>
       <p>{{ message.toolCall.summary }}</p>
       <ul v-if="message.toolCall.warnings?.length" class="mt-2 list-disc pl-4 text-amber-700 dark:text-amber-300">
@@ -152,16 +156,19 @@
     <div v-if="message.localAction" class="mt-3 rounded-md border border-blue-200 bg-blue-50 p-2 text-xs dark:border-blue-800 dark:bg-blue-950/30">
       <div class="mb-2 font-medium">{{ message.localAction.label }}</div>
       <div v-if="message.localAction.kind === 'navigate' && message.localAction.to" class="flex items-center gap-2">
-        <UButton size="xs" color="primary" variant="soft" :to="message.localAction.to">
+        <UButton size="xs" color="primary" variant="soft" @click="applyLocalAction(message.localAction!)">
           前往 {{ message.localAction.to }}
         </UButton>
       </div>
       <template v-else>
         <div v-if="message.localAction.kind === 'apply_filters' && message.localAction.filters" class="mb-2 space-y-1">
+          <div v-if="message.localAction.filters.clearAll" class="text-gray-600 dark:text-gray-400">清除所有篩選條件</div>
           <div v-if="message.localAction.filters.query" class="text-gray-600 dark:text-gray-400">搜尋：{{ message.localAction.filters.query }}</div>
-          <div v-if="message.localAction.filters.dialect" class="text-gray-600 dark:text-gray-400">方言：{{ message.localAction.filters.dialect }}</div>
-          <div v-if="message.localAction.filters.status" class="text-gray-600 dark:text-gray-400">狀態：{{ message.localAction.filters.status }}</div>
-          <div v-if="message.localAction.filters.view" class="text-gray-600 dark:text-gray-400">視圖：{{ message.localAction.filters.view }}</div>
+          <div v-if="message.localAction.filters.dialect" class="text-gray-600 dark:text-gray-400">方言：{{ formatDialect(message.localAction.filters.dialect) }}</div>
+          <div v-if="message.localAction.filters.status" class="text-gray-600 dark:text-gray-400">狀態：{{ formatStatus(message.localAction.filters.status) }}</div>
+          <div v-if="message.localAction.filters.theme" class="text-gray-600 dark:text-gray-400">主題：{{ message.localAction.filters.theme }}</div>
+          <div v-if="message.localAction.filters.createdBy" class="text-gray-600 dark:text-gray-400">用戶：{{ message.localAction.filters.createdBy }}</div>
+          <div v-if="message.localAction.filters.view" class="text-gray-600 dark:text-gray-400">視圖：{{ viewLabel(message.localAction.filters.view) }}</div>
           <div v-if="message.localAction.filters.formula" class="text-gray-600 dark:text-gray-400">公式：{{ message.localAction.filters.formula }}</div>
           <div v-if="message.localAction.filters.regexRows?.length" class="text-gray-600 dark:text-gray-400">
             正則條件 {{ message.localAction.filters.regexRows.length }} 條
@@ -186,6 +193,7 @@
       v-if="message.confirmation"
       class="mt-3"
       :confirmation="message.confirmation"
+      :disabled="pending"
       @confirm="$emit('confirm', $event)"
       @cancel="$emit('cancel', $event)"
     />
@@ -193,48 +201,86 @@
 </template>
 
 <script setup lang="ts">
-import type { AgentChatMessage, AgentEntrySummary, AgentLocalActionSummary } from '../../types/agent'
+import type { AgentChatMessage, AgentEntrySummary, AgentLocalActionSummary, AgentToolCallSummary } from '../../types/agent'
 import { DIALECT_LABELS } from '~shared/dialects'
 
-const props = defineProps<{ message: AgentChatMessage }>()
+const props = defineProps<{
+  message: AgentChatMessage
+  pending?: boolean
+}>()
+
 const emit = defineEmits<{
   confirm: [{ id: string, echo?: string, reason?: string }]
   cancel: [string]
   'content-resize': []
 }>()
 
-const { enqueue } = useAgentActions()
+const { dispatchLocalAction } = useAgentChat()
 
+const allToolCalls = computed<AgentToolCallSummary[]>(() => {
+  if (props.message.toolCalls?.length) return props.message.toolCalls
+  return props.message.toolCall ? [props.message.toolCall] : []
+})
+
+const hasToolDetails = computed(() => Boolean(props.message.streamingToolCall || allToolCalls.value.length))
 const toolData = computed(() => props.message.toolCall?.data as any)
+
+function normalizeEntryResult(raw: any): AgentEntrySummary {
+  const headword = typeof raw.headword === 'string'
+    ? raw.headword
+    : String(raw.headword?.display ?? raw.text ?? '')
+  const dialect = typeof raw.dialect === 'string'
+    ? raw.dialect
+    : String(raw.dialect?.name ?? raw.region ?? '')
+  const definitionPreview = raw.definitionPreview ?? raw.senses?.[0]?.definition ?? raw.definition
+  const jyutping = Array.isArray(raw.jyutping)
+    ? raw.jyutping
+    : Array.isArray(raw.phonetic?.jyutping)
+      ? raw.phonetic.jyutping
+      : undefined
+  return {
+    id: String(raw.id ?? raw._id ?? ''),
+    headword,
+    dialect,
+    status: String(raw.status ?? ''),
+    entryType: raw.entryType,
+    definitionPreview,
+    jyutping
+  }
+}
+
 const entryResults = computed<AgentEntrySummary[]>(() => {
   const data = toolData.value
   if (!data) return []
-  if (Array.isArray(data.entries)) return data.entries
-  if (Array.isArray(data.sameDialect) || Array.isArray(data.otherDialects)) return [...(data.sameDialect || []), ...(data.otherDialects || [])]
+  if (Array.isArray(data.entries)) return data.entries.map(normalizeEntryResult)
+  if (Array.isArray(data.sameDialect) || Array.isArray(data.otherDialects)) {
+    return [...(data.sameDialect || []), ...(data.otherDialects || [])].map(normalizeEntryResult)
+  }
   if (data.entry) {
-    return [{
-      id: String(data.entry.id || data.entry._id || ''),
-      headword: String(data.entry.headword?.display || ''),
-      dialect: String(data.entry.dialect?.name || ''),
-      status: String(data.entry.status || ''),
-      entryType: data.entry.entryType,
-      definitionPreview: data.entry.senses?.[0]?.definition,
-      jyutping: data.entry.phonetic?.jyutping
-    }]
+    return [normalizeEntryResult(data.entry)]
   }
   return []
 })
+
 const dialectResults = computed<Array<{ id: string, label: string }>>(() => toolData.value?.dialects || [])
 const docResults = computed(() => toolData.value?.docs || [])
 const historyResults = computed(() => toolData.value?.histories || [])
 const auditResults = computed(() => toolData.value?.events || [])
-const showRawData = computed(() => Boolean(props.message.toolCall?.data) && import.meta.dev)
-const markdownParts = computed(() => splitMarkdownForDetails(props.message.content))
+const showRawData = computed(() => import.meta.dev)
+
+const markdownParts = computed(() => {
+  if (!hasToolDetails.value) {
+    return { primary: props.message.content.trim(), secondary: '' }
+  }
+  return splitMarkdownForDetails(props.message.content)
+})
 const primaryMarkdown = computed(() => markdownParts.value.primary)
 const secondaryMarkdown = computed(() => markdownParts.value.secondary)
+
 const detailsSummary = computed(() => {
   if (props.message.streamingToolCall?.status === 'streaming') return `正在生成工具參數：${props.message.streamingToolCall.name}`
   if (props.message.streamingToolCall?.status === 'running') return `正在執行工具：${props.message.streamingToolCall.name}`
+  if (allToolCalls.value.length > 1) return `查詢細節（${allToolCalls.value.length} 項工具調用）`
   if (props.message.toolCall) return `查詢細節：${props.message.toolCall.name}`
   return '查詢細節'
 })
@@ -259,6 +305,14 @@ function formatRisk(risk: string) {
   return labels[risk] || risk
 }
 
+function riskBadgeColor(risk: string): 'success' | 'info' | 'warning' | 'error' | 'neutral' {
+  if (risk === 'safe') return 'success'
+  if (risk === 'local_ui') return 'info'
+  if (risk === 'draft_write') return 'warning'
+  if (risk === 'editorial' || risk === 'destructive' || risk === 'admin') return 'error'
+  return 'neutral'
+}
+
 function formatEntryType(type: string) {
   const labels: Record<string, string> = {
     word: '詞',
@@ -274,8 +328,8 @@ function formatStatus(status: string) {
   const labels: Record<string, string> = {
     draft: '草稿',
     pending_review: '待審核',
-    approved: '已通過',
-    rejected: '已退回'
+    approved: '已發佈',
+    rejected: '已拒絕'
   }
   return labels[status] || status
 }
@@ -284,23 +338,37 @@ function formatDialect(dialect: string) {
   return (DIALECT_LABELS as Record<string, string>)[dialect] || dialect || '未知方言'
 }
 
+/**
+ * Splits markdown at the first paragraph/heading break outside fenced code blocks,
+ * only used when tool details are rendered between intro and body.
+ */
 function splitMarkdownForDetails(content: string) {
   const trimmed = content.trim()
   if (!trimmed) return { primary: '', secondary: '' }
-  const paragraphBreak = trimmed.search(/\n\s*\n/)
-  if (paragraphBreak >= 0) {
-    return {
-      primary: trimmed.slice(0, paragraphBreak).trim(),
-      secondary: trimmed.slice(paragraphBreak).trim()
+
+  const lines = trimmed.split('\n')
+  let inCodeFence = false
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i] ?? ''
+    if (line.trim().startsWith('```')) {
+      inCodeFence = !inCodeFence
+      continue
+    }
+    if (inCodeFence) continue
+
+    if (i > 0 && line.trim() === '') {
+      const primary = lines.slice(0, i).join('\n').trim()
+      const secondary = lines.slice(i + 1).join('\n').trim()
+      if (primary && secondary) return { primary, secondary }
+    }
+    if (i > 0 && /^#{1,3}\s+/.test(line.trim())) {
+      const primary = lines.slice(0, i).join('\n').trim()
+      const secondary = lines.slice(i).join('\n').trim()
+      if (primary && secondary) return { primary, secondary }
     }
   }
-  const headingAfterIntro = trimmed.search(/\n(?=#{1,3}\s+)/)
-  if (headingAfterIntro >= 0) {
-    return {
-      primary: trimmed.slice(0, headingAfterIntro).trim(),
-      secondary: trimmed.slice(headingAfterIntro).trim()
-    }
-  }
+
   return { primary: trimmed, secondary: '' }
 }
 
@@ -313,10 +381,42 @@ function escapeHtml(value: string) {
     .replaceAll("'", '&#039;')
 }
 
+function isSafeLinkHref(href: string): boolean {
+  const trimmed = href.trim()
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true
+  try {
+    const parsed = new URL(trimmed)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 function renderInlineMarkdown(value: string) {
-  return escapeHtml(value)
-    .replace(/`([^`]+)`/g, '<code>$1</code>')
-    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+  // Isolate inline code spans first so ** and [] inside code are never parsed as formatting
+  const codeSpans: string[] = []
+  const withPlaceholders = value.replace(/`([^`]+)`/g, (_match, code: string) => {
+    const token = `\u0000CODE_${codeSpans.length}\u0000`
+    codeSpans.push(`<code>${escapeHtml(code)}</code>`)
+    return token
+  })
+
+  let html = escapeHtml(withPlaceholders)
+
+  // Safe markdown links [label](url)
+  html = html.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_match, label: string, rawHref: string) => {
+    const decodedHref = rawHref.replaceAll('&amp;', '&')
+    if (!isSafeLinkHref(decodedHref)) return label
+    const safeHref = escapeHtml(decodedHref)
+    const externalAttrs = decodedHref.startsWith('/') ? '' : ' target="_blank" rel="noopener noreferrer"'
+    return `<a href="${safeHref}"${externalAttrs}>${label}</a>`
+  })
+
+  // Bold **text**
+  html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+
+  // Restore isolated inline code spans
+  return html.replace(/\u0000CODE_(\d+)\u0000/g, (_match, idx: string) => codeSpans[Number(idx)] ?? '')
 }
 
 function isMarkdownTableSeparator(line: string) {
@@ -328,7 +428,7 @@ function parseTableRow(line: string) {
 }
 
 function renderTable(lines: string[]) {
-  const [headerLine, , ...bodyLines] = lines
+  const [headerLine = '', , ...bodyLines] = lines
   const headers = parseTableRow(headerLine)
   const rows = bodyLines.map(parseTableRow)
   return `<div class="table-wrap"><table><thead><tr>${headers.map(header => `<th>${renderInlineMarkdown(header)}</th>`).join('')}</tr></thead><tbody>${rows.map(row => `<tr>${row.map(cell => `<td>${renderInlineMarkdown(cell)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`
@@ -337,25 +437,26 @@ function renderTable(lines: string[]) {
 function renderMarkdown(markdown: string) {
   const lines = markdown.split('\n')
   const html: string[] = []
-  let inList = false
+  let listType: 'ul' | 'ol' | null = null
   let inCode = false
   const codeLines: string[] = []
 
   function closeList() {
-    if (inList) {
-      html.push('</ul>')
-      inList = false
+    if (listType) {
+      html.push(`</${listType}>`)
+      listType = null
     }
   }
 
   for (let index = 0; index < lines.length; index += 1) {
-    const line = lines[index]
-    if (!inCode && line.includes('|') && lines[index + 1] && isMarkdownTableSeparator(lines[index + 1])) {
+    const line = lines[index] ?? ''
+    const nextLine = lines[index + 1]
+    if (!inCode && line.includes('|') && nextLine && isMarkdownTableSeparator(nextLine)) {
       closeList()
-      const tableLines = [line, lines[index + 1]]
+      const tableLines = [line, nextLine]
       index += 2
-      while (index < lines.length && lines[index].includes('|') && lines[index].trim()) {
-        tableLines.push(lines[index])
+      while (index < lines.length && (lines[index] ?? '').includes('|') && (lines[index] ?? '').trim()) {
+        tableLines.push(lines[index]!)
         index += 1
       }
       index -= 1
@@ -381,7 +482,6 @@ function renderMarkdown(markdown: string) {
     const trimmed = line.trim()
     if (!trimmed) {
       closeList()
-      html.push('<br>')
       continue
     }
     if (trimmed.startsWith('### ')) {
@@ -400,11 +500,21 @@ function renderMarkdown(markdown: string) {
       continue
     }
     if (/^[-*]\s+/.test(trimmed)) {
-      if (!inList) {
+      if (listType !== 'ul') {
+        closeList()
         html.push('<ul>')
-        inList = true
+        listType = 'ul'
       }
       html.push(`<li>${renderInlineMarkdown(trimmed.replace(/^[-*]\s+/, ''))}</li>`)
+      continue
+    }
+    if (/^\d+\.\s+/.test(trimmed)) {
+      if (listType !== 'ol') {
+        closeList()
+        html.push('<ol>')
+        listType = 'ol'
+      }
+      html.push(`<li>${renderInlineMarkdown(trimmed.replace(/^\d+\.\s+/, ''))}</li>`)
       continue
     }
     closeList()
@@ -420,7 +530,7 @@ function formatData(data: unknown) {
 }
 
 function applyLocalAction(action: AgentLocalActionSummary) {
-  enqueue(action)
+  void dispatchLocalAction(action)
 }
 
 function actionButtonLabel(kind: string) {
@@ -489,7 +599,6 @@ function auditEventColor(eventType: string) {
 </script>
 
 <style scoped>
-
 .agent-markdown {
   min-width: 0;
   overflow-wrap: anywhere;
@@ -499,6 +608,7 @@ function auditEventColor(eventType: string) {
 .agent-markdown :deep(*) {
   max-width: 100%;
 }
+
 .agent-markdown :deep(h1),
 .agent-markdown :deep(h2),
 .agent-markdown :deep(h3) {
@@ -515,6 +625,17 @@ function auditEventColor(eventType: string) {
   margin: 0.35rem 0;
   padding-left: 1.1rem;
   list-style: disc;
+}
+
+.agent-markdown :deep(ol) {
+  margin: 0.35rem 0;
+  padding-left: 1.25rem;
+  list-style: decimal;
+}
+
+.agent-markdown :deep(a) {
+  color: rgb(var(--ui-primary));
+  text-decoration: underline;
 }
 
 .agent-markdown :deep(.table-wrap) {

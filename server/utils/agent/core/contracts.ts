@@ -16,26 +16,11 @@ export interface AgentActor {
 export interface AgentToolContext {
   channel: AgentChannel
   actor?: AgentActor
+  conversationId?: string
   requestId?: string
   locale?: string
   pageContext?: Record<string, unknown>
-}
-
-export interface AgentToolResult<Output = unknown> {
-  ok: boolean
-  data?: Output
-  summary: string
-  warnings?: string[]
-  nextAction?: string
-}
-
-export interface AgentToolDefinition<Input = unknown, Output = unknown> {
-  name: string
-  description: string
-  risk: ToolRisk
-  inputSchema: z.ZodType<Input>
-  outputSchema?: z.ZodType<Output>
-  execute(input: Input, ctx: AgentToolContext): Promise<AgentToolResult<Output>>
+  signal?: AbortSignal
 }
 
 export interface ConfirmationTarget {
@@ -56,6 +41,7 @@ export interface ConfirmationRequest {
   expiresAt: string
   summary: string
   consequences: string[]
+  status?: 'pending' | 'accepted' | 'rejected' | 'expired' | 'failed'
 }
 
 export interface ConfirmationDecision {
@@ -63,4 +49,27 @@ export interface ConfirmationDecision {
   actorId: string
   confirmed: boolean
   echo?: string
+}
+
+export interface AgentToolResult<Output = unknown> {
+  ok: boolean
+  data?: Output
+  summary: string
+  warnings?: string[]
+  nextAction?: string
+  confirmation?: ConfirmationRequest
+}
+
+export interface AgentToolDefinition<Input = unknown, Output = unknown> {
+  name: string
+  description: string
+  risk: ToolRisk
+  inputSchema: z.ZodType<Input>
+  outputSchema?: z.ZodType<Output>
+  execute(input: Input, ctx: AgentToolContext): Promise<AgentToolResult<Output>>
+  /**
+   * For high-risk tools (`draft_write`, `editorial`, etc.), validates preconditions and
+   * persists a pending confirmation without mutating domain data.
+   */
+  prepareConfirmation?(input: Input, ctx: AgentToolContext): Promise<AgentToolResult<Output>>
 }

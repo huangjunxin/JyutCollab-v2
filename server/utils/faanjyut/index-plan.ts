@@ -7,7 +7,7 @@
  *
  * 本模塊為純函數，不依賴 MongoDB 連接，可單元測試。
  */
-import type { FaanJyutImportCollection } from './import-models'
+import type { FaanJyutIndexedCollection } from './import-models'
 
 export type IndexDirection = 1 | -1 | 'text' | '2d' | '2dsphere' | 'hashed'
 
@@ -52,26 +52,38 @@ export interface IndexPlan {
   summary: { createCount: number; dropCount: number; headwordSearchResidue: number }
 }
 
-/** 規範化 key 為可比字符串（依 mongo 命名規則 path_dir 以 _ 連接） */
+/** 規範化 key 為可比字符串（保留複合索引欄位原始順序） */
 export function canonicalKey(key: IndexKeySpec): string {
   return Object.entries(key)
-    .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-    .map(([path, dir]) => `${path}_${String(dir).replace('-1', '-1')}`)
+    .map(([path, dir]) => `${path}_${String(dir)}`)
     .join('_')
+}
+
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalValue)
+  if (value !== null && typeof value === 'object') {
+    const sorted: Record<string, unknown> = {}
+    for (const key of Object.keys(value as Record<string, unknown>).sort()) {
+      sorted[key] = canonicalValue((value as Record<string, unknown>)[key])
+    }
+    return sorted
+  }
+  return value
 }
 
 function canonicalPartial(pfe?: Record<string, unknown>): string {
   if (!pfe) return ''
-  return JSON.stringify(pfe, Object.keys(pfe).sort())
+  return JSON.stringify(canonicalValue(pfe))
 }
 
-/** existing/expected 是否同一索引（同 collection、key、unique、sparse、partialFilterExpression） */
+/** existing/expected 是否同一索引（同 collection、key 順序、unique、sparse、partialFilterExpression、expireAfterSeconds） */
 export function sameIndex(a: { collection: string; key: IndexKeySpec; options: IndexOptions }, b: { collection: string; key: IndexKeySpec; options: IndexOptions }): boolean {
   if (a.collection !== b.collection) return false
   if (canonicalKey(a.key) !== canonicalKey(b.key)) return false
   if (Boolean(a.options.unique) !== Boolean(b.options.unique)) return false
   if (Boolean(a.options.sparse) !== Boolean(b.options.sparse)) return false
   if (canonicalPartial(a.options.partialFilterExpression) !== canonicalPartial(b.options.partialFilterExpression)) return false
+  if ((a.options.expireAfterSeconds ?? null) !== (b.options.expireAfterSeconds ?? null)) return false
   return true
 }
 
@@ -140,14 +152,22 @@ export function computeIndexPlan(
 }
 
 /**
- * 期望索引來源（FAANJYUT_INDEXED_COLLECTIONS 全部 9 個 collection 的 Mongoose schema；
- * faanjyut_import_batches / faanjyut_export_batches 經 FAANJYUT_AUX_COLLECTIONS 納入，
- * 均已建模，期望索引非空）。
+ * 期望索引來源（FAANJYUT_INDEXED_COLLECTIONS 全部集合：7 個導入集合 + 2 個批次集合 + 8 個協作集合）。
  */
-export function expectedIndexPlan(importCollections: FaanJyutImportCollection[]): Record<string, ExpectedIndex[]> {
+export function expectedIndexPlan(indexedCollections: FaanJyutIndexedCollection[]): Record<string, ExpectedIndex[]> {
   const result: Record<string, ExpectedIndex[]> = {}
-  for (const { collection, model } of importCollections) {
-    result[collection] = expectedIndexesFor(model, collection)
+  for (const item of indexedCollections) {
+    if ('model' in item && item.model) {
+      result[item.collection] = expectedIndexesFor(item.model, item.collection)
+    } else if ('indexes' in item && item.indexes) {
+      result[item.collection] = item.indexes.map((idx) => ({
+        collection: item.collection,
+        key: idx.key,
+        options: idx.options ?? {}
+      }))
+    } else {
+      result[item.collection] = []
+    }
   }
   return result
 }

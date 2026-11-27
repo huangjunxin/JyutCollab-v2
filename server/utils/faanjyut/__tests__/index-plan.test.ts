@@ -19,8 +19,9 @@ function expected(collection: string, key: Record<string, number | string>, opti
 }
 
 describe('faanjyut/index-plan', () => {
-  it('canonicalKey 穩定排序', () => {
-    expect(canonicalKey({ 'b': 1, 'a': 1 })).toBe('a_1_b_1')
+  it('canonicalKey 保留複合索引欄位原始順序', () => {
+    expect(canonicalKey({ 'b': 1, 'a': 1 })).toBe('b_1_a_1')
+    expect(canonicalKey({ 'a': 1, 'b': 1 })).toBe('a_1_b_1')
     expect(canonicalKey({ 'headword.search': 1 })).toBe('headword.search_1')
   })
 

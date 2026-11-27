@@ -32,6 +32,8 @@ export interface IExternalEtymon {
   raw?: string
   meta?: IExternalEtymonMeta
   createdBy: string
+  createdAt?: Date
+  updatedAt?: Date
 }
 
 const ExternalEtymonMetaSchema = new mongoose.Schema<IExternalEtymonMeta>({
@@ -57,8 +59,7 @@ const ExternalEtymonSchema = new mongoose.Schema<IExternalEtymon>({
   },
   lexemeId: {
     type: String,
-    required: true,
-    index: true
+    required: true
   },
   languageCode: {
     type: String,

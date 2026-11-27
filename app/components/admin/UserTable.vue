@@ -55,9 +55,15 @@
             <td class="px-4 py-3">
               <div class="flex items-center gap-1">
                 <span class="text-sm">{{ user.dialectPermissions?.length || 0 }}</span>
-                <UPopover v-if="user.dialectPermissions?.length" class="cursor-help">
-                  <UIcon name="i-heroicons-information-circle" class="w-4 h-4 text-gray-400" />
-                  <template #panel>
+                <UPopover v-if="user.dialectPermissions?.length">
+                  <button
+                    type="button"
+                    class="inline-flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    aria-label="查看方言權限"
+                  >
+                    <UIcon name="i-heroicons-information-circle" class="w-4 h-4" />
+                  </button>
+                  <template #content>
                     <div class="p-2 max-w-xs">
                       <div class="text-xs text-gray-500 mb-1">方言權限：</div>
                       <div class="flex flex-wrap gap-1">
@@ -67,7 +73,7 @@
                           color="neutral"
                           size="xs"
                         >
-                          {{ getDialectLabel(perm.dialectName) }}
+                          {{ getDialectLabel(perm.dialectName) }} ({{ getRoleLabel(perm.role) }})
                         </UBadge>
                       </div>
                     </div>
@@ -88,13 +94,14 @@
             <td class="px-4 py-3">
               <UDropdownMenu
                 :items="getActionItems(user)"
-                :popper="{ placement: 'bottom-end' }"
+                :content="{ align: 'end' }"
               >
                 <UButton
                   icon="i-heroicons-ellipsis-horizontal"
                   color="neutral"
                   variant="ghost"
                   size="xs"
+                  aria-label="用戶操作"
                 />
               </UDropdownMenu>
             </td>
@@ -132,7 +139,7 @@
                 </div>
                 <UDropdownMenu
                   :items="getActionItems(user)"
-                  :popper="{ placement: 'bottom-end' }"
+                  :content="{ align: 'end' }"
                 >
                   <UButton
                     icon="i-heroicons-ellipsis-horizontal"
@@ -212,7 +219,7 @@ const emit = defineEmits<{
   'toggle-active': [user: User]
 }>()
 
-function getRoleColor(role: string): string {
+function getRoleColor(role: string): 'error' | 'primary' | 'neutral' {
   switch (role) {
     case 'admin': return 'error'
     case 'reviewer': return 'primary'

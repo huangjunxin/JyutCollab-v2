@@ -46,7 +46,8 @@ export const openEntryTool: AgentToolDefinition<z.infer<typeof OpenEntryInput>> 
         action: {
           kind: 'open_entry',
           label: `打開詞條詳情：${input.entryId}`,
-          entryId: input.entryId
+          entryId: input.entryId,
+          targetRoute: '/entries'
         }
       },
       summary: `已請求打開詞條 ${input.entryId} 的詳情。`
@@ -103,7 +104,8 @@ export const toggleAdvancedFilterTool: AgentToolDefinition<z.infer<typeof Toggle
         action: {
           kind: 'toggle_advanced_filter',
           label: input.open ? '打開進階篩選面板' : '關閉進階篩選面板',
-          open: input.open
+          open: input.open,
+          targetRoute: '/entries'
         }
       },
       summary: input.open ? '已打開進階篩選面板。' : '已關閉進階篩選面板。'
@@ -134,7 +136,8 @@ export const switchViewTool: AgentToolDefinition<z.infer<typeof SwitchViewInput>
         action: {
           kind: 'switch_view',
           label: `切換至${VIEW_LABELS[input.view]}`,
-          view: input.view
+          view: input.view,
+          targetRoute: '/entries'
         }
       },
       summary: `已切換至${VIEW_LABELS[input.view]}。`

@@ -52,7 +52,17 @@ describe('agent tool registry', () => {
       'jyutcollab.switch_view',
       'jyutcollab.toggle_advanced_filter'
     ])
-    expect(tools.filter(tool => tool.risk !== 'local_ui').every(tool => tool.risk === 'safe')).toBe(true)
+    expect(tools.filter(tool => tool.risk === 'draft_write').map(tool => tool.name)).toEqual([
+      'jyutcollab.prepare_entry_draft'
+    ])
+    expect(tools.filter(tool => tool.risk === 'editorial').map(tool => tool.name)).toEqual([
+      'jyutcollab.submit_or_review_entry'
+    ])
+    expect(
+      tools
+        .filter(tool => tool.risk !== 'local_ui' && tool.risk !== 'draft_write' && tool.risk !== 'editorial')
+        .every(tool => tool.risk === 'safe')
+    ).toBe(true)
   })
 
   it('rejects unknown tools instead of executing arbitrary names', () => {

@@ -17,6 +17,7 @@ import {
   getFaanJyutLanguageLabel
 } from '../../../shared/faanjyut-languages'
 import { maskName } from './mask-name'
+import { cellStateId } from './stable-id'
 
 // ---- 輸入結構（鬆散結構，兼容 mongoose lean 文檔與測試 fixture） ----
 
@@ -100,6 +101,7 @@ export interface DetailCommentInput {
     originalTimestamp?: Date | string | number
     threadedPlaceholder?: boolean
     sourceCell?: string
+    sourceColumn?: string
   }
 }
 
@@ -120,6 +122,8 @@ export interface DetailHistoryInput {
 export interface AssembleLexemeDetailInput {
   lexeme: DetailLexemeInput
   columns: DetailColumnInput[]
+  /** 全部 active 列（用於歸屬尚未生成 FaanJyutCellState 的格批注） */
+  allColumns?: DetailColumnInput[]
   cells: DetailCellInput[]
   entries: DetailEntryInput[]
   etymons: DetailEtymonInput[]
@@ -143,6 +147,7 @@ export type CellView =
 export function cellViewForCellState(cell: DetailCellInput | null | undefined): CellView {
   if (!cell) return { state: 'null' }
   const flags = cell.status?.flags ?? {}
+  if (flags.restoredNull === true) return { state: 'null' }
   if (flags.explicitlyAbsent === true) return { state: 'absent' }
   if (flags.explicitlyCleared === true) return { state: 'cleared' }
   return { state: 'normal', raw: cell.raw ?? null }
@@ -413,7 +418,15 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
   }))
 
   // ---- 6. 批注：targetType ∈ lexeme/cell/externalEtymon 且屬於本詞條 ----
+  const commentColumns = input.allColumns ?? columns
+  const columnByCellId = new Map<string, DetailColumnInput>()
   const cellIds = new Set(cells.map((cell) => cell.id))
+  for (const col of commentColumns) {
+    if (col.status && col.status !== 'active') continue
+    const cid = cellStateId(lexeme.id, col.id)
+    cellIds.add(cid)
+    columnByCellId.set(cid, col)
+  }
   const etymonIds = new Set(etymons.map((etymon) => etymon.id))
   const cellById = new Map(cells.map((cell) => [cell.id, cell]))
 
@@ -421,8 +434,17 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
   function cellValueFor(comment: DetailCommentInput): string | null {
     if (comment.targetType !== 'cell' || !comment.targetId) return null
     const cell = cellById.get(comment.targetId)
-    if (!cell) return null
+    if (!cell) {
+      const col = columnByCellId.get(comment.targetId)
+      if (col?.sourceRole === 'domestic' && col.dialectId) {
+        const entry = entryByDialectName.get(col.dialectId)
+        const original = (entry?.phonetic as { original?: unknown } | null | undefined)?.original
+        if (typeof original === 'string' && original.trim() !== '') return original
+      }
+      return null
+    }
     const flags = cell.status?.flags ?? {}
+    if (flags.restoredNull === true) return null
     if (flags.explicitlyAbsent === true) return '_'
     if (flags.explicitlyCleared === true) return '∅'
     if (cell.projection?.entryId) {

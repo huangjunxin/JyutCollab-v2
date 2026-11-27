@@ -18,10 +18,11 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 404, message: '對話不存在或無權訪問' })
   }
 
+  // Fetch most recent 200 messages, then reverse into chronological order
   const messages = await AgentMessage.find({ conversationId: conversation._id.toString(), ownerId: event.context.auth.id })
-    .sort({ createdAt: 1 })
+    .sort({ createdAt: -1 })
     .limit(200)
     .lean()
 
-  return { messages: messages.map(serializeAgentMessage) }
+  return { messages: messages.reverse().map(serializeAgentMessage) }
 })

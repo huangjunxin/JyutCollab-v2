@@ -33,34 +33,70 @@ export interface NotificationListResponse {
   unreadCount: number
 }
 
+let activeFetchController: AbortController | null = null
+let activeFetchSeq = 0
+
 export const useNotifications = () => {
-  const notifications = ref<Notification[]>([])
-  const unreadCount = ref(0)
-  const loading = ref(false)
-  const error = ref<string | null>(null)
+  const notifications = useState<Notification[]>('notifications:list', () => [])
+  const unreadCount = useState<number>('notifications:unread-count', () => 0)
+  const totalCount = useState<number>('notifications:total-count', () => 0)
+  const currentPage = useState<number>('notifications:page', () => 1)
+  const loading = useState<boolean>('notifications:loading', () => false)
+  const error = useState<string | null>('notifications:error', () => null)
 
   const { isAuthenticated } = useAuth()
+  const toast = useToast()
+
+  function clearNotifications() {
+    if (activeFetchController) {
+      activeFetchController.abort()
+      activeFetchController = null
+    }
+    activeFetchSeq++
+    notifications.value = []
+    unreadCount.value = 0
+    totalCount.value = 0
+    currentPage.value = 1
+    loading.value = false
+    error.value = null
+  }
 
   async function fetchNotifications(page: number = 1, perPage: number = 20, unreadOnly: boolean = false) {
     if (!isAuthenticated.value) {
-      notifications.value = []
-      unreadCount.value = 0
+      clearNotifications()
       return
     }
+
+    if (activeFetchController) {
+      activeFetchController.abort()
+    }
+    const controller = new AbortController()
+    activeFetchController = controller
+    const seq = ++activeFetchSeq
 
     loading.value = true
     error.value = null
 
     try {
       const result = await $fetch<NotificationListResponse>('/api/notifications', {
-        query: { page, perPage, unreadOnly }
+        query: { page, perPage, unreadOnly },
+        signal: controller.signal
       })
-      notifications.value = result.data
+      if (seq !== activeFetchSeq) return
+      notifications.value = page > 1 ? [...notifications.value, ...result.data] : result.data
       unreadCount.value = result.unreadCount
+      totalCount.value = result.pagination.total
+      currentPage.value = result.pagination.page
     } catch (e: any) {
-      error.value = e?.message || '獲取通知失敗'
+      if (e?.name === 'AbortError' || controller.signal.aborted || seq !== activeFetchSeq) return
+      error.value = e?.data?.message || e?.message || '獲取通知失敗'
     } finally {
-      loading.value = false
+      if (seq === activeFetchSeq) {
+        loading.value = false
+        if (activeFetchController === controller) {
+          activeFetchController = null
+        }
+      }
     }
   }
 
@@ -73,13 +109,16 @@ export const useNotifications = () => {
       })
       unreadCount.value = result.unreadCount
 
-      // 更新本地通知狀態
       const notification = notifications.value.find(n => n.id === notificationId)
       if (notification) {
         notification.isRead = true
       }
     } catch (e: any) {
-      console.error('標記已讀失敗:', e?.message)
+      toast.add({
+        title: '標記已讀失敗',
+        description: e?.data?.message || e?.message || '請稍後重試',
+        color: 'error'
+      })
     }
   }
 
@@ -91,13 +130,16 @@ export const useNotifications = () => {
         method: 'PUT'
       })
       unreadCount.value = 0
-      notifications.value.forEach(n => n.isRead = true)
+      notifications.value.forEach(n => { n.isRead = true })
     } catch (e: any) {
-      console.error('標記全部已讀失敗:', e?.message)
+      toast.add({
+        title: '標記全部已讀失敗',
+        description: e?.data?.message || e?.message || '請稍後重試',
+        color: 'error'
+      })
     }
   }
 
-  // 獲取通知圖標
   function getNotificationIcon(type: NotificationType): string {
     const icons: Record<NotificationType, string> = {
       review_approved: 'i-heroicons-check-circle',
@@ -108,7 +150,6 @@ export const useNotifications = () => {
     return icons[type] || 'i-heroicons-bell'
   }
 
-  // 獲取通知顏色
   function getNotificationColor(type: NotificationType): string {
     const colors: Record<NotificationType, string> = {
       review_approved: 'text-green-500',
@@ -122,9 +163,12 @@ export const useNotifications = () => {
   return {
     notifications,
     unreadCount,
+    totalCount,
+    currentPage,
     loading,
     error,
     fetchNotifications,
+    clearNotifications,
     markAsRead,
     markAllAsRead,
     getNotificationIcon,

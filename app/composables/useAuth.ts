@@ -1,15 +1,18 @@
 import { clearFaanjyutMatrixCache } from '~/utils/faanjyutMatrixCache'
+import { clearAllCache } from '~/composables/useDataCache'
+import type { AuthUser, RegisterData } from '~/types/auth'
 
-export interface RegisterPayload {
-  email: string
-  username: string
-  password: string
-  displayName?: string
-  location?: string
-  nativeDialect?: string
-  /** 可編輯的方言點（多選，至少一項） */
-  dialects: string[]
-  turnstileToken?: string
+export type RegisterPayload = RegisterData
+
+/** 僅允許站內單斜槓相對路徑，防止開放重定向與陣列參數異常 */
+export function resolveSafeRedirect(raw: unknown, fallback = '/entries'): string {
+  const value = Array.isArray(raw) ? raw[0] : raw
+  if (typeof value !== 'string') return fallback
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\') || /[\r\n]/.test(trimmed)) {
+    return fallback
+  }
+  return trimmed
 }
 
 /** 個人資料更新後暫存的 user（含 dialectPermissions），供詞條頁等即時使用，登出時清空 */
@@ -21,42 +24,50 @@ export function useProfileUpdatedUser() {
 }
 
 export const useAuth = () => {
-  const { user, session, loggedIn, fetch: fetchSession, clear: clearSession } = useUserSession()
+  const { user, session, loggedIn, ready, fetch: fetchSession, clear: clearSession } = useUserSession()
   const profileUpdatedUser = useProfileUpdatedUser()
   const router = useRouter()
   const getRoute = () => useRoute()
+  const requestFetch = useRequestFetch()
 
-  /** 拉取當前 session（nuxt-auth-utils 管理，SSR 時會帶請求 cookie） */
+  /** 拉取當前 session（僅在尚未就緒時發起請求，避免路由切換重複拉取） */
   const initAuth = async () => {
-    await fetchSession()
+    if (!ready.value) {
+      await fetchSession()
+    }
   }
 
   /** 從 DB 刷新當前用戶資料（含 dialectPermissions），避免 session snapshot 過期 */
   const refreshUser = async () => {
     try {
-      const res = await $fetch<{ success: boolean; data: any }>('/api/auth/me')
+      const res = await requestFetch<{ success: boolean; data: AuthUser }>('/api/auth/me')
       if (res.success && res.data && session.value) {
         session.value = { ...session.value, user: res.data }
         profileUpdatedUser.value = { id: res.data.id, dialectPermissions: res.data.dialectPermissions ?? [] }
         return res.data
       }
-    } catch (_) {
-      // 非關鍵操作，失敗時沿用 session 資料
+    } catch (e: any) {
+      const status = e?.statusCode ?? e?.response?.status
+      if (status === 401) {
+        profileUpdatedUser.value = null
+        await clearSession()
+      }
     }
     return null
   }
 
   const login = async (email: string, password: string, turnstileToken?: string) => {
     try {
-      const res = await $fetch<{ success: boolean; data?: { user: any }; error?: string }>('/api/auth/login', {
+      const res = await $fetch<{ success: boolean; data?: { user: AuthUser }; error?: string }>('/api/auth/login', {
         method: 'POST',
         body: { email, password, turnstileToken }
       })
       if (res.success) {
+        clearAllCache()
         clearFaanjyutMatrixCache()
         await fetchSession()
         const route = getRoute()
-        await router.push((route.query.redirect as string) || '/entries')
+        await router.push(resolveSafeRedirect(route.query.redirect))
         return { success: true }
       }
       const errMsg = (res as any).error ?? (res as any).data?.error ?? '登錄失敗'
@@ -68,11 +79,12 @@ export const useAuth = () => {
 
   const register = async (data: RegisterPayload) => {
     try {
-      const res = await $fetch<{ success: boolean; data?: { user: any }; error?: string }>('/api/auth/register', {
+      const res = await $fetch<{ success: boolean; data?: { user: AuthUser }; error?: string }>('/api/auth/register', {
         method: 'POST',
         body: { ...data, turnstileToken: data.turnstileToken }
       })
       if (res.success) {
+        clearAllCache()
         clearFaanjyutMatrixCache()
         await fetchSession()
         await router.push('/entries')
@@ -94,13 +106,14 @@ export const useAuth = () => {
       // 確保即使接口報錯也繼續清空本地並跳轉
     }
     profileUpdatedUser.value = null
+    clearAllCache()
     clearFaanjyutMatrixCache()
     await clearSession()
     await router.push('/login')
   }
 
   const requireAuth = async () => {
-    await fetchSession()
+    await initAuth()
     if (!loggedIn.value) {
       const route = getRoute()
       await router.push(`/login?redirect=${encodeURIComponent(route.fullPath)}`)
@@ -131,6 +144,7 @@ export const useAuth = () => {
 
   return {
     user,
+    ready,
     isAuthenticated: loggedIn,
     isAdmin: computed(() => user.value?.role === 'admin'),
     isReviewer: computed(() => user.value?.role === 'reviewer' || user.value?.role === 'admin'),

@@ -67,7 +67,7 @@ export default defineEventHandler(async (event) => {
       view.visibility = data.visibility
     }
     if (data.state !== undefined) {
-      view.state = validateSavedViewState(data.state)
+      view.state = validateSavedViewState(data.state) as unknown as Record<string, unknown>
     }
 
     await view.save()

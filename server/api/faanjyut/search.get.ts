@@ -77,9 +77,14 @@ export default defineEventHandler(async (event) => {
     const keyRegex = buildSearchRegex(q, { mode: 'prefix' })
     const lexemeSort = { 'meta.matrixOrder': 1 as const }
 
+    const activeLexemeBase = {
+      'meta.sourceBook': 'faanjyut',
+      'status.publicationStatus': { $ne: 'archived' }
+    }
+
     // 1. key：精確或前綴
     const keyDocs = await Lexeme.find({
-      'meta.sourceBook': 'faanjyut',
+      ...activeLexemeBase,
       $or: [
         { 'meta.sourceKey': q },
         { 'meta.sourceKey': { $regex: keyRegex } }
@@ -89,7 +94,7 @@ export default defineEventHandler(async (event) => {
 
     // 2. 綜合音
     const pronDocs = await Lexeme.find({
-      'meta.sourceBook': 'faanjyut',
+      ...activeLexemeBase,
       $or: [
         { 'meta.compositePronunciation.display': { $regex: containsRegex } },
         { 'meta.compositePronunciation.raw': { $regex: containsRegex } }
@@ -101,7 +106,7 @@ export default defineEventHandler(async (event) => {
 
     // 3. 代表字
     const repCharDocs = await Lexeme.find({
-      'meta.sourceBook': 'faanjyut',
+      ...activeLexemeBase,
       $or: [
         { 'meta.representativeChar.display': { $regex: containsRegex } },
         { 'meta.commonCharCandidates': { $regex: containsRegex } }
@@ -113,7 +118,7 @@ export default defineEventHandler(async (event) => {
 
     // 4. 釋義
     const definitionDocs = await Lexeme.find({
-      'meta.sourceBook': 'faanjyut',
+      ...activeLexemeBase,
       'meta.definitionRaw': { $regex: containsRegex }
     }).select(LEXEME_PROJECTION).sort(lexemeSort).limit(rawLimit).lean()
     const definitionHits = definitionDocs.map((doc: any) =>
@@ -134,21 +139,8 @@ export default defineEventHandler(async (event) => {
       'phonetic.original': 1,
       'dialect.name': 1
     }).sort({ lexemeId: 1 }).limit(rawLimit).lean()
-    const entryHits: SearchHit[] = entryDocs.map((entry: any) => {
-      const original = entry.phonetic?.original
-      const phonetic = Array.isArray(original) ? original.join(' / ') : (original ?? '')
-      return {
-        lexemeId: entry.lexemeId,
-        snippet: [entry.headword?.display, phonetic].filter(Boolean).join(' '),
-        extra: {
-          dialectName: entry.dialect?.name ?? null,
-          headword: entry.headword?.display ?? null,
-          phonetic: original ?? null
-        }
-      }
-    })
 
-    // 6. 域外材料：ExternalEtymon 命中回帶 lexemeId（排除 softDeleted；審計 M24：只搜泛粵——平台普通詞條 etymon 無 meta.sourceBook）
+    // 6. 域外材料：ExternalEtymon 命中回帶 lexemeId（排除 softDeleted）
     const etymonDocs = await ExternalEtymon.find({
       'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
       'meta.softDeleted': { $ne: true },
@@ -163,17 +155,50 @@ export default defineEventHandler(async (event) => {
       scriptForm: 1,
       raw: 1
     }).sort({ lexemeId: 1 }).limit(rawLimit).lean()
-    const etymonHits: SearchHit[] = etymonDocs.map((etymon: any) => {
-      const languageCode = etymon.languageCode ?? null
-      return {
-        lexemeId: etymon.lexemeId,
-        snippet: etymon.scriptForm ?? etymon.raw ?? '',
-        extra: {
-          languageCode,
-          languageLabel: languageCode ? getFaanJyutLanguageLabel(languageCode) : null
+
+    // 回查 Lexeme 過濾掉已歸檔詞條
+    const candidateLexemeIds = [...new Set([
+      ...entryDocs.map((e: any) => e.lexemeId),
+      ...etymonDocs.map((e: any) => e.lexemeId)
+    ].filter((id): id is string => typeof id === 'string' && id.length > 0))]
+    const activeLexemeIdSet = new Set(
+      candidateLexemeIds.length > 0
+        ? (await Lexeme.find({
+            id: { $in: candidateLexemeIds },
+            ...activeLexemeBase
+          }).select('id').lean()).map((l: any) => l.id)
+        : []
+    )
+
+    const entryHits: SearchHit[] = entryDocs
+      .filter((entry: any) => activeLexemeIdSet.has(entry.lexemeId))
+      .map((entry: any) => {
+        const original = entry.phonetic?.original
+        const phonetic = Array.isArray(original) ? original.join(' / ') : (original ?? '')
+        return {
+          lexemeId: entry.lexemeId,
+          snippet: [entry.headword?.display, phonetic].filter(Boolean).join(' '),
+          extra: {
+            dialectName: entry.dialect?.name ?? null,
+            headword: entry.headword?.display ?? null,
+            phonetic: original ?? null
+          }
         }
-      }
-    })
+      })
+
+    const etymonHits: SearchHit[] = etymonDocs
+      .filter((etymon: any) => activeLexemeIdSet.has(etymon.lexemeId))
+      .map((etymon: any) => {
+        const languageCode = etymon.languageCode ?? null
+        return {
+          lexemeId: etymon.lexemeId,
+          snippet: etymon.scriptForm ?? etymon.raw ?? '',
+          extra: {
+            languageCode,
+            languageLabel: languageCode ? getFaanJyutLanguageLabel(languageCode) : null
+          }
+        }
+      })
 
     const groups = mergeSearchHits(
       [

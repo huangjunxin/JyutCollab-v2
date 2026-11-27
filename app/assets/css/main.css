@@ -2,8 +2,8 @@
 @import "@nuxt/ui";
 
 @theme {
-  --font-sans: Inter, "Noto Sans TC", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
-  --font-serif: "Noto Serif HK", "Noto Serif TC", "Cactus Classical Serif", serif;
+  --font-sans: Inter, "PingFang HK", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+  --font-serif: "Noto Serif HK", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", "PMingLiU", serif;
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
@@ -12,6 +12,7 @@
     --jc-paper: #F4F4EE;
     --jc-accent: #D32913;
     --jc-accent-active: #B72914;
+    --jc-accent-surface: #D32913;
     --jc-accent-soft: rgba(211, 41, 19, 0.05);
     --jc-accent-soft-strong: rgba(211, 41, 19, 0.10);
     --jc-ink: #1E293B;
@@ -33,10 +34,18 @@
     --jc-shadow-hard-lg: 6px 6px 0 rgba(0, 0, 0, 0.06);
     --jc-shadow-hard-dark: 4px 4px 0 rgba(0, 0, 0, 0.30);
     --jc-shadow-hard-lg-dark: 6px 6px 0 rgba(0, 0, 0, 0.30);
-    --jc-font-serif: "Noto Serif HK", "Noto Serif TC", "Cactus Classical Serif", serif;
-    --jc-font-sans: Inter, "Noto Sans TC", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
+    --jc-font-serif: "Noto Serif HK", "Noto Serif TC", "Noto Serif CJK TC", "Songti TC", "PMingLiU", serif;
+    --jc-font-sans: Inter, "PingFang HK", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
     --jc-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-    --jc-font-headword: "Noto Sans CJK TC", "Noto Sans TC", "Noto Sans HK", "PingFang TC", "PingFang HK", var(--jc-font-sans);
+    --jc-font-headword: "JyutCollab Headword Rare P1", "JyutCollab Headword Rare P2", "JyutCollab Headword Rare Noto", "PingFang TC", "PingFang HK", "Noto Sans CJK TC", "Noto Sans TC", "Noto Sans HK", var(--jc-font-sans);
+  }
+
+  .dark {
+    --jc-accent: #F87171;
+    --jc-accent-active: #FCA5A5;
+    --jc-accent-surface: #DC2626;
+    --jc-accent-soft: rgba(248, 113, 113, 0.14);
+    --jc-accent-soft-strong: rgba(248, 113, 113, 0.22);
   }
 
   body {
@@ -162,6 +171,10 @@
 
   :where([data-reka-popper-content-wrapper], [data-reka-dialog-content], [role="dialog"], [role="listbox"], [role="menu"]) :where(.shadow-sm, .shadow, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl) {
     box-shadow: var(--jc-shadow-hard) !important;
+  }
+
+  .dark :where([data-reka-popper-content-wrapper], [data-reka-dialog-content], [role="dialog"], [role="listbox"], [role="menu"]) :where(.shadow-sm, .shadow, .shadow-md, .shadow-lg, .shadow-xl, .shadow-2xl) {
+    box-shadow: var(--jc-shadow-hard-dark) !important;
   }
 
   :where([data-reka-popper-content-wrapper], [data-reka-dialog-content], [role="dialog"], [role="listbox"], [role="menu"]) :where(button, [role="button"], input, textarea, select) {

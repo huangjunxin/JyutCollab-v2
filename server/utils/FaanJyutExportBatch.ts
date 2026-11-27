@@ -58,4 +58,6 @@ const FaanJyutExportBatchSchema = new mongoose.Schema<IFaanJyutExportBatch>({
 FaanJyutExportBatchSchema.index({ id: 1 }, { unique: true })
 FaanJyutExportBatchSchema.index({ createdAt: -1 })
 
-export const FaanJyutExportBatch = mongoose.models.FaanJyutExportBatch || mongoose.model<IFaanJyutExportBatch>('FaanJyutExportBatch', FaanJyutExportBatchSchema)
+export const FaanJyutExportBatch: mongoose.Model<IFaanJyutExportBatch> =
+  (mongoose.models.FaanJyutExportBatch as mongoose.Model<IFaanJyutExportBatch>) ||
+  mongoose.model<IFaanJyutExportBatch>('FaanJyutExportBatch', FaanJyutExportBatchSchema)

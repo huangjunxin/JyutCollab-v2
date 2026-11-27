@@ -2,8 +2,11 @@ import { z } from 'zod'
 import { connectDB } from '../../db'
 import { EditHistory } from '../../EditHistory'
 import { Entry } from '../../Entry'
+import { convertToHongKongTraditional } from '../../textConversion'
 import { User } from '../../User'
 import type { AgentToolDefinition } from '../core/contracts'
+import { buildEntryVisibilityFilter, canViewEntry } from '../policies/visibility'
+import { normalizeDialectName } from './readOnlyJyutCollab'
 
 const SearchHistoriesInput = z.object({
   entryQuery: z.string().trim().max(200).optional(),
@@ -70,6 +73,8 @@ export const searchHistoriesTool: AgentToolDefinition<z.infer<typeof SearchHisto
       const searchRegex = new RegExp(escaped, 'i')
       filter.$or = [
         { entryId: searchRegex },
+        { 'beforeSnapshot.id': searchRegex },
+        { 'afterSnapshot.id': searchRegex },
         { 'beforeSnapshot.headword.display': searchRegex },
         { 'afterSnapshot.headword.display': searchRegex },
         { 'beforeSnapshot.text': searchRegex },
@@ -85,7 +90,14 @@ export const searchHistoriesTool: AgentToolDefinition<z.infer<typeof SearchHisto
       filter.userId = actorId
     } else if (input.userScope === 'me') {
       filter.userId = actorId
-    } else if (input.userScope === 'specific' && input.specificUserId) {
+    } else if (input.userScope === 'specific') {
+      if (!input.specificUserId) {
+        return {
+          ok: false,
+          summary: '查詢指定用戶歷史時必須提供 specificUserId。',
+          nextAction: '請提供具體的用戶 ID，或將 userScope 設為 me 或 all。'
+        }
+      }
       filter.userId = input.specificUserId
     }
 
@@ -135,23 +147,7 @@ export const getEntryHistoryTool: AgentToolDefinition<z.infer<typeof GetEntryHis
       return { ok: false, summary: '無法確認用戶身份。' }
     }
 
-    let entryId = input.entryId
-    if (!entryId && input.headword) {
-      const entryFilter: Record<string, any> = { 'headword.display': input.headword }
-      const dialect = input.dialect
-      if (dialect) entryFilter['dialect.name'] = dialect
-      const entry = await Entry.findOne(entryFilter).select('id').lean()
-      if (!entry) {
-        return {
-          ok: false,
-          summary: `找不到詞頭為「${input.headword}」${dialect ? `、方言為「${dialect}」` : ''}的詞條。`,
-          nextAction: '確認詞頭和方言後重試，或使用 jyutcollab.search_entries 先搜尋。'
-        }
-      }
-      entryId = entry.id
-    }
-
-    if (!entryId) {
+    if (!input.entryId && !input.headword) {
       return {
         ok: false,
         summary: '需要提供 entryId 或 headword 才能查詢歷史。',
@@ -159,7 +155,79 @@ export const getEntryHistoryTool: AgentToolDefinition<z.infer<typeof GetEntryHis
       }
     }
 
-    const filter: Record<string, any> = { entryId }
+    const actorForVisibility = { id: actorId, role: actorUser.role }
+    const visibilityFilter = buildEntryVisibilityFilter(actorForVisibility)
+    const normalizedDialect = normalizeDialectName(input.dialect)
+
+    let entryObjectId: string | undefined
+    let entryCustomId: string | undefined
+    let resolvedHeadword: string | undefined
+
+    if (input.entryId) {
+      const idConditions: Record<string, unknown>[] = [{ id: input.entryId }]
+      if (/^[a-f\d]{24}$/i.test(input.entryId)) idConditions.push({ _id: input.entryId })
+      const entry = await Entry.findOne({ $or: idConditions })
+        .select('_id id headword dialect status createdBy')
+        .lean()
+
+      if (entry) {
+        if (!canViewEntry(entry, actorForVisibility)) {
+          return {
+            ok: false,
+            summary: '找不到指定詞條或無權訪問。',
+            nextAction: '確認詞條 ID 後重試。'
+          }
+        }
+        entryObjectId = String(entry._id)
+        entryCustomId = entry.id
+        resolvedHeadword = entry.headword?.display
+      } else {
+        // Entry may have been deleted; allow matching history records by provided ID
+        if (/^[a-f\d]{24}$/i.test(input.entryId)) entryObjectId = input.entryId
+        else entryCustomId = input.entryId
+      }
+    } else if (input.headword) {
+      const traditionalHeadword = convertToHongKongTraditional(input.headword)
+      const candidates = [...new Set([input.headword, traditionalHeadword].filter(Boolean))]
+      const entryFilter: Record<string, unknown> = {
+        $and: [
+          {
+            $or: [
+              { 'headword.display': { $in: candidates } },
+              { 'headword.normalized': { $in: candidates } }
+            ]
+          },
+          ...(normalizedDialect ? [{ 'dialect.name': normalizedDialect }] : []),
+          ...(visibilityFilter ? [visibilityFilter] : [])
+        ]
+      }
+      const entry = await Entry.findOne(entryFilter)
+        .select('_id id headword dialect status createdBy')
+        .sort({ updatedAt: -1 })
+        .lean()
+      if (!entry) {
+        return {
+          ok: false,
+          summary: `找不到詞頭為「${input.headword}」${normalizedDialect ? `、方言為「${normalizedDialect}」` : ''}的詞條，或您無權訪問。`,
+          nextAction: '確認詞頭和方言後重試，或使用 jyutcollab.search_entries 先搜尋。'
+        }
+      }
+      entryObjectId = String(entry._id)
+      entryCustomId = entry.id
+      resolvedHeadword = entry.headword?.display
+    }
+
+    const historyOrConditions: Record<string, unknown>[] = []
+    if (entryObjectId) historyOrConditions.push({ entryId: entryObjectId })
+    if (entryCustomId) {
+      historyOrConditions.push(
+        { entryId: entryCustomId },
+        { 'beforeSnapshot.id': entryCustomId },
+        { 'afterSnapshot.id': entryCustomId }
+      )
+    }
+
+    const filter: Record<string, unknown> = { $or: historyOrConditions }
     if (actorUser.role === 'contributor') {
       filter.userId = actorId
     }
@@ -169,11 +237,13 @@ export const getEntryHistoryTool: AgentToolDefinition<z.infer<typeof GetEntryHis
       .limit(input.limit)
       .lean()
 
+    const displayEntryId = entryCustomId || entryObjectId || input.entryId || ''
+
     if (!histories.length) {
       return {
         ok: true,
-        data: { entryId, histories: [], total: 0 },
-        summary: `詞條 ${entryId} 沒有編輯歷史記錄。`,
+        data: { entryId: displayEntryId, headword: resolvedHeadword, histories: [], total: 0 },
+        summary: `詞條「${resolvedHeadword || displayEntryId}」沒有編輯歷史記錄。`,
         nextAction: '可能是新詞條或您無權查看其他用戶的歷史。'
       }
     }
@@ -191,13 +261,13 @@ export const getEntryHistoryTool: AgentToolDefinition<z.infer<typeof GetEntryHis
       }
     })
 
-    const headword = summaries[0]?.headword || entryId
+    const headword = resolvedHeadword || summaries[0]?.headword || displayEntryId
 
     return {
       ok: true,
-      data: { entryId, headword, histories: summaries, total: summaries.length },
+      data: { entryId: displayEntryId, headword, histories: summaries, total: summaries.length },
       summary: `「${headword}」共 ${summaries.length} 條歷史記錄。最近一次：${summaries[0]?.user?.displayName || '未知用戶'} 在 ${summaries[0]?.createdAt} 進行了「${summaries[0]?.action}」操作。`,
-      nextAction: '可前往 /histories 查看完整歷史頁面，或使用 /api/histories/revert 進行還原。'
+      nextAction: '可前往 /histories 查看完整歷史頁面。'
     }
   }
 }

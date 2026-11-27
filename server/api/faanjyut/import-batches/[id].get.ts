@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
 import { FaanJyutImportBatch } from '../../../utils/FaanJyutImportBatch'
 import { connectDB } from '../../../utils/db'
 import {
@@ -13,16 +13,16 @@ function iso(value: unknown): string | null {
   return typeof value === 'string' && value.length > 0 ? value : null
 }
 
-/** 讀 reportDir 內的 JSON 報告；路徑越界/文件缺失/解析失敗一律返回 null（不報錯） */
-function readReportJson(
+/** 異步讀 reportDir 內的 JSON 報告；路徑越界/文件缺失/解析失敗一律返回 null */
+async function readReportJson(
   artifactsRoot: string,
   reportDir: string | undefined,
   fileName: string
-): unknown {
+): Promise<unknown> {
   const filePath = resolveReportFile({ artifactsRoot, reportDir, fileName })
-  if (!filePath || !existsSync(filePath)) return null
+  if (!filePath) return null
   try {
-    return JSON.parse(readFileSync(filePath, 'utf8'))
+    return JSON.parse(await readFile(filePath, 'utf8'))
   } catch {
     return null
   }
@@ -40,8 +40,8 @@ function extractPrecheck(raw: unknown): unknown {
   if (!report) return null
   return {
     passed: Boolean(report.passed),
-    blockers: groupFindings((report.blockers ?? []) as Finding[]),
-    warnings: groupFindings((report.warnings ?? []) as Finding[]),
+    blockers: groupFindings((report.blockers ?? []) as unknown as Finding[]),
+    warnings: groupFindings((report.warnings ?? []) as unknown as Finding[]),
     databaseProof: report.databaseProof ?? null,
     counts: report.counts ?? null
   }
@@ -97,10 +97,12 @@ export default defineEventHandler(async (event) => {
     const artifactsRoot = useRuntimeConfig(event).faanjyutArtifactsRoot
     const reportDir = batch.reportDir
 
-    const precheckRaw = readReportJson(artifactsRoot, reportDir, 'schema_dry_run_report.json')
-    const writeRaw = readReportJson(artifactsRoot, reportDir, 'import_write_report.json')
-    const rollbackRaw = readReportJson(artifactsRoot, reportDir, 'import_rollback_report.json')
-    const indexPlanRaw = readReportJson(artifactsRoot, reportDir, 'index-plan.json')
+    const [precheckRaw, writeRaw, rollbackRaw, indexPlanRaw] = await Promise.all([
+      readReportJson(artifactsRoot, reportDir, 'schema_dry_run_report.json'),
+      readReportJson(artifactsRoot, reportDir, 'import_write_report.json'),
+      readReportJson(artifactsRoot, reportDir, 'import_rollback_report.json'),
+      readReportJson(artifactsRoot, reportDir, 'index-plan.json')
+    ])
 
     return {
       success: true,

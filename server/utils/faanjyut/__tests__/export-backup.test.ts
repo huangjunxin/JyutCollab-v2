@@ -217,7 +217,7 @@ function makeSource(over: { draftEntries?: boolean } = {}): FakeExportSource {
   source.docsByFile['comments.ndjson'] = [
     makeComment('fjcom_1', 'lexeme', L1),  // 非 draft 詞條批註 → 保留
     makeComment('fjcom_2', 'lexeme', L2),  // draft 詞條批註 → 過濾
-    makeComment('fjcom_3', 'cell', 'fjcell_2') // 格批註（無詞條關聯）→ 保留
+    makeComment('fjcom_3', 'cell', 'fjcell_2') // draft 格批註 → 過濾
   ]
   source.docsByFile['links.ndjson'] = [
     makeLink('fjlink_1', L1, L2), // 涉及 draft → 過濾
@@ -312,17 +312,17 @@ describe('faanjyut/export-backup 默認（includeDrafts=false, includeAudit=fals
     expect(result.fileSize).toBeGreaterThan(0)
   })
 
-  it('draft 過濾：draft 詞條及其關聯 entries/cell_states/comments/links 全部剔除，columns/external_etymons 保留', async () => {
+  it('draft 過濾：draft 詞條及其關聯 entries/external_etymons/cell_states/comments/links 全部剔除，columns 與已發佈資料保留', async () => {
     const { output, result } = await run({})
     const { manifest } = result
 
-    expect(manifest.files['lexemes.ndjson'].records).toBe(1)
-    expect(manifest.files['entries.ndjson'].records).toBe(1)
-    expect(manifest.files['cell_states.ndjson'].records).toBe(1)
-    expect(manifest.files['comments.ndjson'].records).toBe(2)
-    expect(manifest.files['links.ndjson'].records).toBe(1)
-    expect(manifest.files['columns.ndjson'].records).toBe(2)
-    expect(manifest.files['external_etymons.ndjson'].records).toBe(1)
+    expect(manifest.files['lexemes.ndjson']?.records).toBe(1)
+    expect(manifest.files['entries.ndjson']?.records).toBe(1)
+    expect(manifest.files['cell_states.ndjson']?.records).toBe(1)
+    expect(manifest.files['comments.ndjson']?.records).toBe(1)
+    expect(manifest.files['links.ndjson']?.records).toBe(1)
+    expect(manifest.files['columns.ndjson']?.records).toBe(2)
+    expect(manifest.files['external_etymons.ndjson']?.records).toBe(1)
 
     // 過濾結果內容檢查
     const lexemeIds = output.files.get('lexemes.ndjson')!.trim().split('\n').map((l) => JSON.parse(l).id)
@@ -332,7 +332,7 @@ describe('faanjyut/export-backup 默認（includeDrafts=false, includeAudit=fals
     const cellLexemeIds = output.files.get('cell_states.ndjson')!.trim().split('\n').map((l) => JSON.parse(l).lexemeId)
     expect(cellLexemeIds).toEqual([L1])
     const commentTargets = output.files.get('comments.ndjson')!.trim().split('\n').map((l) => JSON.parse(l).targetId)
-    expect(commentTargets).toEqual(['fjl_published', 'fjcell_2'])
+    expect(commentTargets).toEqual(['fjl_published'])
     const linkIds = output.files.get('links.ndjson')!.trim().split('\n').map((l) => JSON.parse(l).id)
     expect(linkIds).toEqual(['fjlink_3'])
   })

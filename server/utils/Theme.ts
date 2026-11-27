@@ -46,9 +46,8 @@ const ThemeSchema = new mongoose.Schema<ITheme>({
   collection: 'themes'
 })
 
-// Indexes
-ThemeSchema.index({ id: 1 })
+// Indexes (id already defines unique: true)
 ThemeSchema.index({ parentId: 1 })
 ThemeSchema.index({ level: 1 })
 
-export const Theme = mongoose.models.Theme || mongoose.model<ITheme>('Theme', ThemeSchema)
+export const Theme: mongoose.Model<ITheme> = mongoose.models.Theme as mongoose.Model<ITheme> || mongoose.model<ITheme>('Theme', ThemeSchema)

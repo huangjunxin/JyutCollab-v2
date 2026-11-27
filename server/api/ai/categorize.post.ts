@@ -1,26 +1,26 @@
 import { z } from 'zod'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { categorizeExpression, getLLMModel } from '../../utils/ai'
 import { connectDB } from '../../utils/db'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { boundedUnknown, formatZodErrorToMessage } from '../../utils/validation'
 
 const RequestSchema = z.object({
   expression: z.string().trim().min(1, '請輸入表達').max(200, '表達過長'),
   context: z.string().trim().max(500).optional(),
   referenceExpressions: z.array(z.object({
-    text: z.string(),
-    definition: z.string().optional(),
-    usage_notes: z.string().optional(),
-    region: z.string()
-  })).optional(),
-  entryId: z.string().optional(),
-  clientEntryKey: z.string().optional(),
-  field: z.string().optional(),
-  originalContent: z.unknown().optional()
+    text: z.string().max(200),
+    definition: z.string().max(300).optional(),
+    usage_notes: z.string().max(300).optional(),
+    region: z.string().max(50)
+  })).max(10, '參考詞條最多10條').optional(),
+  entryId: z.string().max(64).optional(),
+  clientEntryKey: z.string().max(128).optional(),
+  field: z.string().max(100).optional(),
+  originalContent: boundedUnknown().optional()
 })
 
 export default defineEventHandler(async (event) => {
   try {
-    // Check auth
     if (!event.context.auth) {
       throw createError({
         statusCode: 401,
@@ -28,7 +28,7 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = RequestSchema.safeParse(body)
 
     if (!validated.success) {
@@ -47,17 +47,18 @@ export default defineEventHandler(async (event) => {
 
     await connectDB()
 
-    // Create an AISuggestion record for each candidate
+    const modelName = getLLMModel()
     const suggestions = await Promise.all(result.suggestions.map(async (s, index) => {
       const suggestion = await AISuggestion.create({
         entryId: validated.data.entryId,
         clientEntryKey: validated.data.clientEntryKey,
-        suggestedTo: event.context.auth.id,
+        suggestedTo: event.context.auth!.id,
         suggestionType: 'theme_classification',
         field: validated.data.field || 'theme',
         originalContent: validated.data.originalContent,
         suggestedContent: s,
         confidenceScore: s.confidence ?? 0.5,
+        modelName,
         userAction: 'pending',
         metadata: {
           expression: validated.data.expression,
@@ -82,7 +83,7 @@ export default defineEventHandler(async (event) => {
     }
   } catch (error: any) {
     console.error('Categorize error:', error)
-    if (error.statusCode) throw error
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
       message: '分類失敗'

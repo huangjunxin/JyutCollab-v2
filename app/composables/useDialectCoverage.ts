@@ -26,8 +26,11 @@ export interface DialectCoverageData {
 }
 
 export const useDialectCoverage = () => {
+  const { user } = useAuth()
+  const cacheKey = computed(() => `stats:dialects:${user.value?.id || 'anon'}`)
+
   const result = useCachedAsyncData<DialectCoverageData>(
-    'stats:dialects',
+    cacheKey,
     () => $fetch<DialectCoverageData>('/api/stats/dialects'),
     {
       ttl: CACHE_TTL.dialects,
@@ -36,10 +39,14 @@ export const useDialectCoverage = () => {
     }
   )
 
-  const loading = computed(() => result.pending.value)
+  const loading = computed(() => result.pending.value || result.status.value === 'idle')
   const error = computed(() => result.error.value?.message || null)
 
   async function fetchCoverage() {
+    await result.execute({ cause: 'initial' })
+  }
+
+  async function refresh() {
     await result.execute()
   }
 
@@ -48,6 +55,6 @@ export const useDialectCoverage = () => {
     loading,
     error,
     fetchCoverage,
-    refresh: fetchCoverage
+    refresh
   }
 }

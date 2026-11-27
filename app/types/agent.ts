@@ -4,6 +4,8 @@ export interface AgentLocalActionSummary {
   kind: 'navigate' | 'apply_filters' | 'open_entry' | 'toggle_advanced_filter' | 'switch_view'
   label: string
   to?: string
+  targetRoute?: string
+  expiresAt?: number
   entryId?: string
   filters?: {
     query?: string
@@ -15,6 +17,7 @@ export interface AgentLocalActionSummary {
     formula?: string
     regexRows?: Array<{ field: string, pattern: string, flags?: string }>
     openAdvancedFilter?: boolean
+    clearAll?: boolean
   }
   open?: boolean
   view?: string
@@ -69,6 +72,8 @@ export interface AgentToolCallSummary {
   nextAction?: string
 }
 
+export type AgentConfirmationStatus = 'pending' | 'accepted' | 'rejected' | 'expired' | 'failed'
+
 export interface AgentConfirmationSummary {
   id: string
   action: string
@@ -79,6 +84,8 @@ export interface AgentConfirmationSummary {
     label: string
   }
   requiredEcho?: string
+  expiresAt?: string
+  status?: AgentConfirmationStatus
   summary: string
   consequences: string[]
 }
@@ -89,7 +96,9 @@ export interface AgentChatMessage {
   content: string
   createdAt: string
   toolCall?: AgentToolCallSummary
+  toolCalls?: AgentToolCallSummary[]
   localAction?: AgentLocalActionSummary
+  localActions?: AgentLocalActionSummary[]
   confirmation?: AgentConfirmationSummary
   progress?: AgentProgressStep[]
   streamingToolCall?: AgentStreamingToolCall
@@ -116,8 +125,11 @@ export interface AgentAuditEventItem {
   eventType: string
   toolName?: string
   risk?: string
+  inputRedacted?: unknown
   outputSummary?: string
+  outputRedacted?: unknown
   blockedReason?: string
+  metadata?: unknown
   createdAt: string
 }
 
@@ -125,6 +137,7 @@ export interface AgentChatRequest {
   message: string
   route?: string
   conversationId?: string
+  pageContext?: AgentPageContext
   confirmation?: {
     id: string
     confirmed: boolean
@@ -134,6 +147,15 @@ export interface AgentChatRequest {
 }
 
 export interface AgentChatResponse {
+  conversationId: string
+  messages: AgentChatMessage[]
+  confirmationStatus?: AgentConfirmationStatus
+}
+
+export interface AgentConfirmationResponse {
+  ok: boolean
+  confirmationId: string
+  confirmationStatus: AgentConfirmationStatus
   conversationId: string
   messages: AgentChatMessage[]
 }

@@ -7,20 +7,33 @@ import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
 import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { pivotMatrix } from '../../utils/faanjyut/matrix'
+import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 
 const Body = z.object({
-  ids: z.array(z.string().min(1)).max(120),
-  columnIds: z.array(z.string().min(1)),
+  ids: z
+    .array(z.string().min(1))
+    .max(120)
+    .transform((arr) => [...new Set(arr)]),
+  columnIds: z
+    .array(z.string().min(1))
+    .max(250)
+    .transform((arr) => [...new Set(arr)]),
+  trash: z.boolean().optional().default(false),
 })
+
 export default defineEventHandler(async (event) => {
   if (!event.context.auth)
     throw createError({ statusCode: 401, message: '請先登錄' })
-  const { ids, columnIds } = Body.parse(await readBody(event))
+  const { ids, columnIds, trash } = parseFaanjyutInput(
+    Body,
+    await readBody(event),
+  )
   await connectDB()
   const [lexemes, columns, cells, entries] = await Promise.all([
     Lexeme.find({
       id: { $in: ids },
       'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+      'status.publicationStatus': trash ? 'archived' : { $ne: 'archived' },
     }).lean(),
     FaanJyutColumn.find({
       id: { $in: columnIds },
@@ -37,22 +50,25 @@ export default defineEventHandler(async (event) => {
       .lean(),
   ])
   const rows = pivotMatrix({ lexemes, columns, cells, entries })
-  const cellIds = ids.flatMap((id) =>
+  const visibleIds = rows.map((row) => row.id)
+  const cellIds = visibleIds.flatMap((id) =>
     columnIds.map((columnId) => cellStateId(id, columnId)),
   )
-  const counts = await mongoose.connection
-    .db!.collection('faanjyut_comments')
-    .aggregate([
-      {
-        $match: {
-          targetType: 'cell',
-          targetId: { $in: cellIds },
-          deletedAt: { $exists: false },
-        },
-      },
-      { $group: { _id: '$targetId', count: { $sum: 1 } } },
-    ])
-    .toArray()
+  const counts = cellIds.length
+    ? await mongoose.connection
+        .db!.collection('faanjyut_comments')
+        .aggregate([
+          {
+            $match: {
+              targetType: 'cell',
+              targetId: { $in: cellIds },
+              deletedAt: { $exists: false },
+            },
+          },
+          { $group: { _id: '$targetId', count: { $sum: 1 } } },
+        ])
+        .toArray()
+    : []
   const countById = new Map(counts.map((item) => [item._id, item.count]))
   const stateById = new Map(
     cells.map((cell) => [`${cell.lexemeId}:${cell.columnId}`, cell]),
@@ -69,26 +85,25 @@ export default defineEventHandler(async (event) => {
       })
     }
   const rowMap = new Map(rows.map((row) => [row.id, row]))
-  const leases = await mongoose.connection
-    .db!.collection('faanjyut_leases')
-    .find(
-      {
-        lexemeId: { $in: ids },
-        columnId: { $in: columnIds },
-        expiresAt: { $gt: new Date() },
-      },
-      { projection: { _id: 0, token: 0 } },
-    )
-    .toArray()
+  const leases = visibleIds.length && columnIds.length
+    ? await mongoose.connection
+        .db!.collection('faanjyut_leases')
+        .find(
+          {
+            lexemeId: { $in: visibleIds },
+            columnId: { $in: columnIds },
+            expiresAt: { $gt: new Date() },
+          },
+          { projection: { _id: 0, token: 0 } },
+        )
+        .toArray()
+    : []
   return {
     success: true,
     data: {
       leases,
       rows: ids.map((id) => rowMap.get(id)).filter(Boolean),
-      deletedIds: ids.filter(
-        (id) =>
-          !rowMap.has(id) || rowMap.get(id)?.publicationStatus === 'archived',
-      ),
+      deletedIds: ids.filter((id) => !rowMap.has(id)),
     },
   }
 })

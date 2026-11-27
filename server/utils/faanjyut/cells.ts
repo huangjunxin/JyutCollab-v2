@@ -119,7 +119,7 @@ export interface CellsTx {
   deleteEntry(entry: CellsEntryDoc): Promise<void>
   upsertCellState(args: CellStateUpsertArgs): Promise<void>
   createEditHistory(doc: EditHistoryInput): Promise<void>
-  findExternalEtymon(lexemeId: string, languageCode: string): Promise<CellsExternalEtymonDoc | null>
+  findExternalEtymons(lexemeId: string, languageCode: string): Promise<CellsExternalEtymonDoc[]>
   createExternalEtymon(doc: Record<string, unknown>): Promise<CellsExternalEtymonDoc>
   updateExternalEtymon(etymon: CellsExternalEtymonDoc, changes: { raw: string; updatedBy: string }): Promise<CellsExternalEtymonDoc>
   deleteExternalEtymon(etymon: CellsExternalEtymonDoc): Promise<void>
@@ -260,15 +260,16 @@ export function buildNewExternalEtymonDoc(args: {
 }
 
 /** op=set：有 Entry 改 phonetic.original，無 Entry 按穩定 ID 新建；兩路都 upsert CellState */
-async function applySet(
+export async function applySet(
   tx: CellsTx,
   edit: CellEdit,
   args: { column: CellsColumnDoc; lexeme: CellsLexemeDoc; user: CellsUser }
 ): Promise<CellResult> {
   const raw = (edit.raw ?? '').trim()
   const { column, lexeme, user } = args
+  const dialectId = edit.dialectId ?? column.dialectId!
 
-  const existing = await tx.findEntry(edit.lexemeId, edit.dialectId!)
+  const existing = await tx.findEntry(edit.lexemeId, dialectId)
   let entryIdValue: string
   if (existing) {
     const before = plain(existing)
@@ -288,7 +289,7 @@ async function applySet(
       throw new Error(`${LEXEME_NOT_FOUND_MESSAGE}（缺少 sourceKey，無法生成穩定 ID）`)
     }
     const created = await tx.createEntry(
-      buildNewEntryDoc({ lexeme, column, dialectId: edit.dialectId!, raw, userId: user.id, sourceKey })
+      buildNewEntryDoc({ lexeme, column, dialectId, raw, userId: user.id, sourceKey })
     )
     await tx.createEditHistory({
       entryId: entryDocId(created),
@@ -314,8 +315,8 @@ async function applySet(
   return { lexemeId: edit.lexemeId, dialectId: edit.dialectId, columnId: edit.columnId, ok: true, entryId: entryIdValue }
 }
 
-/** op=set（域外列）：有 ExternalEtymon 改 raw+scriptForm，無則按穩定 ID 新建；兩路都 upsert CellState */
-async function applySetExternal(
+/** op=set（域外列）：更新首條活躍 ExternalEtymon 並清理多餘分段；無活躍記錄則新建 */
+export async function applySetExternal(
   tx: CellsTx,
   edit: CellEdit,
   args: { column: CellsColumnDoc; lexeme: CellsLexemeDoc; user: CellsUser }
@@ -323,11 +324,13 @@ async function applySetExternal(
   const raw = (edit.raw ?? '').trim()
   const { column, lexeme, user } = args
 
-  const existing = await tx.findExternalEtymon(edit.lexemeId, column.languageCode!)
+  const existingList = await tx.findExternalEtymons(edit.lexemeId, column.languageCode!)
   let etymonId: string
-  if (existing) {
-    const before = plain(existing)
-    const updated = await tx.updateExternalEtymon(existing, { raw, updatedBy: user.id })
+  if (existingList.length > 0) {
+    const primary = existingList[0]!
+    const redundant = existingList.slice(1)
+    const before = plain(primary)
+    const updated = await tx.updateExternalEtymon(primary, { raw, updatedBy: user.id })
     await tx.createEditHistory({
       entryId: entryDocId(updated as unknown as CellsEntryDoc),
       userId: user.id,
@@ -336,6 +339,18 @@ async function applySetExternal(
       changedFields: ['raw', 'scriptForm'],
       action: 'update'
     })
+    for (const extra of redundant) {
+      const extraBefore = plain(extra)
+      await tx.deleteExternalEtymon(extra)
+      await tx.createEditHistory({
+        entryId: entryDocId(extra as unknown as CellsEntryDoc),
+        userId: user.id,
+        beforeSnapshot: extraBefore,
+        afterSnapshot: {},
+        changedFields: [],
+        action: 'delete'
+      })
+    }
     etymonId = updated.id
   } else {
     const sourceKey = lexeme.meta?.sourceKey
@@ -374,14 +389,15 @@ async function applySetExternal(
  * op=clear / op=absent（§6.4 最新口徑）：僅對空格語義；若格有 Entry，
  * 先按 clear 的 Entry 處理（deleteOne + EditHistory delete）再標格旗標。
  */
-async function applyClearAbsent(
+export async function applyClearAbsent(
   tx: CellsTx,
   edit: CellEdit,
   column: CellsColumnDoc,
   user: CellsUser,
   flags: { explicitlyCleared?: boolean; explicitlyAbsent?: boolean }
 ): Promise<CellResult> {
-  const existing = await tx.findEntry(edit.lexemeId, edit.dialectId!)
+  const dialectId = edit.dialectId ?? column.dialectId!
+  const existing = await tx.findEntry(edit.lexemeId, dialectId)
   if (existing) {
     const before = plain(existing)
     await tx.deleteEntry(existing)
@@ -407,16 +423,16 @@ async function applyClearAbsent(
   return { lexemeId: edit.lexemeId, dialectId: edit.dialectId, columnId: edit.columnId, ok: true }
 }
 
-/** op=clear / op=absent（域外列）：若格有 ExternalEtymon 則刪除 + EditHistory delete，再標格旗標 */
-async function applyClearAbsentExternal(
+/** op=clear / op=absent（域外列）：刪除該語言格下全部活躍 ExternalEtymon 並記錄 delete 歷史，再標格旗標 */
+export async function applyClearAbsentExternal(
   tx: CellsTx,
   edit: CellEdit,
   column: CellsColumnDoc,
   user: CellsUser,
   flags: { explicitlyCleared?: boolean; explicitlyAbsent?: boolean }
 ): Promise<CellResult> {
-  const existing = await tx.findExternalEtymon(edit.lexemeId, column.languageCode!)
-  if (existing) {
+  const existingList = await tx.findExternalEtymons(edit.lexemeId, column.languageCode!)
+  for (const existing of existingList) {
     const before = plain(existing)
     await tx.deleteExternalEtymon(existing)
     await tx.createEditHistory({
@@ -461,6 +477,15 @@ export async function processCellEdit(
 ): Promise<CellResult> {
   const column = ctx.columnByDialect.get(edit.dialectId ?? '') ?? ctx.columnById.get(edit.columnId ?? '')
   if (!column || column.status !== 'active') {
+    return cellError(edit, COLUMN_NOT_FOUND_MESSAGE)
+  }
+  if (column.sourceRole !== 'domestic' && column.sourceRole !== 'external') {
+    return cellError(edit, COLUMN_NOT_FOUND_MESSAGE)
+  }
+  if (column.sourceRole === 'domestic' && !column.dialectId) {
+    return cellError(edit, COLUMN_NOT_FOUND_MESSAGE)
+  }
+  if (column.sourceRole === 'external' && !column.languageCode) {
     return cellError(edit, COLUMN_NOT_FOUND_MESSAGE)
   }
   if (!canEditColumn(column, ctx.user)) {

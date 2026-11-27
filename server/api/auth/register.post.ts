@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { DIALECT_IDS } from '../../../shared/dialects'
+import { formatZodErrorToMessage, getClientIp } from '../../utils/validation'
 
 const VALID_DIALECTS: string[] = [...DIALECT_IDS]
 
@@ -17,12 +18,17 @@ const RegisterSchema = z.object({
     .regex(/[0-9]/, '密碼需包含至少一個數字'),
   displayName: z.string().trim().max(100).optional(),
   location: z.string().trim().max(100).optional(),
-  nativeDialect: z.string().trim().max(50).optional(),
+  nativeDialect: z.string().trim().max(50).refine(
+    val => !val || VALID_DIALECTS.includes(val),
+    { message: '請選擇有效的母語方言' }
+  ).optional(),
   turnstileToken: z.string().optional(),
-  dialects: z.array(dialectString).min(1, '請至少選擇一個方言點')
+  dialects: z.array(dialectString)
+    .min(1, '請至少選擇一個方言點')
+    .max(20, '最多選擇20個方言點')
+    .transform(arr => [...new Set(arr)])
 })
 
-/** 驗證錯誤欄位對應前端顯示名稱（香港繁體） */
 const FIELD_LABELS: Record<string, string> = {
   username: '用戶名',
   email: '郵箱',
@@ -35,27 +41,22 @@ const FIELD_LABELS: Record<string, string> = {
 
 export default defineEventHandler(async (event) => {
   try {
-    const body = await readBody(event)
+    const rawBody = (await readBody(event).catch(() => ({}))) ?? {}
+    const body = typeof rawBody === 'object' && rawBody !== null ? { ...(rawBody as Record<string, unknown>) } : {}
 
     // 正規化：若前端傳 dialects 陣列則直接使用；若傳單一 dialect（或 { value, label }）則轉成陣列
     if (!body.dialects || !Array.isArray(body.dialects)) {
       let single: string | undefined
-      const raw = body?.dialect
+      const raw = body.dialect
       if (raw && typeof raw === 'string') single = raw
       else if (raw && typeof raw === 'object' && raw !== null && 'value' in raw) single = (raw as { value: string }).value
       if (single) body.dialects = [single]
     }
 
-    // Validate input
     const validated = RegisterSchema.safeParse(body)
     if (!validated.success) {
-      const issues = validated.error?.issues ?? (validated.error as any)?.errors ?? []
-      const first = issues[0]
-      const message = first?.message || '輸入數據無效'
-      const path = Array.isArray(first?.path) ? first.path.join('.') : undefined
-      const pathLabel = path ? (FIELD_LABELS[path] ?? path) : ''
-      const errorText = pathLabel ? `${pathLabel}：${message}` : message
-      console.warn('[註冊] 驗證失敗:', { path, message, dialects: body?.dialects })
+      const errorText = formatZodErrorToMessage(validated.error, FIELD_LABELS)
+      console.warn('[註冊] 驗證失敗:', { errorText })
       return {
         success: false,
         error: errorText
@@ -63,7 +64,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // Verify Turnstile
-    const turnstileOk = await verifyTurnstile(validated.data.turnstileToken || '')
+    const turnstileOk = await verifyTurnstile(validated.data.turnstileToken || '', getClientIp(event))
     if (!turnstileOk) {
       return { success: false, error: '安全驗證失敗，請重新整理頁面後重試' }
     }
@@ -71,7 +72,7 @@ export default defineEventHandler(async (event) => {
     const result = await registerUser(validated.data)
 
     if (result.error) {
-      console.warn('[註冊] 註冊邏輯失敗:', result.error, { email: validated.data.email, dialects: validated.data.dialects })
+      console.warn('[註冊] 註冊邏輯失敗:', result.error)
       return {
         success: false,
         error: result.error

@@ -1,6 +1,8 @@
 import { createError } from 'h3'
 import { FAANJYUT_SOURCE_BOOK, isFaanJyutEntry } from '../../../shared/faanjyut'
 
+export { isFaanJyutEntry }
+
 /**
  * 普通寫入口攔截（FaanjyutV1Design.md §9）：
  * 泛粵字表導入數據一律 409「泛粵字表數據請前往泛粵模組編輯」，

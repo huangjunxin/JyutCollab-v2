@@ -1,11 +1,13 @@
 import { z } from 'zod'
 import { DIALECT_IDS } from '../../../shared/dialects'
-import { canContributeToDialect } from '../../utils/auth'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { canContributeToDialect, canReviewDialect } from '../../utils/auth'
+import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation'
 import { connectDB } from '../../utils/db'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { Lexeme } from '../../utils/Lexeme'
+import { deleteImage } from '../../utils/cloudinary'
 import { createNotificationSafely, getEntryNotificationRecipients } from '../../utils/Notification'
-import { assertNotFaanJyutEntry } from '../../utils/faanjyut/intercept'
+import { assertNotFaanJyutEntry, assertNotFaanJyutLexeme, isFaanJyutEntry } from '../../utils/faanjyut/intercept'
 import { ENTRY_VERSION_CONFLICT_MESSAGE, entryVersion, isEntryVersionConflict } from '../../utils/entry-version'
 
 function formatMongoDuplicateMessage(error: any) {
@@ -24,17 +26,20 @@ function formatMongoDuplicateMessage(error: any) {
   return '已有相同資料，請檢查詞條內容或重新整理頁面後再試。'
 }
 
+function collectSenseImages(senses: Array<{ images?: string[] }> | undefined): string[] {
+  if (!Array.isArray(senses)) return []
+  return senses.flatMap(s => (Array.isArray(s.images) ? s.images.filter(Boolean) : []))
+}
+
 /**
- * 比對條目當前欄位值與 pending AI 建議的 suggestedContent。
- * 若一致則標記為 accepted（auto_matched_on_save），否則保持 pending。
- * 僅處理 userAction === 'pending' 的記錄——已由客戶端標記為 ignored/rejected 的記錄不處理。
+ * 比對條目當前欄位值與屬於當前用戶的 pending AI 建議。
  */
-async function resolvePendingAISuggestions(entryDoc: any, entryId: string) {
+async function resolvePendingAISuggestions(entryDoc: any, entryId: string, userId: string) {
   const pendingSuggestions = await AISuggestion.find({
     userAction: 'pending',
+    suggestedTo: userId,
     $or: [
       { entryId },
-      // 新建詞條可能只有 clientEntryKey，在 PUT 場景通常已有 entryId，保留兼容
       { clientEntryKey: entryId }
     ]
   })
@@ -63,7 +68,6 @@ async function resolvePendingAISuggestions(entryDoc: any, entryId: string) {
         break
       }
       case 'example':
-        // example 在客戶端總是即時接受（generateAIExamples），不應有 pending
         continue
       default:
         continue
@@ -83,80 +87,85 @@ async function resolvePendingAISuggestions(entryDoc: any, entryId: string) {
   }
 }
 
+const ExampleUpdateSchema = z.object({
+  text: z.string().max(500),
+  jyutping: z.string().max(500).optional(),
+  translation: z.string().max(500).optional(),
+  explanation: z.string().max(1000).optional(),
+  scenario: z.string().max(200).optional(),
+  source: z.enum(['user_generated', 'ai_generated', 'literature', 'media']).optional(),
+  isFeatured: z.boolean().optional()
+})
+
 const UpdateEntrySchema = z.object({
   baseVersion: z.number().int().min(0),
-  // 新格式
   headword: z.object({
-    // 允許僅更新異形詞而不改 display
-    display: z.string().optional(),
-    normalized: z.string().optional(),
-    // 異形／其他詞形列表
-    variants: z.array(z.string()).optional()
+    display: z.string().max(200).optional(),
+    normalized: z.string().max(200).optional(),
+    variants: z.array(z.string().max(200)).max(30).optional()
   }).optional(),
   dialect: z.object({
     name: z.enum(DIALECT_IDS as unknown as [string, ...string[]]),
-    regionCode: z.string().optional()
+    regionCode: z.string().max(50).optional()
   }).optional(),
   phonetic: z.object({
-    original: z.union([z.string(), z.array(z.string())]).optional(),
-    jyutping: z.array(z.string()).optional(),
-    toneSandhi: z.array(z.string()).optional()
+    original: z.union([z.string().max(200), z.array(z.string().max(200)).max(20)]).optional(),
+    jyutping: z.array(z.string().max(200)).max(20).optional(),
+    toneSandhi: z.array(z.string().max(200)).max(20).optional()
   }).optional(),
   entryType: z.enum(['character', 'word', 'phrase']).optional(),
   senses: z.array(z.object({
-    definition: z.string().min(1, '釋義不能為空'),
-    label: z.string().optional(),
-    examples: z.array(z.object({
-      text: z.string(),
-      jyutping: z.string().optional(),
-      translation: z.string().optional(),
-      scenario: z.string().optional()
-    })).optional(),
-    images: z.array(z.string()).optional(),
+    definition: z.string().min(1, '釋義不能為空').max(2000),
+    label: z.string().max(100).optional(),
+    examples: z.array(ExampleUpdateSchema).max(20).optional(),
+    images: z.array(z.string().max(300)).max(3).optional(),
     subSenses: z.array(z.object({
-      label: z.string(),
-      definition: z.string(),
-      examples: z.array(z.object({
-        text: z.string(),
-        jyutping: z.string().optional(),
-        translation: z.string().optional(),
-        scenario: z.string().optional()
-      })).optional()
-    })).optional()
-  })).optional(),
+      label: z.string().max(100),
+      definition: z.string().max(2000),
+      examples: z.array(ExampleUpdateSchema).max(20).optional()
+    })).max(20).optional()
+  })).max(30).optional(),
   theme: z.object({
-    level1: z.string().optional(),
-    level2: z.string().optional(),
-    level3: z.string().optional(),
+    level1: z.string().max(100).optional(),
+    level2: z.string().max(100).optional(),
+    level3: z.string().max(100).optional(),
     level1Id: z.number().optional(),
     level2Id: z.number().optional(),
     level3Id: z.number().optional()
   }).optional(),
   meta: z.object({
     register: z.enum(['', '口語', '書面', '粗俗', '文雅', '中性']).optional(),
-    usage: z.string().optional(),
-    notes: z.string().optional(),
-    etymology: z.string().optional(),
-    pos: z.string().optional()
+    usage: z.string().max(2000).optional(),
+    notes: z.string().max(2000).optional(),
+    etymology: z.string().max(2000).optional(),
+    pos: z.string().max(100).optional()
   }).optional(),
   status: z.enum(['draft', 'pending_review', 'approved', 'rejected']).optional(),
-  // 拒絕原因：審核員/管理員直接在 PUT 中拒絕時必填
   reviewNotes: z.string().trim().max(500, '拒絕原因最多500個字符').optional(),
-  // 詞級關聯（可選）：用作範本時沿用來源詞條的 lexemeId，方便按詞語聚合
-  lexemeId: z.string().optional(),
-  // 詞素／單音節來源（僅屬於本方言點詞條，不跨方言共享）
+  lexemeId: z.string().max(64).optional(),
   morphemeRefs: z.array(z.object({
-    targetEntryId: z.string().optional(),
-    position: z.number().optional(),
-    char: z.string().optional(),
-    jyutping: z.string().optional(),
-    note: z.string().optional()
-  })).optional()
+    targetEntryId: z.string().max(64).optional(),
+    position: z.number().int().min(0).max(200).optional(),
+    char: z.string().max(20).optional(),
+    jyutping: z.string().max(100).optional(),
+    note: z.string().max(500).optional()
+  })).max(30).optional()
 })
+
+function mapExample(ex: z.infer<typeof ExampleUpdateSchema>) {
+  return {
+    text: convertToHongKongTraditional(ex.text),
+    jyutping: ex.jyutping,
+    translation: ex.translation !== undefined ? convertToHongKongTraditional(ex.translation) : '',
+    explanation: ex.explanation !== undefined ? convertToHongKongTraditional(ex.explanation) : undefined,
+    scenario: ex.scenario !== undefined ? convertToHongKongTraditional(ex.scenario) : undefined,
+    source: ex.source || ('user_generated' as const),
+    ...(ex.isFeatured !== undefined ? { isFeatured: ex.isFeatured } : {})
+  }
+}
 
 export default defineEventHandler(async (event) => {
   try {
-    // Check auth
     if (!event.context.auth) {
       throw createError({
         statusCode: 401,
@@ -174,11 +183,9 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 先用自定義 id 查找，若未找到且 id 形如 MongoDB ObjectId 則用 _id 查找（與列表返回 id 方式一致）
-    let existingEntry = await Entry.findOne({ id } as any)
-    if (!existingEntry && /^[a-f\d]{24}$/i.test(id)) {
-      // Mongoose model overloads 導致型別不可呼叫，用 assertion
-      existingEntry = await (Entry as any).findById(id)
+    let existingEntry = await Entry.findOne({ id })
+    if (!existingEntry && isValidObjectId(id)) {
+      existingEntry = await Entry.findById(id)
     }
     if (!existingEntry) {
       throw createError({
@@ -187,10 +194,9 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 泛粵字表數據一律拒絕普通寫入口（FaanjyutV1Design.md §9）
     assertNotFaanJyutEntry(existingEntry)
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = UpdateEntrySchema.safeParse(body)
 
     if (!validated.success) {
@@ -201,22 +207,23 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const userId = event.context.auth.id
-    const userRole = event.context.auth.role
+    const auth = event.context.auth
+    const userId = auth.id
+    const userRole = auth.role
+    const data = validated.data
 
-    // Check permission - only owner or admin/reviewer can edit
+    const effectiveDialectName = data.dialect?.name || existingEntry.dialect?.name || ''
     const isOwner = existingEntry.createdBy === userId
-    const isReviewerOrAdmin = userRole === 'admin' || userRole === 'reviewer'
-    const canEdit = isOwner || isReviewerOrAdmin
+    const isGlobalReviewerOrAdmin = userRole === 'admin' || userRole === 'reviewer'
+    const canReviewThisEntry = canReviewDialect(auth, existingEntry.dialect?.name || '')
+      && (!data.dialect || canReviewDialect(auth, effectiveDialectName))
 
-    if (!canEdit) {
+    if (!isOwner && !canReviewThisEntry) {
       throw createError({
         statusCode: 403,
         message: '無權編輯此詞條'
       })
     }
-
-    const data = validated.data
 
     if (entryVersion(existingEntry) !== data.baseVersion) {
       throw createError({
@@ -225,15 +232,14 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    if (existingEntry.status === 'approved' && !isReviewerOrAdmin) {
+    if (existingEntry.status === 'approved' && !canReviewThisEntry) {
       throw createError({
         statusCode: 403,
         message: '已通過審核的詞條不可直接修改，請提交修訂建議'
       })
     }
 
-    const effectiveDialectName = data.dialect?.name || existingEntry.dialect?.name
-    if (effectiveDialectName && !canContributeToDialect(event.context.auth, effectiveDialectName)) {
+    if (effectiveDialectName && !canContributeToDialect(auth, effectiveDialectName)) {
       throw createError({
         statusCode: 403,
         message: data.dialect ? '你沒有權限將詞條改為此方言' : '你沒有權限修改此方言的詞條'
@@ -241,14 +247,13 @@ export default defineEventHandler(async (event) => {
     }
 
     const beforeSnapshot = existingEntry.toObject()
+    const beforeImages = new Set(collectSenseImages(beforeSnapshot.senses))
     const changedFields: string[] = []
 
-    // Update headword
     if (data.headword) {
       const displayRaw = data.headword.display ?? existingEntry.headword?.display ?? ''
       const displayText = convertToHongKongTraditional(displayRaw)
 
-      // 異形詞：優先使用 headword.variants，其次沿用現有 DB 內的 variants
       let variants: string[] = existingEntry.headword?.variants ?? []
       if (Array.isArray(data.headword.variants)) {
         variants = data.headword.variants.map(v => convertToHongKongTraditional(v))
@@ -259,110 +264,111 @@ export default defineEventHandler(async (event) => {
         normalized: convertToHongKongTraditional(data.headword.normalized || displayText),
         isPlaceholder: displayText.includes('□'),
         variants
-        // search 已棄用：保留現有值但不再主動更新
       }
       changedFields.push('headword')
     }
 
-    // Update dialect
     if (data.dialect) {
       existingEntry.dialect = data.dialect
       changedFields.push('dialect')
     }
 
-    // Update phonetic
     if (data.phonetic) {
       existingEntry.phonetic = data.phonetic
       changedFields.push('phonetic')
     }
 
-    // Update entryType
     if (data.entryType) {
       existingEntry.entryType = data.entryType
       changedFields.push('entryType')
     }
 
-    // Update senses (only apply if all senses have a non-empty definition)
     if (data.senses) {
-      const validSenses = data.senses.filter(
-        (s): s is { definition: string; label?: string; examples?: any[]; subSenses?: any[]; images?: string[] } =>
-          typeof s.definition === 'string' && s.definition.trim().length > 0
-      )
+      const validSenses = data.senses.filter(s => typeof s.definition === 'string' && s.definition.trim().length > 0)
       if (validSenses.length > 0) {
         existingEntry.senses = validSenses.map(sense => ({
           definition: convertToHongKongTraditional(sense.definition.trim()),
           label: sense.label,
-          examples: sense.examples?.map((ex: any) => ({
-            text: convertToHongKongTraditional(ex.text),
-            jyutping: ex.jyutping,
-            translation: convertToHongKongTraditional(ex.translation || ''),
-            scenario: ex.scenario,
-            source: ex.source || 'user_generated' as const
-          })),
+          examples: sense.examples?.map(mapExample),
           images: Array.isArray(sense.images) ? sense.images.slice(0, 3) : undefined,
-          subSenses: sense.subSenses?.map((sub: any) => ({
+          subSenses: sense.subSenses?.map(sub => ({
             label: sub.label || '',
             definition: convertToHongKongTraditional((sub.definition || '').trim()),
-            examples: sub.examples?.map((ex: any) => ({
-              text: convertToHongKongTraditional(ex.text),
-              jyutping: ex.jyutping,
-              translation: convertToHongKongTraditional(ex.translation || ''),
-              scenario: ex.scenario,
-              source: ex.source || 'user_generated' as const
-            }))
+            examples: sub.examples?.map(mapExample)
           }))
         }))
         changedFields.push('senses')
       }
     }
 
-    // Update theme
     if (data.theme) {
+      const existingTheme = (existingEntry.theme as any)?.toObject?.() ?? { ...(existingEntry.theme || {}) }
       existingEntry.theme = {
-        ...existingEntry.theme,
+        ...existingTheme,
         ...data.theme
       }
       changedFields.push('theme')
     }
 
-    // Update meta
     if (data.meta) {
-      existingEntry.meta = {
-        ...existingEntry.meta,
-        ...data.meta,
-        // 過濾掉空字符串的 register，避免 Mongoose enum 驗證失敗
-        register: data.meta.register || undefined,
-        usage: data.meta.usage ? convertToHongKongTraditional(data.meta.usage) : existingEntry.meta?.usage,
-        notes: data.meta.notes ? convertToHongKongTraditional(data.meta.notes) : existingEntry.meta?.notes
+      const existingMeta = (existingEntry.meta as any)?.toObject?.() ?? { ...(existingEntry.meta || {}) }
+      const nextMeta: Record<string, any> = { ...existingMeta }
+      if ('register' in data.meta) {
+        nextMeta.register = data.meta.register || undefined
       }
+      if (data.meta.usage !== undefined) {
+        nextMeta.usage = data.meta.usage ? convertToHongKongTraditional(data.meta.usage) : ''
+      }
+      if (data.meta.notes !== undefined) {
+        nextMeta.notes = data.meta.notes ? convertToHongKongTraditional(data.meta.notes) : ''
+      }
+      if (data.meta.etymology !== undefined) {
+        nextMeta.etymology = data.meta.etymology
+      }
+      if (data.meta.pos !== undefined) {
+        nextMeta.pos = data.meta.pos
+      }
+      existingEntry.meta = nextMeta
       changedFields.push('meta')
     }
 
-    // Update lexemeId（用作範本時沿用來源詞條的詞語組；僅在傳入有效值時更新）
+    // 禁止普通貢獻者修改既有詞條的 lexemeId，並對變更執行泛粵隔離攔截
     if (data.lexemeId !== undefined && data.lexemeId !== '' && !String(data.lexemeId).startsWith('__unassigned__:')) {
-      existingEntry.lexemeId = data.lexemeId
-      changedFields.push('lexemeId')
+      if (data.lexemeId !== existingEntry.lexemeId) {
+        if (!isGlobalReviewerOrAdmin) {
+          throw createError({
+            statusCode: 403,
+            message: '無權修改詞條所屬詞語組'
+          })
+        }
+        assertNotFaanJyutLexeme(await Lexeme.findOne({ id: data.lexemeId }).select('meta.sourceBook').lean())
+        existingEntry.lexemeId = data.lexemeId
+        changedFields.push('lexemeId')
+        await Lexeme.updateOne({ id: data.lexemeId }, { $setOnInsert: { id: data.lexemeId } }, { upsert: true })
+      }
     }
 
-    // Update morphemeRefs（詞素／單音節來源）
     if (data.morphemeRefs !== undefined) {
       existingEntry.morphemeRefs = Array.isArray(data.morphemeRefs) ? data.morphemeRefs : []
       changedFields.push('morphemeRefs')
     }
 
-    // Update status (only reviewers/admins can approve/reject)
     if (data.status) {
-      // 只在狀態實際變更時才記錄為 changed，避免重複通知
       const statusActuallyChanged = data.status !== existingEntry.status
       if (data.status === 'approved' || data.status === 'rejected') {
-        if (!isReviewerOrAdmin) {
+        if (!canReviewThisEntry) {
           throw createError({
             statusCode: 403,
             message: '無權更改審核狀態'
           })
         }
         if (statusActuallyChanged) {
-          // 真正轉為拒絕時必須提供原因，避免通知帶空原因或舊原因
+          if (data.status === 'approved' && userRole !== 'admin' && existingEntry.createdBy === userId) {
+            throw createError({
+              statusCode: 403,
+              message: '審核員不可審批自己建立的詞條'
+            })
+          }
           if (data.status === 'rejected' && !data.reviewNotes?.trim()) {
             throw createError({
               statusCode: 400,
@@ -376,8 +382,7 @@ export default defineEventHandler(async (event) => {
           }
         }
       }
-      // Block non-reviewers from moving pending_review back to draft (removes from review queue)
-      if (data.status === 'draft' && existingEntry.status === 'pending_review' && !isReviewerOrAdmin) {
+      if (data.status === 'draft' && existingEntry.status === 'pending_review' && !canReviewThisEntry) {
         throw createError({
           statusCode: 403,
           message: '無權將待審核詞條退回草稿'
@@ -403,13 +408,9 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // Set updatedBy
     existingEntry.updatedBy = userId
-
-    // Save changes
     await existingEntry.save()
 
-    // Create edit history if there were changes
     if (changedFields.length > 0) {
       await EditHistory.create({
         entryId: existingEntry._id.toString(),
@@ -421,8 +422,23 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 狀態旁路通知：審核員/管理員直接在 PUT 中改狀態時，也要發通知
-    if (changedFields.includes('status') && (data.status === 'approved' || data.status === 'rejected') && isReviewerOrAdmin) {
+    // 清理已被替換/移除且無其他詞條引用的孤兒配圖
+    if (changedFields.includes('senses') && beforeImages.size > 0) {
+      const afterImages = new Set(collectSenseImages(existingEntry.senses))
+      const removedImages = [...beforeImages].filter(pid => !afterImages.has(pid))
+      if (removedImages.length > 0) {
+        void (async () => {
+          for (const publicId of removedImages) {
+            const stillReferenced = await Entry.exists({ 'senses.images': publicId })
+            if (!stillReferenced) {
+              await deleteImage(publicId)
+            }
+          }
+        })().catch(err => console.error('[Entry Update] Orphan image cleanup failed:', err))
+      }
+    }
+
+    if (changedFields.includes('status') && (data.status === 'approved' || data.status === 'rejected') && canReviewThisEntry) {
       const entryObj = existingEntry.toObject()
       const recipients = getEntryNotificationRecipients(entryObj, userId)
       const entryHeadword = existingEntry.headword?.display || ''
@@ -441,7 +457,6 @@ export default defineEventHandler(async (event) => {
           )
         )
       } else {
-        // rejected — refinement 保證 data.reviewNotes 存在
         await Promise.allSettled(
           recipients.map(uid =>
             createNotificationSafely({
@@ -457,45 +472,49 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // 詞素詞頭同步：當本詞條的 headword.display 變更時，同步更新所有引用本詞條的多音節詞的對應選字與詞頭
-    if (changedFields.includes('headword')) {
+    // 詞素詞頭同步：僅在已審核詞條由審核員/管理員修改時觸發，且跳過泛粵詞條並以 existingEntry.id 查詢
+    if (changedFields.includes('headword') && existingEntry.status === 'approved' && isGlobalReviewerOrAdmin) {
       const oldDisplay = beforeSnapshot.headword?.display ?? ''
       const newDisplay = convertToHongKongTraditional((existingEntry.headword?.display ?? '').trim())
-      if (oldDisplay !== newDisplay && newDisplay !== '') {
-        // Mongoose 點號路徑查詢，型別不推斷故用 assertion
-        const affected = await Entry.find({ 'morphemeRefs.targetEntryId': id } as any).sort({ id: 1 }).exec()
+      const targetKey = existingEntry.id
+      if (oldDisplay !== newDisplay && newDisplay !== '' && targetKey) {
+        const affected = await Entry.find({
+          'morphemeRefs.targetEntryId': targetKey,
+          sourceBook: { $ne: 'faanjyut' }
+        } as any).sort({ id: 1 }).exec()
+
+        const newChars = Array.from(newDisplay)
         for (const E of affected) {
+          if (isFaanJyutEntry(E)) continue
           const refs = E.morphemeRefs || []
           const matchingRefs = refs
             .map((r: { targetEntryId?: string; position?: number; char?: string }, i: number) => ({ ref: r, i }))
-            .filter(({ ref }: { ref: { targetEntryId?: string } }) => ref.targetEntryId === id)
+            .filter(({ ref }: { ref: { targetEntryId?: string } }) => ref.targetEntryId === targetKey)
           if (matchingRefs.length === 0) continue
 
           const beforeCascade = E.toObject()
+          const rawDisplay = (E.headword?.display ?? '') || ''
+          const normalizedWasDisplay = (E.headword?.normalized ?? '') === rawDisplay
+          const displayChars = Array.from(rawDisplay)
 
-          let display = (E.headword?.display ?? '') || ''
-          const normalizedWasDisplay = (E.headword?.normalized ?? '') === display
-
-          // 按 position 升序處理，避免位置錯位
           const sorted = [...matchingRefs].sort(
             (a, b) => (a.ref.position ?? 0) - (b.ref.position ?? 0)
           )
           for (const { ref } of sorted) {
             const position = ref.position
-            const oldLen = (ref.char ? String(ref.char).length : 0) || 1
+            const oldLen = (ref.char ? Array.from(String(ref.char)).length : 0) || 1
             ref.char = newDisplay
             if (position != null && position >= 0) {
-              // 邊界檢查：避免 position + oldLen 超出 display 長度導致錯位
               const end = position + oldLen
-              if (end > display.length) continue
-              // 等長替換：避免多音節詞頭長度變化導致後續 position 錯位
-              const newChar = newDisplay.length === oldLen
-                ? newDisplay
-                : (oldLen >= 1 ? newDisplay.slice(0, oldLen) : '')
-              display = display.slice(0, position) + newChar + display.slice(end)
+              if (end > displayChars.length) continue
+              const replacementChars = newChars.length === oldLen
+                ? newChars
+                : newChars.slice(0, oldLen)
+              displayChars.splice(position, oldLen, ...replacementChars)
             }
           }
 
+          const display = displayChars.join('')
           if (!E.headword) {
             E.headword = { display: '', normalized: '', isPlaceholder: false, variants: [] }
           }
@@ -505,6 +524,7 @@ export default defineEventHandler(async (event) => {
           }
           E.headword.isPlaceholder = display.includes('□')
           E.morphemeRefs = refs
+          E.updatedBy = userId
           try {
             await E.save()
             await EditHistory.create({
@@ -514,7 +534,7 @@ export default defineEventHandler(async (event) => {
               afterSnapshot: E.toObject(),
               changedFields: ['headword', 'morphemeRefs'],
               action: 'update',
-              comment: `詞素詞頭同步：${oldDisplay} → ${newDisplay}（源自詞條 ${id}）`
+              comment: `詞素詞頭同步：${oldDisplay} → ${newDisplay}（源自詞條 ${targetKey}）`
             })
           } catch (err: any) {
             console.error('Morpheme headword sync: failed to update entry', E.id, err?.message)
@@ -523,10 +543,7 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    // 服務端 auto-match：將欄位值與 AI 建議一致的 pending 記錄標記為 accepted
-    // 注意：existingEntry.id 是應用層 nanoid，與前端 getRealEntryId() 傳入 AI 建議的 entryId 一致
-    // 不可用 _id（MongoDB ObjectId），否則與 AI 建議記錄中的 entryId 無法匹配
-    await resolvePendingAISuggestions(existingEntry, existingEntry.id)
+    await resolvePendingAISuggestions(existingEntry, existingEntry.id, userId)
 
     return {
       success: true,

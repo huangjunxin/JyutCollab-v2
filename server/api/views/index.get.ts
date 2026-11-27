@@ -19,7 +19,7 @@ export default defineEventHandler(async (event) => {
         { creatorId: userId },
         { visibility: 'public' }
       ]
-    }).sort({ updatedAt: -1 }).exec()
+    }).sort({ updatedAt: -1 }).limit(200).exec()
 
     return {
       success: true,

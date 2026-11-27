@@ -22,6 +22,7 @@ const SearchAgentAuditInput = z.object({
 
 const EVENT_TYPE_LABELS: Record<string, string> = {
   conversation_created: '建立對話',
+  conversation_archived: '封存對話',
   user_message: '用戶訊息',
   assistant_message: '助手回覆',
   tool_call_started: '工具調用開始',

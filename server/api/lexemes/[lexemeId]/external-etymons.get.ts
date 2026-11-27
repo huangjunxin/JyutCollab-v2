@@ -19,8 +19,12 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: '未綁定詞語，暫不支援域外方音' })
   }
 
-  const rows = await ExternalEtymon.find({ lexemeId })
+  const rows = await ExternalEtymon.find({
+    lexemeId,
+    'meta.softDeleted': { $ne: true }
+  })
     .sort({ createdAt: -1 })
+    .limit(200)
     .lean()
 
   return {

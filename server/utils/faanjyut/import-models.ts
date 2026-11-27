@@ -22,6 +22,23 @@ export interface FaanJyutImportCollection {
   ndjsonFile?: string
 }
 
+export interface FaanJyutDeclaredIndexSpec {
+  key: Record<string, 1 | -1 | 'text' | '2d' | '2dsphere' | 'hashed'>
+  options?: {
+    unique?: boolean
+    sparse?: boolean
+    partialFilterExpression?: Record<string, unknown>
+    expireAfterSeconds?: number
+  }
+}
+
+export interface FaanJyutCollabCollection {
+  collection: string
+  indexes: FaanJyutDeclaredIndexSpec[]
+}
+
+export type FaanJyutIndexedCollection = FaanJyutImportCollection | FaanJyutCollabCollection
+
 /** 導入涉及的 7 個 collection（與 ImportDataContract.md §2 的 7 類 NDJSON 一一對應） */
 export const FAANJYUT_IMPORT_COLLECTIONS: FaanJyutImportCollection[] = [
   { collection: 'lexemes', model: Lexeme, ndjsonFile: 'lexemes.ndjson' },
@@ -43,8 +60,63 @@ export const FAANJYUT_AUX_COLLECTIONS: FaanJyutImportCollection[] = [
   { collection: 'faanjyut_export_batches', model: FaanJyutExportBatch }
 ]
 
-/** 索引計劃/遷移管理的全部 collection（7 個導入 collection + 輔助 collection） */
-export const FAANJYUT_INDEXED_COLLECTIONS: FaanJyutImportCollection[] = [
+/** 8 個泛粵協作集合與其聲明式索引（唯一索引、TTL 過期索引、歷史查詢索引） */
+export const FAANJYUT_COLLAB_COLLECTIONS: FaanJyutCollabCollection[] = [
+  {
+    collection: 'faanjyut_leases',
+    indexes: [
+      { key: { lexemeId: 1, columnId: 1 }, options: { unique: true } },
+      { key: { expiresAt: 1 }, options: { expireAfterSeconds: 0 } },
+      { key: { userId: 1, sessionId: 1 } }
+    ]
+  },
+  {
+    collection: 'faanjyut_mutations',
+    indexes: [
+      { key: { userId: 1, mutationId: 1 }, options: { unique: true } },
+      { key: { createdAt: 1 }, options: { expireAfterSeconds: 7 * 24 * 60 * 60 } }
+    ]
+  },
+  {
+    collection: 'faanjyut_presence',
+    indexes: [
+      { key: { userId: 1, sessionId: 1 }, options: { unique: true } },
+      { key: { expiresAt: 1 }, options: { expireAfterSeconds: 0 } }
+    ]
+  },
+  {
+    collection: 'faanjyut_events',
+    indexes: [
+      { key: { expiresAt: 1 }, options: { expireAfterSeconds: 0 } }
+    ]
+  },
+  {
+    collection: 'faanjyut_cell_history',
+    indexes: [
+      { key: { lexemeId: 1, columnId: 1, createdAt: -1 } },
+      { key: { createdAt: -1 } }
+    ]
+  },
+  {
+    collection: 'faanjyut_row_history',
+    indexes: [
+      { key: { sourceId: 1, action: 1, createdAt: -1 } },
+      { key: { targetId: 1, createdAt: -1 } }
+    ]
+  },
+  {
+    collection: 'faanjyut_row_gates',
+    indexes: []
+  },
+  {
+    collection: 'faanjyut_counters',
+    indexes: []
+  }
+]
+
+/** 索引計劃/遷移管理的全部 collection（7 個導入 collection + 2 個批次 collection + 8 個協作 collection） */
+export const FAANJYUT_INDEXED_COLLECTIONS: FaanJyutIndexedCollection[] = [
   ...FAANJYUT_IMPORT_COLLECTIONS,
-  ...FAANJYUT_AUX_COLLECTIONS
+  ...FAANJYUT_AUX_COLLECTIONS,
+  ...FAANJYUT_COLLAB_COLLECTIONS
 ]

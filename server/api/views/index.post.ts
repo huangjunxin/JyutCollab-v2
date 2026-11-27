@@ -43,7 +43,7 @@ export default defineEventHandler(async (event) => {
       creatorId: userId,
       creatorName,
       visibility: data.visibility,
-      state
+      state: state as unknown as Record<string, unknown>
     })
 
     return {

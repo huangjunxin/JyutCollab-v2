@@ -1,22 +1,22 @@
 import { z } from 'zod'
 import { DIALECT_IDS, getDialectLabel } from '../../../shared/dialects'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { generateExamples, getLLMModel } from '../../utils/ai'
 import { connectDB } from '../../utils/db'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { boundedUnknown, formatZodErrorToMessage } from '../../utils/validation'
 
 const RequestSchema = z.object({
   expression: z.string().trim().min(1, '請輸入表達').max(200, '表達過長'),
   definition: z.string().trim().min(1, '請輸入釋義').max(1000, '釋義過長'),
   region: z.enum(DIALECT_IDS as unknown as [string, ...string[]]).default('hongkong'),
-  entryId: z.string().optional(),
-  clientEntryKey: z.string().optional(),
-  field: z.string().optional(),
-  originalContent: z.unknown().optional()
+  entryId: z.string().max(64).optional(),
+  clientEntryKey: z.string().max(128).optional(),
+  field: z.string().max(100).optional(),
+  originalContent: boundedUnknown().optional()
 })
 
 export default defineEventHandler(async (event) => {
   try {
-    // Check auth
     if (!event.context.auth) {
       throw createError({
         statusCode: 401,
@@ -24,7 +24,7 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = RequestSchema.safeParse(body)
 
     if (!validated.success) {
@@ -47,12 +47,12 @@ export default defineEventHandler(async (event) => {
       entryId: validated.data.entryId,
       clientEntryKey: validated.data.clientEntryKey,
       suggestedTo: event.context.auth.id,
-      actionBy: event.context.auth.id,
       suggestionType: 'example',
       field: validated.data.field || 'senses.0.examples',
       originalContent: validated.data.originalContent,
       suggestedContent: result,
       confidenceScore: 0.5,
+      modelName: getLLMModel(),
       userAction: 'pending',
       metadata: {
         expression: validated.data.expression,
@@ -71,7 +71,7 @@ export default defineEventHandler(async (event) => {
     }
   } catch (error: any) {
     console.error('Generate examples error:', error)
-    if (error.statusCode) throw error
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
       message: '生成例句失敗'

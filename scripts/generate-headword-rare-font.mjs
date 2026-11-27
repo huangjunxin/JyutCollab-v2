@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { basename, dirname, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import mongoose from 'mongoose'
@@ -59,14 +59,40 @@ function collectRareChars(value, chars) {
 async function collectHeadwordCharsFromMongo(chars) {
   if (!mongoUri) return false
   await mongoose.connect(mongoUri)
-  const entries = mongoose.connection.db.collection('entries')
-  const cursor = entries.find({}, { projection: { text: 1, 'headword.display': 1, 'headword.variants': 1 } })
-  for await (const entry of cursor) {
-    collectRareChars(entry.text, chars)
-    collectRareChars(entry.headword?.display, chars)
-    for (const variant of entry.headword?.variants || []) collectRareChars(variant, chars)
+  try {
+    const db = mongoose.connection.db
+    const entries = db.collection('entries')
+    for await (const entry of entries.find({}, { projection: { text: 1, 'headword.display': 1, 'headword.variants': 1 } })) {
+      collectRareChars(entry.text, chars)
+      collectRareChars(entry.headword?.display, chars)
+      for (const variant of entry.headword?.variants || []) collectRareChars(variant, chars)
+    }
+
+    const lexemes = db.collection('lexemes')
+    for await (const lexeme of lexemes.find({}, {
+      projection: {
+        'meta.representativeChar.raw': 1,
+        'meta.representativeChar.display': 1,
+        'meta.commonCharCandidates': 1,
+        'meta.headword': 1,
+        'meta.readingHeadword': 1
+      }
+    })) {
+      collectRareChars(lexeme.meta?.representativeChar?.raw, chars)
+      collectRareChars(lexeme.meta?.representativeChar?.display, chars)
+      collectRareChars(lexeme.meta?.commonCharCandidates, chars)
+      collectRareChars(lexeme.meta?.headword, chars)
+      collectRareChars(lexeme.meta?.readingHeadword, chars)
+    }
+
+    const etymons = db.collection('external_etymons')
+    for await (const etymon of etymons.find({ 'meta.softDeleted': { $ne: true } }, { projection: { scriptForm: 1, raw: 1 } })) {
+      collectRareChars(etymon.scriptForm, chars)
+      collectRareChars(etymon.raw, chars)
+    }
+  } finally {
+    await mongoose.disconnect()
   }
-  await mongoose.disconnect()
   return true
 }
 
@@ -118,7 +144,7 @@ if (!generatedFonts.length) {
 
 const fontFaces = generatedFonts.map(font => `@font-face {
   font-family: "${font.family}";
-  src: url("/fonts/${font.output.split('/').at(-1)}") format("woff2");
+  src: url("/fonts/${basename(font.output)}") format("woff2");
   font-weight: 400;
   font-style: normal;
   font-display: swap;

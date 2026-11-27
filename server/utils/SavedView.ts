@@ -45,8 +45,7 @@ const SavedViewSchema = new mongoose.Schema<ISavedView>({
   collection: 'savedviews'
 })
 
-SavedViewSchema.index({ creatorId: 1 })
 SavedViewSchema.index({ visibility: 1 })
 SavedViewSchema.index({ creatorId: 1, visibility: 1 })
 
-export const SavedView = mongoose.models.SavedView || mongoose.model<ISavedView>('SavedView', SavedViewSchema)
+export const SavedView: mongoose.Model<ISavedView> = (mongoose.models.SavedView || mongoose.model<ISavedView>('SavedView', SavedViewSchema)) as mongoose.Model<ISavedView>

@@ -26,10 +26,11 @@ export default defineEventHandler(async (event) => {
 
     return { total, pending, approved, rejected }
   } catch (error: any) {
-    console.error('[Stats Mine API]', error?.message || error)
+    console.error('[Stats Mine API]', error)
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '獲取我的統計失敗'
+      message: '獲取我的統計失敗'
     })
   }
 })

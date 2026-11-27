@@ -105,10 +105,9 @@ export function useSearchFilters(config: SearchFiltersConfig = {}) {
   const userFilterOptions = computed(() => {
     const allOption = { value: ALL_FILTER_VALUE, label: userFilterAllLabel }
     if (!isReviewerOrAdmin.value) {
-      return [
-        allOption,
-        { value: user.value?.id || '', label: '我的詞條' }
-      ]
+      return user.value?.id
+        ? [allOption, { value: user.value.id, label: '我的詞條' }]
+        : [allOption]
     }
     const contributorOptions = contributorsList.value
       .filter(c => c.id)

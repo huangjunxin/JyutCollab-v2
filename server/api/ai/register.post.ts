@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { DIALECT_IDS, getDialectLabel } from '../../../shared/dialects'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { generateRegisterSuggestion, getLLMModel } from '../../utils/ai'
 import { connectDB } from '../../utils/db'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { boundedUnknown, formatZodErrorToMessage } from '../../utils/validation'
 
 const RegisterSchema = z.enum(['口語', '書面', '粗俗', '文雅', '中性'])
 
@@ -13,16 +14,16 @@ const RequestSchema = z.object({
   usageNotes: z.string().trim().max(1000, '用法説明過長').optional(),
   context: z.string().trim().max(500, '語境過長').optional(),
   referenceExpressions: z.array(z.object({
-    text: z.string(),
-    definition: z.string().optional(),
-    usage_notes: z.string().optional(),
-    region: z.string(),
+    text: z.string().max(200),
+    definition: z.string().max(300).optional(),
+    usage_notes: z.string().max(300).optional(),
+    region: z.string().max(50),
     register: RegisterSchema.optional()
-  })).optional(),
-  entryId: z.string().optional(),
-  clientEntryKey: z.string().optional(),
-  field: z.string().optional(),
-  originalContent: z.unknown().optional()
+  })).max(10, '參考詞條最多10條').optional(),
+  entryId: z.string().max(64).optional(),
+  clientEntryKey: z.string().max(128).optional(),
+  field: z.string().max(100).optional(),
+  originalContent: boundedUnknown().optional()
 })
 
 export default defineEventHandler(async (event) => {
@@ -34,7 +35,7 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = RequestSchema.safeParse(body)
 
     if (!validated.success) {
@@ -65,6 +66,7 @@ export default defineEventHandler(async (event) => {
       originalContent: validated.data.originalContent,
       suggestedContent: result,
       confidenceScore: result.confidence ?? 0.5,
+      modelName: getLLMModel(),
       userAction: 'pending',
       metadata: {
         expression: validated.data.expression,
@@ -85,10 +87,10 @@ export default defineEventHandler(async (event) => {
     }
   } catch (error: any) {
     console.error('[AI Register] Error:', error)
-    if (error.statusCode) throw error
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '生成語域建議失敗'
+      message: '生成語域建議失敗'
     })
   }
 })

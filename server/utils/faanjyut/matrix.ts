@@ -115,11 +115,12 @@ export interface MatrixRow {
 
 /**
  * 列級 canEdit（§4/§6.4）：
- * 僅 active 列可編輯；admin 可編輯全部 active 列（含域外）；
+ * 僅 active 的 domestic/external 列可編輯；admin 可編輯全部 active 域內/域外列；
  * 非 admin 僅限 domestic 且 dialectId 命中本人 dialectPermissions[].dialectName。
  */
 export function canEditColumn(column: MatrixColumnDoc, user: MatrixUser): boolean {
   if (column.status !== 'active') return false
+  if (column.sourceRole !== 'domestic' && column.sourceRole !== 'external') return false
   if (user.role === 'admin') return true
   if (column.sourceRole !== 'domestic') return false
   if (!column.dialectId) return false

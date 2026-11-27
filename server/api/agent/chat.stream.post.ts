@@ -1,10 +1,16 @@
 import { z } from 'zod'
-import { createDefaultAgentToolRegistry, runAgent, type AgentRunnerHistoryMessage } from '../../utils/agent'
-import { createAgentRequestId, ensureAgentConversation, recordAgentAuditEvent, saveAgentMessage } from '../../utils/agent/persistence'
-import { AgentMessage } from '../../utils/AgentMessage'
+import { createDefaultAgentToolRegistry, runAgent, type ConfirmationRequest } from '../../utils/agent'
+import {
+  createAgentRequestId,
+  ensureAgentConversation,
+  loadAgentHistory,
+  recordAgentAuditEvent,
+  saveAgentMessage,
+  withConversationLock
+} from '../../utils/agent/persistence'
 
 const StreamChatSchema = z.object({
-  message: z.string().trim().max(2000),
+  message: z.string().trim().min(1, '訊息不能為空').max(2000),
   route: z.string().trim().max(500).optional(),
   conversationId: z.string().optional(),
   pageContext: z.record(z.string(), z.unknown()).optional()
@@ -21,34 +27,15 @@ function toolResultPayload(toolCall: Awaited<ReturnType<typeof runAgent>>['toolC
   }
 }
 
-function stringifyToolContext(toolCall: any) {
-  if (!toolCall?.name && !toolCall?.summary) return ''
-  return JSON.stringify({
-    tool: toolCall.name,
-    summary: toolCall.summary,
-    warnings: toolCall.warnings,
-    nextAction: toolCall.nextAction
-  })
-}
-
-async function loadAgentHistory(conversationId: string, ownerId: string): Promise<AgentRunnerHistoryMessage[]> {
-  const records = await AgentMessage.find({ conversationId, ownerId })
-    .sort({ createdAt: -1 })
-    .limit(20)
-    .lean()
-  const history: AgentRunnerHistoryMessage[] = []
-  let totalChars = 0
-  for (const message of records.reverse()) {
-    if (message.role !== 'user' && message.role !== 'assistant') continue
-    const toolContext = message.role === 'assistant' ? stringifyToolContext(message.toolCall) : ''
-    const content = [message.content, toolContext ? `工具摘要：${toolContext}` : ''].filter(Boolean).join('\n').trim()
-    if (!content) continue
-    const clipped = content.length > 1200 ? `${content.slice(0, 1200)}…` : content
-    totalChars += clipped.length
-    if (totalChars > 8000) break
-    history.push({ role: message.role, content: clipped })
+function toSafeStreamErrorMessage(error: any): string {
+  const statusCode = Number(error?.statusCode || error?.status)
+  if (statusCode === 401) return '請先登錄後再試。'
+  if (statusCode === 403) return '你沒有權限執行此操作。'
+  if (statusCode === 429) return '請求過於頻繁，請稍後再試。'
+  if (statusCode >= 400 && statusCode < 500 && typeof error?.message === 'string' && error.message.length <= 120) {
+    return error.message
   }
-  return history
+  return 'AI 助手暫時無法回應，請稍後再試。'
 }
 
 export default defineEventHandler(async (event) => {
@@ -58,179 +45,262 @@ export default defineEventHandler(async (event) => {
 
   const parsed = StreamChatSchema.safeParse(await readBody(event))
   if (!parsed.success) {
-    throw createError({ statusCode: 400, message: '助手請求格式無效' })
+    throw createError({
+      statusCode: 400,
+      message: parsed.error.issues[0]?.message || '助手請求格式無效'
+    })
   }
 
+  const requestData = parsed.data
   const encoder = new TextEncoder()
   const actor = event.context.auth
   const conversation = await ensureAgentConversation({
     actorId: actor.id,
     channel: 'web',
-    conversationId: parsed.data.conversationId,
-    route: parsed.data.route,
-    title: parsed.data.message
+    conversationId: requestData.conversationId,
+    route: requestData.route,
+    title: requestData.message
   })
   const conversationId = conversation._id.toString()
-  const history = await loadAgentHistory(conversationId, actor.id)
   const requestId = createAgentRequestId()
-  const userMessage = await saveAgentMessage({
-    conversationId,
-    ownerId: actor.id,
-    requestId,
-    role: 'user',
-    content: parsed.data.message,
-    metadata: { route: parsed.data.route }
-  })
-  await recordAgentAuditEvent({
-    conversationId,
-    messageId: userMessage._id.toString(),
-    requestId,
-    actorId: actor.id,
-    eventType: 'user_message',
-    metadata: { route: parsed.data.route }
-  })
+
   let statusTimer: NodeJS.Timeout | undefined
   let timeoutTimer: NodeJS.Timeout | undefined
   let closed = false
+  let abortedByTimeout = false
+  const abortController = new AbortController()
+
+  function clearStatusTimer() {
+    if (statusTimer) {
+      clearInterval(statusTimer)
+      statusTimer = undefined
+    }
+  }
+
+  function clearAllTimers() {
+    clearStatusTimer()
+    if (timeoutTimer) {
+      clearTimeout(timeoutTimer)
+      timeoutTimer = undefined
+    }
+  }
+
+  function abortRun(reason: string) {
+    clearAllTimers()
+    if (!abortController.signal.aborted) {
+      abortController.abort(new Error(reason))
+    }
+  }
+
+  const onResClose = () => {
+    if (!event.node.res.writableEnded) {
+      closed = true
+      abortRun('client_disconnected')
+    }
+  }
+  event.node.res.on('close', onResClose)
 
   const stream = new ReadableStream({
     start(controller) {
+      function safeClose() {
+        clearAllTimers()
+        event.node.res.off('close', onResClose)
+        if (closed) return
+        closed = true
+        try {
+          controller.close()
+        } catch {
+          // Stream already closed by client/runtime
+        }
+      }
+
       function send(type: string, payload: Record<string, unknown> = {}) {
         if (closed) return
-        controller.enqueue(encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ conversationId, requestId, ...payload })}\n\n`))
+        try {
+          controller.enqueue(encoder.encode(`event: ${type}\ndata: ${JSON.stringify({ conversationId, requestId, ...payload })}\n\n`))
+        } catch {
+          closed = true
+          abortRun('stream_enqueue_failed')
+        }
       }
 
       async function run() {
-        let textStarted = false
         try {
-          send('STATUS_UPDATE', { label: '已連接 AI 助手，等待模型回應' })
-          statusTimer = setInterval(() => {
-            send('STATUS_UPDATE', { label: '模型仍在處理，尚未返回第一個輸出片段' })
-          }, 3000)
-          timeoutTimer = setTimeout(() => {
-            send('ERROR', { message: 'AI 助手等待模型回應逾時，請稍後再試。' })
-            closed = true
-            try {
-              controller.close()
-            } catch {
-            }
-          }, 90_000)
+          await withConversationLock(conversationId, async () => {
+            if (abortController.signal.aborted) return
 
-          let toolCallCount = 0
-          let assistantContent = ''
-          let lastToolCall: Awaited<ReturnType<typeof runAgent>>['toolCalls'][number] | undefined
-          const result = await runAgent({
-            message: parsed.data.message,
-            route: parsed.data.route,
-            actor,
-            channel: 'web',
-            registry: createDefaultAgentToolRegistry(),
-            history,
-            pageContext: parsed.data.pageContext as Record<string, unknown> | undefined,
-            async onTextStart() {
+            const history = await loadAgentHistory(conversationId, actor.id)
+            const userMessage = await saveAgentMessage({
+              conversationId,
+              ownerId: actor.id,
+              requestId,
+              role: 'user',
+              content: requestData.message,
+              metadata: { route: requestData.route }
+            })
+            await recordAgentAuditEvent({
+              conversationId,
+              messageId: userMessage._id.toString(),
+              requestId,
+              actorId: actor.id,
+              eventType: 'user_message',
+              metadata: { route: requestData.route }
+            })
+
+            let textStarted = false
+            send('STATUS_UPDATE', { label: '已連接 AI 助手，等待模型回應' })
+            statusTimer = setInterval(() => {
+              send('STATUS_UPDATE', { label: '模型仍在處理，尚未返回第一個輸出片段' })
+            }, 3000)
+            timeoutTimer = setTimeout(() => {
+              abortedByTimeout = true
+              send('ERROR', { message: 'AI 助手等待模型回應逾時，請稍後再試。' })
+              abortRun('stream_timeout')
+              safeClose()
+            }, 90_000)
+
+            let toolCallCount = 0
+            let assistantContent = ''
+            const recordedToolCalls: ReturnType<typeof toolResultPayload>[] = []
+            const recordedLocalActions: Record<string, unknown>[] = []
+            let pendingConfirmation: ConfirmationRequest | undefined
+
+            const result = await runAgent({
+              message: requestData.message,
+              route: requestData.route,
+              actor,
+              channel: 'web',
+              conversationId,
+              requestId,
+              registry: createDefaultAgentToolRegistry(),
+              history,
+              pageContext: requestData.pageContext as Record<string, unknown> | undefined,
+              signal: abortController.signal,
+              async onTextStart() {
+                clearStatusTimer()
+                if (!textStarted) {
+                  textStarted = true
+                  send('TEXT_MESSAGE_START', {})
+                }
+              },
+              async onTextDelta(delta) {
+                clearStatusTimer()
+                if (!textStarted) {
+                  textStarted = true
+                  send('TEXT_MESSAGE_START', {})
+                }
+                assistantContent += delta
+                send('TEXT_MESSAGE_CONTENT', { content: delta })
+              },
+              async onToolCallDelta(delta) {
+                clearStatusTimer()
+                send('TOOL_CALL_DELTA', delta as unknown as Record<string, unknown>)
+              },
+              async onToolCallStart(toolCall) {
+                clearStatusTimer()
+                toolCallCount += 1
+                await recordAgentAuditEvent({
+                  conversationId,
+                  requestId,
+                  actorId: actor.id,
+                  eventType: 'tool_call_started',
+                  toolName: toolCall.name,
+                  input: toolCall.input
+                })
+                send('TOOL_CALL_START', toolCall as unknown as Record<string, unknown>)
+              },
+              async onToolResult(toolCall) {
+                const payload = toolResultPayload(toolCall)
+                recordedToolCalls.push(payload)
+                const localAction = (toolCall.result.data as any)?.action
+                if (localAction) recordedLocalActions.push(localAction)
+                await recordAgentAuditEvent({
+                  conversationId,
+                  requestId,
+                  actorId: actor.id,
+                  eventType: toolCall.result.ok ? 'tool_call_result' : 'blocked_action',
+                  toolName: toolCall.name,
+                  risk: toolCall.risk,
+                  input: toolCall.input,
+                  outputSummary: toolCall.result.summary,
+                  output: toolCall.result.data,
+                  blockedReason: toolCall.result.ok ? undefined : toolCall.result.warnings?.join('；')
+                })
+                send('TOOL_CALL_RESULT', { toolCall: payload, localAction })
+              },
+              async onConfirmationRequired(confirmation) {
+                clearStatusTimer()
+                pendingConfirmation = confirmation
+                send('CONFIRMATION_REQUIRED', { confirmation })
+              }
+            })
+
+            clearAllTimers()
+            if (abortController.signal.aborted) return
+
+            if (!pendingConfirmation && result.confirmation) {
+              pendingConfirmation = result.confirmation
+              send('CONFIRMATION_REQUIRED', { confirmation: pendingConfirmation })
+            }
+
+            if (!result.content && result.toolCalls.length) {
               if (!textStarted) {
                 textStarted = true
                 send('TEXT_MESSAGE_START', {})
               }
-            },
-            async onTextDelta(delta) {
-              if (!textStarted) {
-                textStarted = true
-                send('TEXT_MESSAGE_START', {})
-              }
-              assistantContent += delta
-              send('TEXT_MESSAGE_CONTENT', { content: delta })
-            },
-            async onToolCallDelta(delta) {
-              send('TOOL_CALL_DELTA', delta as unknown as Record<string, unknown>)
-            },
-            async onToolCallStart(toolCall) {
-              toolCallCount += 1
-              await recordAgentAuditEvent({
-                conversationId,
-                requestId,
-                actorId: actor.id,
-                eventType: 'tool_call_started',
-                toolName: toolCall.name,
-                input: toolCall.input
-              })
-              send('TOOL_CALL_START', toolCall as unknown as Record<string, unknown>)
-            },
-            async onToolResult(toolCall) {
-              lastToolCall = toolCall
-              await recordAgentAuditEvent({
-                conversationId,
-                requestId,
-                actorId: actor.id,
-                eventType: toolCall.result.ok ? 'tool_call_result' : 'blocked_action',
-                toolName: toolCall.name,
-                risk: toolCall.risk,
-                input: toolCall.input,
-                outputSummary: toolCall.result.summary,
-                output: toolCall.result.data,
-                blockedReason: toolCall.result.ok ? undefined : toolCall.result.warnings?.join('；')
-              })
-              send('TOOL_CALL_RESULT', { toolCall: toolResultPayload(toolCall), localAction: (toolCall.result.data as any)?.action })
-            }
-          })
-
-          if (statusTimer) {
-            clearInterval(statusTimer)
-            statusTimer = undefined
-          }
-          if (timeoutTimer) {
-            clearTimeout(timeoutTimer)
-            timeoutTimer = undefined
-          }
-
-          if (!result.content && result.toolCalls.length) {
-            if (!textStarted) {
+              const fallbackContent = result.toolCalls.at(-1)?.result.summary || ''
+              assistantContent += fallbackContent
+              send('TEXT_MESSAGE_CONTENT', { content: fallbackContent })
+            } else if (result.content && !textStarted) {
               textStarted = true
+              assistantContent += result.content
               send('TEXT_MESSAGE_START', {})
+              send('TEXT_MESSAGE_CONTENT', { content: result.content })
             }
-            const fallbackContent = result.toolCalls.at(-1)?.result.summary || ''
-            assistantContent += fallbackContent
-            send('TEXT_MESSAGE_CONTENT', { content: fallbackContent })
-          } else if (result.content && !textStarted) {
-            textStarted = true
-            assistantContent += result.content
-            send('TEXT_MESSAGE_START', {})
-            send('TEXT_MESSAGE_CONTENT', { content: result.content })
-          }
-          const assistantMessage = await saveAgentMessage({
-            conversationId,
-            ownerId: actor.id,
-            requestId,
-            role: 'assistant',
-            content: assistantContent || result.content || '',
-            toolCall: lastToolCall ? toolResultPayload(lastToolCall) : undefined,
-            localAction: (lastToolCall?.result.data as any)?.action
+
+            const finalContent = assistantContent || result.content || ''
+            const lastToolCall = recordedToolCalls.at(-1)
+            const lastLocalAction = recordedLocalActions.at(-1)
+
+            const assistantMessage = await saveAgentMessage({
+              conversationId,
+              ownerId: actor.id,
+              requestId,
+              role: 'assistant',
+              content: finalContent,
+              toolCall: lastToolCall,
+              toolCalls: recordedToolCalls.length ? recordedToolCalls : undefined,
+              localAction: lastLocalAction,
+              localActions: recordedLocalActions.length ? recordedLocalActions : undefined,
+              confirmation: pendingConfirmation
+            })
+            await recordAgentAuditEvent({
+              conversationId,
+              messageId: assistantMessage._id.toString(),
+              requestId,
+              actorId: actor.id,
+              eventType: 'assistant_message',
+              outputSummary: finalContent
+            })
+            send('DONE', { toolCallCount })
           })
-          await recordAgentAuditEvent({
-            conversationId,
-            messageId: assistantMessage._id.toString(),
-            requestId,
-            actorId: actor.id,
-            eventType: 'assistant_message',
-            outputSummary: assistantContent || result.content || ''
-          })
-          send('DONE', { toolCallCount })
         } catch (error: any) {
+          if (abortController.signal.aborted && !abortedByTimeout) {
+            return
+          }
+          console.error('[Agent Stream Error]', error)
           await recordAgentAuditEvent({
             conversationId,
             requestId,
             actorId: actor.id,
             eventType: 'model_error',
             blockedReason: error?.message || 'AI 助手暫時無法回應。'
-          })
-          if (!closed) send('ERROR', { message: error?.message || 'AI 助手暫時無法回應。' })
-        } finally {
-          if (statusTimer) clearInterval(statusTimer)
-          if (timeoutTimer) clearTimeout(timeoutTimer)
+          }).catch(() => undefined)
           if (!closed) {
-            closed = true
-            controller.close()
+            send('ERROR', { message: toSafeStreamErrorMessage(error) })
           }
+        } finally {
+          safeClose()
         }
       }
 
@@ -238,8 +308,8 @@ export default defineEventHandler(async (event) => {
     },
     cancel() {
       closed = true
-      if (statusTimer) clearInterval(statusTimer)
-      if (timeoutTimer) clearTimeout(timeoutTimer)
+      event.node.res.off('close', onResClose)
+      abortRun('stream_cancelled')
     }
   })
 

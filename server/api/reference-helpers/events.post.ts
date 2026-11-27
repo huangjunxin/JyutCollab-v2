@@ -1,12 +1,12 @@
 import { z } from 'zod'
 import { ReferenceHelperEvent } from '../../utils/ReferenceHelperEvent'
 import { connectDB } from '../../utils/db'
-import { formatZodErrorToMessage } from '../../utils/validation'
+import { boundedRecord, boundedUnknown, formatZodErrorToMessage } from '../../utils/validation'
 
 const EventSchema = z.object({
-  entryId: z.string().optional(),
-  clientEntryKey: z.string().optional(),
-  lexemeId: z.string().optional(),
+  entryId: z.string().max(64).optional(),
+  clientEntryKey: z.string().max(128).optional(),
+  lexemeId: z.string().max(64).optional(),
   helperType: z.enum([
     'jyutdict_pronunciation',
     'jyutjyu_template',
@@ -18,17 +18,17 @@ const EventSchema = z.object({
     'external_etymon'
   ]),
   sourceProvider: z.enum(['jyutdict', 'jyutjyu', 'internal', 'manual', 'morpheme', 'external_etymon']).optional(),
-  field: z.string().optional(),
-  sourceEntryId: z.string().optional(),
-  sourceLexemeId: z.string().optional(),
-  query: z.string().optional(),
-  resultCount: z.number().int().min(0).optional(),
-  originalContent: z.unknown().optional(),
-  suggestedContent: z.unknown().optional(),
-  acceptedContent: z.unknown().optional(),
-  finalContent: z.unknown().optional(),
+  field: z.string().max(100).optional(),
+  sourceEntryId: z.string().max(64).optional(),
+  sourceLexemeId: z.string().max(64).optional(),
+  query: z.string().max(200).optional(),
+  resultCount: z.number().int().min(0).max(100000).optional(),
+  originalContent: boundedUnknown().optional(),
+  suggestedContent: boundedUnknown().optional(),
+  acceptedContent: boundedUnknown().optional(),
+  finalContent: boundedUnknown().optional(),
   userAction: z.enum(['accepted', 'rejected', 'modified', 'pending']).optional(),
-  metadata: z.record(z.string(), z.unknown()).optional()
+  metadata: boundedRecord().optional()
 })
 
 export default defineEventHandler(async (event) => {
@@ -41,7 +41,7 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    const body = await readBody(event)
+    const body = (await readBody(event).catch(() => ({}))) ?? {}
     const validated = EventSchema.safeParse(body)
 
     if (!validated.success) {
@@ -76,10 +76,10 @@ export default defineEventHandler(async (event) => {
     }
   } catch (error: any) {
     console.error('[Reference Helper Event] Error:', error)
-    if (error.statusCode) throw error
+    if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: error?.message || '記錄參考資料輔助事件失敗'
+      message: '記錄參考資料輔助事件失敗'
     })
   }
 })

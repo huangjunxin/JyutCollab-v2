@@ -1,4 +1,11 @@
+import { z } from 'zod'
 import type { EditHistory as EditHistoryType, PaginatedResponse } from '~/types'
+import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation'
+
+const QuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  perPage: z.coerce.number().int().min(1).max(100).default(20)
+})
 
 export default defineEventHandler(async (event): Promise<PaginatedResponse<EditHistoryType>> => {
   try {
@@ -19,24 +26,20 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       })
     }
 
-    const page = parseInt(getQuery(event).page as string) || 1
-    const perPage = parseInt(getQuery(event).perPage as string) || 20
-    const authUser = await User.findById(event.context.auth.id)
-      .select('_id role')
-      .lean()
-    if (!authUser) {
+    const validated = QuerySchema.safeParse(getQuery(event))
+    if (!validated.success) {
       throw createError({
-        statusCode: 401,
-        message: '請先登錄'
+        statusCode: 400,
+        message: formatZodErrorToMessage(validated.error)
       })
     }
 
-    const userRole = authUser.role
-    const userId = authUser._id.toString()
+    const { page, perPage } = validated.data
+    const userRole = event.context.auth.role
+    const userId = event.context.auth.id
 
-    // 解析 entryId（可能為自定義 id 或 MongoDB _id），歷史記錄存的是 entry._id.toString()
     let entry = await Entry.findOne({ id: entryIdParam })
-    if (!entry && /^[a-f\d]{24}$/i.test(entryIdParam)) {
+    if (!entry && isValidObjectId(entryIdParam)) {
       entry = await Entry.findById(entryIdParam)
     }
     if (!entry) {
@@ -46,14 +49,12 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       })
     }
 
-    const filter: Record<string, unknown> = {}
-    if (entry) {
-      filter.entryId = entry._id.toString()
+    const filter: Record<string, unknown> = {
+      entryId: entry._id.toString()
     }
 
-    // 貢獻者只能查看自己創建的詞條的歷史，且僅顯示自己的操作記錄；審核員/管理員可查看任意詞條的全部歷史
     if (userRole === 'contributor') {
-      if (!entry || entry.createdBy !== userId) {
+      if (entry.createdBy !== userId) {
         throw createError({
           statusCode: 403,
           message: '無權查看此詞條的編輯歷史'
@@ -96,6 +97,7 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
     }
   } catch (error: any) {
     console.error('Get histories error:', error)
+    if (error.statusCode) throw error
     throw createError({
       statusCode: 500,
       message: '獲取歷史記錄失敗'

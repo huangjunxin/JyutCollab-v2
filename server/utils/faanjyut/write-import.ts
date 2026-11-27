@@ -78,6 +78,8 @@ export interface WriteImportOptions {
   /** 寫入產物目錄（schema_dry_run_report.json / import_write_report.json / index-plan.json），記入 ImportBatch.reportDir 供導入報告 API 讀取 */
   reportDir?: string
   bulkSize?: number
+  /** 已在同一流程完成 validateExportPackage 校驗時可跳過重複 Zod 解析 */
+  skipRevalidation?: boolean
   onProgress?: (collection: string, written: number) => void
 }
 
@@ -104,15 +106,16 @@ function setPath(doc: Record<string, unknown>, path: string, value: unknown): vo
   node[parts[parts.length - 1]] = value
 }
 
-/** 流式讀取 NDJSON，按 bulkSize 聚批回調（逐行 Zod 復驗；失敗即中止整批） */
+/** 流式讀取 NDJSON，按 bulkSize 聚批回調 */
 async function streamNdjsonChunks(
   filePath: string,
   ndjsonFile: string,
   bulkSize: number,
+  skipRevalidation: boolean,
   onChunk: (docs: Array<Record<string, unknown>>) => Promise<void>
 ): Promise<number> {
-  const schema = NDJSON_SCHEMAS[ndjsonFile]
-  if (!schema) throw new Error(`無 DTO schema 的 NDJSON 文件：${ndjsonFile}`)
+  const schema = skipRevalidation ? null : NDJSON_SCHEMAS[ndjsonFile]
+  if (!skipRevalidation && !schema) throw new Error(`無 DTO schema 的 NDJSON 文件：${ndjsonFile}`)
   const rl = createInterface({ input: createReadStream(filePath, 'utf8'), crlfDelay: Infinity })
   let total = 0
   let lineNo = 0
@@ -121,11 +124,16 @@ async function streamNdjsonChunks(
     lineNo += 1
     const trimmed = line.trim()
     if (!trimmed) continue
-    const parsed = schema.safeParse(JSON.parse(trimmed))
-    if (!parsed.success) {
-      throw new Error(`寫入復驗失敗 ${ndjsonFile}:${lineNo}：${parsed.error.issues[0]?.message ?? 'unknown'}`)
+    const raw = JSON.parse(trimmed) as Record<string, unknown>
+    if (schema) {
+      const parsed = schema.safeParse(raw)
+      if (!parsed.success) {
+        throw new Error(`寫入復驗失敗 ${ndjsonFile}:${lineNo}：${parsed.error.issues[0]?.message ?? 'unknown'}`)
+      }
+      chunk.push(parsed.data as Record<string, unknown>)
+    } else {
+      chunk.push(raw)
     }
-    chunk.push(parsed.data as Record<string, unknown>)
     total += 1
     if (chunk.length >= bulkSize) {
       await onChunk(chunk)
@@ -189,19 +197,21 @@ export async function runWriteImport(
   })
 
   try {
+    const skipRevalidation = options.skipRevalidation === true
     for (const { collection, ndjsonFile } of WRITE_ORDER) {
-      const batchIdPath = COLLECTION_BATCH_ID_PATH[collection]
-      const written = await streamNdjsonChunks(join(inputDir, ndjsonFile), ndjsonFile, bulkSize, async (docs) => {
+      const batchIdPath = COLLECTION_BATCH_ID_PATH[collection]!
+      counts[collection] = 0
+      await streamNdjsonChunks(join(inputDir, ndjsonFile), ndjsonFile, bulkSize, skipRevalidation, async (docs) => {
         const now = new Date()
         for (const doc of docs) {
           doc.createdAt = now
           doc.updatedAt = now
           setPath(doc, batchIdPath, options.batchId)
         }
-        await db.insertBatch(collection, docs)
+        const inserted = await db.insertBatch(collection, docs)
+        counts[collection] = (counts[collection] ?? 0) + inserted
       })
-      counts[collection] = written
-      options.onProgress?.(collection, written)
+      options.onProgress?.(collection, counts[collection] ?? 0)
     }
   } catch (error) {
     await db.updateImportBatch(options.batchId, {

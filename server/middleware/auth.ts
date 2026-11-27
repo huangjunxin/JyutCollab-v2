@@ -1,7 +1,13 @@
 import { getActiveAuthUserById } from '../utils/auth'
 
+const RESERVED_ENTRY_SUBPATHS = new Set([
+  'check-duplicate',
+  'contributors',
+  'search-morphemes'
+])
+
 export default defineEventHandler(async (event) => {
-  const path = event.path
+  const path = getRequestURL(event).pathname
   const method = event.method
 
   // Public routes - no auth needed
@@ -19,7 +25,7 @@ export default defineEventHandler(async (event) => {
     return
   }
 
-  // Our auth routes (login, register, logout) - handle inside handlers
+  // Our auth routes (login, register, logout, me, setup) - handle inside handlers
   if (path.startsWith('/api/auth/')) {
     return
   }
@@ -29,9 +35,12 @@ export default defineEventHandler(async (event) => {
     return
   }
 
-  // GET /api/entries/:id - public for viewing
-  if (path.match(/^\/api\/entries\/[^/]+$/) && method === 'GET') {
-    return
+  // GET /api/entries/:id - public for viewing (excluding reserved authenticated subpaths)
+  if (method === 'GET') {
+    const entryMatch = path.match(/^\/api\/entries\/([^/]+)$/)
+    if (entryMatch && entryMatch[1] && !RESERVED_ENTRY_SUBPATHS.has(entryMatch[1])) {
+      return
+    }
   }
 
   // GET /api/views/:id - public for shared view resolution
@@ -74,7 +83,7 @@ declare module 'h3' {
       username: string
       displayName?: string
       role: 'contributor' | 'reviewer' | 'admin'
-      dialectPermissions?: Array<{ dialectName: string; role: string }>
+      dialectPermissions?: Array<{ dialectName: string; role: 'contributor' | 'reviewer' }>
     }
   }
 }

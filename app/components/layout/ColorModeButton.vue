@@ -18,7 +18,7 @@ const labels = {
 const cycleMode = () => {
   const currentIndex = modes.indexOf(colorMode.preference as typeof modes[number])
   const nextIndex = (currentIndex + 1) % modes.length
-  colorMode.preference = modes[nextIndex]
+  colorMode.preference = modes[nextIndex] ?? 'system'
 }
 
 const currentIcon = computed(() => icons[colorMode.preference as keyof typeof icons] || icons.system)
@@ -31,6 +31,7 @@ const currentLabel = computed(() => labels[colorMode.preference as keyof typeof 
       :icon="currentIcon"
       color="neutral"
       variant="ghost"
+      :aria-label="currentLabel"
       @click="cycleMode"
     />
   </UTooltip>

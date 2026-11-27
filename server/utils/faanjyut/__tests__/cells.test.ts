@@ -211,11 +211,16 @@ class FakeCellsDb implements CellsDb {
         if (this.failHistoryCreate) throw new Error('模擬 EditHistory 寫入失敗')
         buffer.histories.push(doc)
       },
-      findExternalEtymon: async (lexemeId, languageCode) => {
-        const found = this.externalEtymons.find(
-          (e) => e.lexemeId === lexemeId && e.languageCode === languageCode && (e.meta as Record<string, unknown>)?.sourceBook === 'faanjyut'
-        )
-        return found ? (this.clone(found) as any) : null
+      findExternalEtymons: async (lexemeId, languageCode) => {
+        return this.externalEtymons
+          .filter(
+            (e) =>
+              e.lexemeId === lexemeId &&
+              e.languageCode === languageCode &&
+              (e.meta as Record<string, unknown>)?.sourceBook === 'faanjyut' &&
+              (e.meta as Record<string, unknown>)?.softDeleted !== true
+          )
+          .map((e) => this.clone(e) as any)
       },
       createExternalEtymon: async (doc) => {
         const etymon = {

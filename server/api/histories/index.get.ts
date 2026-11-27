@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { EditHistory as EditHistoryType, PaginatedResponse } from '~/types'
 import { DIALECT_IDS, DIALECT_LABELS } from '../../../shared/dialects'
+import { isValidObjectId } from '../../utils/validation'
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -9,11 +10,11 @@ function escapeRegex(value: string) {
 const QuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   perPage: z.coerce.number().int().min(1).max(100).default(20),
-  query: z.string().optional(),
-  entryId: z.string().optional(),
+  query: z.string().max(100, '搜尋關鍵字過長').optional(),
+  entryId: z.string().max(100).optional(),
   action: z.enum(['create', 'update', 'delete', 'status_change']).optional(),
-  userId: z.string().optional(),
-  dialectName: z.string().optional(),
+  userId: z.string().max(64).optional(),
+  dialectName: z.string().max(50).optional(),
   themeIdL3: z.coerce.number().int().optional()
 })
 
@@ -42,22 +43,11 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
 
     const { page, perPage, query: searchQuery, entryId, action, userId: userIdParam, dialectName, themeIdL3 } = validated.data
 
-    const authUser = await User.findById(event.context.auth.id)
-      .select('_id role')
-      .lean()
-    if (!authUser) {
-      throw createError({
-        statusCode: 401,
-        message: '請先登錄'
-      })
-    }
-
-    const userRole = authUser.role
-    const userId = authUser._id.toString()
+    const userRole = event.context.auth.role
+    const userId = event.context.auth.id
 
     const filter: Record<string, unknown> = {}
 
-    // Text search: fuzzy search across snapshot fields
     const trimmedSearch = searchQuery?.trim()
     if (trimmedSearch) {
       const escaped = escapeRegex(trimmedSearch)
@@ -76,9 +66,8 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       ]
     }
 
-    // Exact entryId match (backward compat, and useful for precise lookup)
     if (entryId && !trimmedSearch) {
-      const escapedEntryId = entryId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const escapedEntryId = escapeRegex(entryId)
       const searchRegex = new RegExp(escapedEntryId, 'i')
       filter.$or = [
         { entryId },
@@ -99,7 +88,6 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       filter.action = action
     }
 
-    // User filtering
     if (userRole === 'contributor') {
       filter.userId = userId
     } else if (userIdParam === 'me') {
@@ -108,13 +96,19 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       filter.userId = userIdParam
     }
 
-    // Dialect filter on snapshot fields (AND with existing filters via $and)
     if (dialectName) {
-      const dialectLabelToId = new Map(Object.entries(DIALECT_LABELS).map(([id, label]) => [label, id]))
-      const resolvedDialect = DIALECT_IDS.includes(dialectName as any)
-        ? dialectName
-        : dialectLabelToId.get(dialectName)
-      if (resolvedDialect) {
+      const trimmedDialect = dialectName.trim()
+      if (trimmedDialect && trimmedDialect !== '全部方言') {
+        const dialectLabelToId = new Map(Object.entries(DIALECT_LABELS).map(([id, label]) => [label, id]))
+        const resolvedDialect = DIALECT_IDS.includes(trimmedDialect as any)
+          ? trimmedDialect
+          : dialectLabelToId.get(trimmedDialect)
+        if (!resolvedDialect) {
+          throw createError({
+            statusCode: 400,
+            message: `無效的方言篩選值：${trimmedDialect}`
+          })
+        }
         const dialectOr = [
           { 'beforeSnapshot.dialect.name': resolvedDialect },
           { 'afterSnapshot.dialect.name': resolvedDialect }
@@ -131,7 +125,6 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       }
     }
 
-    // Theme filter on snapshot fields (AND with existing filters via $and)
     if (themeIdL3) {
       const themeOr = [
         { 'beforeSnapshot.theme.level3Id': themeIdL3 },
@@ -143,7 +136,7 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
           { $or: themeOr }
         ]
         delete filter.$or
-      } else if (filter.$and) {
+      } else if (Array.isArray(filter.$and)) {
         filter.$and.push({ $or: themeOr })
       } else {
         filter.$or = themeOr
@@ -160,10 +153,13 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
       EditHistory.countDocuments(filter)
     ])
 
-    const userIds = [...new Set(histories.map(h => h.userId))]
-    const users = await User.find({ _id: { $in: userIds } })
-      .select('_id username displayName')
-      .lean()
+    // 過濾非 ObjectId 字串（例如 system:faanjyut_import），避免 Mongoose CastError
+    const validUserIds = [...new Set(histories.map(h => h.userId).filter(isValidObjectId))]
+    const users = validUserIds.length > 0
+      ? await User.find({ _id: { $in: validUserIds } })
+          .select('_id username displayName')
+          .lean()
+      : []
     const userMap = new Map(users.map(u => [u._id.toString(), u]))
 
     const data = histories.map(h => {
@@ -198,6 +194,7 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
     }
   } catch (error: any) {
     console.error('Get histories error:', error)
+    if (error.statusCode) throw error
     throw createError({
       statusCode: 500,
       message: '獲取歷史記錄失敗'

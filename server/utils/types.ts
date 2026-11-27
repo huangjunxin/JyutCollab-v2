@@ -109,6 +109,8 @@ export interface EntryMeta {
 
 export interface Entry {
   id: string
+  version?: number
+  sourceBook?: string
 
   // 詞級關聯：用於跨方言「同一個詞」的聚合（可選，舊數據可能暫時沒有）
   lexemeId?: string
@@ -348,14 +350,14 @@ export interface MultiCategorizationResult {
 export interface DefinitionResult {
   definition: string
   usageNotes: string
-  register?: Register
+  formalityLevel?: FormalityLevel
+  frequency?: Frequency
 }
 
 export interface ExampleResult {
-  text: string
-  jyutping?: string
-  translation?: string
-  scenario?: string
+  sentence: string
+  explanation: string
+  scenario: string
 }
 
 export interface RegisterSuggestionResult {

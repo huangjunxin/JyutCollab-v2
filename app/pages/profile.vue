@@ -46,7 +46,9 @@
           <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300 mb-3">已連結帳號</h3>
           <div class="flex items-center justify-between">
             <div class="flex items-center gap-3">
-              <span class="text-lg">🔵</span>
+              <div class="w-9 h-9 flex items-center justify-center border border-gray-200 dark:border-gray-700 bg-white dark:bg-slate-800 text-gray-700 dark:text-gray-200">
+                <UIcon name="i-heroicons-globe-alt" class="w-5 h-5" />
+              </div>
               <div>
                 <p class="text-sm font-medium text-gray-900 dark:text-white">Google</p>
                 <p class="text-xs text-gray-500 dark:text-gray-400">
@@ -60,7 +62,7 @@
               color="error"
               size="sm"
               :loading="unlinkingGoogle"
-              @click="unlinkConfirmOpen = true"
+              @click="openUnlinkConfirm"
             >
               解除連結
             </UButton>
@@ -77,7 +79,7 @@
         </div>
 
         <!-- 統計（只讀） -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-4 mb-8">
+        <div class="grid grid-cols-2 gap-4 mb-8">
           <div class="rounded-lg bg-gray-100 dark:bg-gray-800 p-4 text-center">
             <p class="text-2xl font-bold text-primary">{{ profile.contributionCount ?? 0 }}</p>
             <p class="text-xs text-gray-500 dark:text-gray-400">貢獻詞條</p>
@@ -93,8 +95,9 @@
           <h3 class="text-sm font-medium text-gray-700 dark:text-gray-300">編輯資料</h3>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">顯示名稱</label>
+            <label for="profile-display-name" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">顯示名稱</label>
             <UInput
+              id="profile-display-name"
               v-model="form.displayName"
               placeholder="可選，最多 100 個字符"
               maxlength="100"
@@ -105,8 +108,9 @@
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">所在地</label>
+            <label for="profile-location" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">所在地</label>
             <UInput
+              id="profile-location"
               v-model="form.location"
               placeholder="例如：香港、廣州（最多 100 個字符）"
               maxlength="100"
@@ -117,10 +121,10 @@
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
+            <span class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">
               可貢獻的方言
               <span class="text-gray-400 font-normal">（由管理員授權）</span>
-            </label>
+            </span>
             <p v-if="profile.role === 'reviewer' || profile.role === 'admin'" class="text-xs text-gray-500 dark:text-gray-400 mb-2">
               您可審核所有方言；下列項目只顯示額外授權記錄
             </p>
@@ -140,35 +144,36 @@
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">母語方言</label>
-            <select
-              v-model="form.nativeDialect"
-              class="w-full rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-900 dark:text-white px-3 py-2.5 text-base shadow-sm focus:ring-2 focus:ring-primary-500 focus:border-primary-500"
-            >
-              <option
-                v-for="opt in DIALECT_OPTIONS_OPTIONAL"
-                :key="opt.value || '__none__'"
-                :value="opt.value"
-              >
-                {{ opt.label }}
-              </option>
-            </select>
-          </div>
-
-          <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">頭像網址</label>
-            <UInput
-              v-model="form.avatarUrl"
-              placeholder="https://..."
+            <label for="profile-native-dialect" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">母語方言</label>
+            <USelectMenu
+              id="profile-native-dialect"
+              v-model="formNativeDialectModel"
+              :items="DIALECT_OPTIONS_OPTIONAL_FOR_COMBO"
+              value-key="value"
+              placeholder="不填"
               size="lg"
-              icon="i-heroicons-photo"
               class="w-full"
             />
           </div>
 
           <div>
-            <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">簡介</label>
+            <label for="profile-avatar-url" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">頭像網址</label>
+            <UInput
+              id="profile-avatar-url"
+              v-model="form.avatarUrl"
+              placeholder="https://..."
+              maxlength="500"
+              size="lg"
+              icon="i-heroicons-photo"
+              class="w-full"
+            />
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">僅支援 http:// 或 https:// 網址，留空即可清除頭像</p>
+          </div>
+
+          <div>
+            <label for="profile-bio" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">簡介</label>
             <UTextarea
+              id="profile-bio"
               v-model="form.bio"
               placeholder="簡短介紹（可選，最多 500 個字符）"
               :rows="3"
@@ -232,7 +237,7 @@
 
           <template #footer>
             <div class="flex flex-col gap-2 sm:flex-row sm:justify-end">
-              <UButton color="gray" variant="ghost" class="w-full rounded-none sm:w-auto [&>*]:rounded-none" @click="unlinkConfirmOpen = false">
+              <UButton color="neutral" variant="ghost" class="w-full rounded-none sm:w-auto [&>*]:rounded-none" @click="closeUnlinkConfirm">
                 取消
               </UButton>
               <UButton
@@ -253,30 +258,25 @@
 
 <script setup lang="ts">
 import { useProfileUpdatedUser } from '~/composables/useAuth'
-import { getDialectLabel, DIALECT_OPTIONS_OPTIONAL, normalizeNativeDialect } from '~/utils/dialects'
+import type { AuthUser, DialectPermission } from '~/types/auth'
+import {
+  getDialectLabel,
+  DIALECT_OPTIONS_OPTIONAL_FOR_COMBO,
+  NATIVE_DIALECT_NONE,
+  normalizeNativeDialect
+} from '~/utils/dialects'
 
 definePageMeta({
   middleware: ['auth'],
   layout: 'default'
 })
 
-interface DialectPerm {
-  dialectName: string
-  role: string
-}
-
-interface Profile {
-  id: string
-  email: string
-  username: string
-  displayName?: string
-  avatarUrl?: string
+interface Profile extends AuthUser {
   location?: string
   nativeDialect?: string
-  role: string
   bio?: string
   hasGoogle?: boolean
-  dialectPermissions: DialectPerm[]
+  dialectPermissions: DialectPermission[]
   contributionCount: number
   reviewCount: number
   createdAt?: string
@@ -293,9 +293,10 @@ const unlinkConfirmOpen = ref(false)
 const error = ref('')
 const success = ref(false)
 
-const { openInPopup } = useUserSession()
+const { session, fetch: fetchSession } = useUserSession()
 const toast = useToast()
 const route = useRoute()
+const router = useRouter()
 
 const form = reactive({
   displayName: '',
@@ -304,6 +305,14 @@ const form = reactive({
   nativeDialect: '',
   avatarUrl: '',
   bio: ''
+})
+
+const formNativeDialectModel = computed({
+  get: () => (form.nativeDialect === '' ? NATIVE_DIALECT_NONE : form.nativeDialect),
+  set: (v: string | { value: string; label: string } | undefined) => {
+    const val = (typeof v === 'object' && v && 'value' in v) ? v.value : (v ?? NATIVE_DIALECT_NONE)
+    form.nativeDialect = val === NATIVE_DIALECT_NONE ? '' : val
+  }
 })
 
 const roleLabels: Record<string, string> = {
@@ -326,13 +335,36 @@ function dialectLabel(name: string) {
   return getDialectLabel(name)
 }
 
+function openUnlinkConfirm() {
+  unlinkConfirmOpen.value = true
+}
+
+function closeUnlinkConfirm() {
+  unlinkConfirmOpen.value = false
+}
+
+function isValidAvatarUrl(value: string): boolean {
+  if (!value) return true
+  if (value.length > 500) return false
+  try {
+    const parsed = new URL(value)
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:'
+  } catch {
+    return false
+  }
+}
+
 async function loadProfile() {
-  // Google OAuth link result (from redirect after popup)
+  const hasGoogleQuery = route.query.google_linked === '1' || Boolean(route.query.google_link_error)
   if (route.query.google_linked === '1') {
     toast.add({ title: '已連結 Google 帳號', description: '之後可以使用 Google 登錄', color: 'success', icon: 'i-heroicons-check-circle' })
+    await fetchSession()
   }
   if (route.query.google_link_error) {
-    toast.add({ title: '連結失敗', description: route.query.google_link_error as string, color: 'error', icon: 'i-heroicons-exclamation-triangle' })
+    toast.add({ title: '連結失敗', description: String(route.query.google_link_error), color: 'error', icon: 'i-heroicons-exclamation-triangle' })
+  }
+  if (hasGoogleQuery) {
+    router.replace({ path: '/profile', query: {} })
   }
 
   loading.value = true
@@ -355,15 +387,19 @@ async function loadProfile() {
   }
 }
 
-function handleLinkGoogle() {
+async function handleLinkGoogle() {
   linkingGoogle.value = true
   try {
-    openInPopup('/auth/google')
-    // Popup auto-closes on success; reset loading after timeout
-    setTimeout(() => { linkingGoogle.value = false }, 30000)
-  } catch {
+    await $fetch('/api/auth/me/link-google-intent', { method: 'POST' })
+    window.location.assign('/auth/google')
+  } catch (e: any) {
     linkingGoogle.value = false
-    toast.add({ title: '無法打開 Google 登錄視窗', description: '請檢查瀏覽器的彈窗設定', color: 'error', icon: 'i-heroicons-exclamation-triangle' })
+    toast.add({
+      title: '無法開始連結 Google',
+      description: e?.data?.message ?? e?.message ?? '請稍後重試',
+      color: 'error',
+      icon: 'i-heroicons-exclamation-triangle'
+    })
   }
 }
 
@@ -388,16 +424,23 @@ async function confirmUnlinkGoogle() {
 }
 
 async function handleSubmit() {
-  saving.value = true
   error.value = ''
   success.value = false
+
+  const trimmedAvatarUrl = form.avatarUrl.trim()
+  if (!isValidAvatarUrl(trimmedAvatarUrl)) {
+    error.value = '頭像網址須為有效的 http:// 或 https:// 連結（最多 500 個字符）'
+    return
+  }
+
+  saving.value = true
   try {
-    const body: Record<string, unknown> = {
-      displayName: form.displayName || undefined,
-      location: form.location || undefined,
-      nativeDialect: form.nativeDialect || undefined,
-      avatarUrl: form.avatarUrl || undefined,
-      bio: form.bio || undefined
+    const body = {
+      displayName: form.displayName.trim(),
+      location: form.location.trim(),
+      nativeDialect: form.nativeDialect,
+      avatarUrl: trimmedAvatarUrl,
+      bio: form.bio.trim()
     }
     const res = await $fetch<{ success: boolean; data?: Profile; error?: string }>('/api/auth/me', {
       method: 'PATCH',
@@ -405,15 +448,30 @@ async function handleSubmit() {
     })
     if (res.success && res.data) {
       profile.value = res.data
+      form.displayName = res.data.displayName ?? ''
+      form.location = res.data.location ?? ''
+      form.nativeDialect = normalizeNativeDialect(res.data.nativeDialect)
+      form.avatarUrl = res.data.avatarUrl ?? ''
+      form.bio = res.data.bio ?? ''
       success.value = true
-      const { session } = useUserSession()
+
       const updatedUser = res.data
       if (session.value) {
-        session.value = { ...session.value, user: updatedUser }
+        session.value = {
+          ...session.value,
+          user: {
+            id: updatedUser.id,
+            email: updatedUser.email,
+            username: updatedUser.username,
+            displayName: updatedUser.displayName,
+            avatarUrl: updatedUser.avatarUrl,
+            role: updatedUser.role,
+            dialectPermissions: updatedUser.dialectPermissions ?? []
+          }
+        }
       }
       const profileUpdatedUser = useProfileUpdatedUser()
       profileUpdatedUser.value = { id: updatedUser.id, dialectPermissions: updatedUser.dialectPermissions ?? [] }
-      // 不呼叫 fetchSession()，避免帶回舊快取覆蓋剛寫入的 dialectPermissions；伺服器已在 me.patch 用 setUserSession 更新 cookie
     } else if (res.success === false && (res as any).error) {
       error.value = (res as any).error
     }

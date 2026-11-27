@@ -25,12 +25,12 @@ const NotificationSchema = new mongoose.Schema<INotification>({
   id: {
     type: String,
     required: true,
-    unique: true
+    unique: true,
+    default: () => new mongoose.Types.ObjectId().toString()
   },
   userId: {
     type: String,
-    required: true,
-    index: true
+    required: true
   },
   type: {
     type: String,
@@ -72,15 +72,7 @@ const NotificationSchema = new mongoose.Schema<INotification>({
 NotificationSchema.index({ userId: 1, createdAt: -1 })
 NotificationSchema.index({ userId: 1, isRead: 1 })
 
-// Auto-generate id
-NotificationSchema.pre('save', function(next) {
-  if (!this.id) {
-    this.id = new mongoose.Types.ObjectId().toString()
-  }
-  next()
-})
-
-export const Notification = mongoose.models.Notification || mongoose.model<INotification>('Notification', NotificationSchema)
+export const Notification: mongoose.Model<INotification> = (mongoose.models.Notification as mongoose.Model<INotification>) || mongoose.model<INotification>('Notification', NotificationSchema)
 
 /**
  * 創建審核通過通知
