@@ -8,7 +8,7 @@ export function resolveSafeRedirect(raw: unknown, fallback = '/entries'): string
   const value = Array.isArray(raw) ? raw[0] : raw
   if (typeof value !== 'string') return fallback
   const trimmed = value.trim()
-  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || trimmed.startsWith('/\\') || /[\r\n]/.test(trimmed)) {
+  if (!trimmed.startsWith('/') || trimmed.startsWith('//') || /[\\\x00-\x1f\x7f]/.test(trimmed)) {
     return fallback
   }
   return trimmed
@@ -56,16 +56,18 @@ export const useAuth = () => {
   }
 
   const login = async (email: string, password: string, turnstileToken?: string) => {
+    const redirect = resolveSafeRedirect(getRoute().query.redirect)
     try {
       const res = await $fetch<{ success: boolean; data?: { user: AuthUser }; error?: string }>('/api/auth/login', {
         method: 'POST',
         body: { email, password, turnstileToken }
       })
-      if (res.success) {
-        clearAllCache()
+      if (res.success && res.data?.user.id) {
         await fetchSession()
-        const route = getRoute()
-        await router.push(resolveSafeRedirect(route.query.redirect))
+        if (user.value?.id !== res.data.user.id) {
+          return { success: false, error: '未能建立登入工作階段，請確認瀏覽器允許本站使用 Cookie 後再試。' }
+        }
+        window.location.replace(router.resolve(redirect).href)
         return { success: true }
       }
       const errMsg = (res as any).error ?? (res as any).data?.error ?? '登錄失敗'

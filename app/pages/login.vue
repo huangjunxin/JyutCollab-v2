@@ -68,8 +68,9 @@
               <label for="login-email" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">郵箱</label>
               <UInput
                 id="login-email"
-                v-model="form.email"
+                name="email"
                 type="email"
+                autocomplete="username"
                 placeholder="請輸入郵箱"
                 maxlength="254"
                 size="lg"
@@ -83,8 +84,9 @@
               <label for="login-password" class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-2">密碼</label>
               <UInput
                 id="login-password"
-                v-model="form.password"
+                name="password"
                 type="password"
+                autocomplete="current-password"
                 placeholder="請輸入密碼"
                 maxlength="128"
                 size="lg"
@@ -175,11 +177,6 @@ const config = useRuntimeConfig()
 const route = useRoute()
 const hasTurnstile = Boolean(config.public.turnstileSiteKey)
 
-const form = reactive({
-  email: '',
-  password: ''
-})
-
 const loading = ref(false)
 const googleLoading = ref(false)
 const error = ref('')
@@ -221,8 +218,11 @@ function handleGoogleLogin() {
   window.location.assign('/auth/google')
 }
 
-async function handleSubmit() {
-  if (!form.email || !form.password) {
+async function handleSubmit(event: SubmitEvent) {
+  const fields = new FormData(event.currentTarget as HTMLFormElement)
+  const email = String(fields.get('email') ?? '').trim()
+  const password = String(fields.get('password') ?? '')
+  if (!email || !password) {
     error.value = '請填寫郵箱和密碼'
     return
   }
@@ -235,7 +235,7 @@ async function handleSubmit() {
   loading.value = true
   error.value = ''
 
-  const result = await login(form.email, form.password, turnstileToken.value)
+  const result = await login(email, password, turnstileToken.value)
 
   if (!result.success) {
     error.value = result.error || '登錄失敗'
