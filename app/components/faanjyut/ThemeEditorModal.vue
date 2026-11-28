@@ -1,9 +1,9 @@
 <template>
-  <UModal :open="open" title="編輯分類" @update:open="close">
+  <UModal :open="open" title="編輯詞場分類" @update:open="close">
     <template #content>
       <div class="dialog">
         <header>
-          <h2>編輯分類</h2>
+          <h2>編輯詞場分類</h2>
           <button
             type="button"
             class="close-btn"
@@ -19,30 +19,43 @@
           <p v-if="restoreNotice" class="draft">{{ restoreNotice }}</p>
           <div v-if="savedDraft" class="draft">
             有未儲存的分類草稿。
-            <button type="button" class="link" @click="restoreDraft">
-              載入草稿
-            </button>
-            <button type="button" class="link" @click="discardDraft">
-              捨棄
-            </button>
+            <button type="button" class="link" @click="restoreDraft">載入草稿</button>
+            <button type="button" class="link" @click="discardDraft">捨棄</button>
           </div>
+
+          <div class="quick-search">
+            <label>
+              關鍵字快搜三級詞場
+              <input
+                v-model="pathSearch"
+                class="field"
+                placeholder="輸入任意關鍵字直選完整路徑，如：親屬、氣象…"
+              />
+            </label>
+            <div v-if="matchedPaths.length" class="path-results">
+              <button
+                v-for="p in matchedPaths"
+                :key="p.l3"
+                type="button"
+                class="path-item"
+                @click="pickPath(p)"
+              >
+                {{ p.l1 }} › {{ p.l2 }} › {{ p.l3 }}
+              </button>
+            </div>
+          </div>
+
           <label>
             大類
             <select v-model="values.DI" class="field" @change="changeTop">
               <option value="">選擇大類</option>
               <option
-                v-if="
-                  values.DI && !topOptions.some((o) => o.value === values.DI)
-                "
+                v-if="values.DI && !topOptions.some((o) => o.value === values.DI)"
                 :value="values.DI"
               >
                 {{ values.DI }}
               </option>
-              <option
-                v-for="option in topOptions"
-                :key="option.value"
-                :value="option.value"
-              >
+              <option v-for="option in topOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
               </option>
             </select>
@@ -57,43 +70,27 @@
             >
               <option value="">選擇中類</option>
               <option
-                v-if="
-                  values.DJ && !midOptions.some((o) => o.value === values.DJ)
-                "
+                v-if="values.DJ && !midOptions.some((o) => o.value === values.DJ)"
                 :value="values.DJ"
               >
                 {{ values.DJ }}
               </option>
-              <option
-                v-for="option in midOptions"
-                :key="option.value"
-                :value="option.value"
-              >
+              <option v-for="option in midOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
               </option>
             </select>
           </label>
           <label>
             小類
-            <select
-              v-model="values.DK"
-              class="field"
-              :disabled="!values.DJ"
-            >
+            <select v-model="values.DK" class="field" :disabled="!values.DJ">
               <option value="">選擇小類</option>
               <option
-                v-if="
-                  values.DK && !leafOptions.some((o) => o.value === values.DK)
-                "
+                v-if="values.DK && !leafOptions.some((o) => o.value === values.DK)"
                 :value="values.DK"
               >
                 {{ values.DK }}
               </option>
-              <option
-                v-for="option in leafOptions"
-                :key="option.value"
-                :value="option.value"
-              >
+              <option v-for="option in leafOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
               </option>
             </select>
@@ -102,17 +99,12 @@
         </template>
         <p v-if="error" class="error">
           {{ error }}
-          <button v-if="!lease" type="button" class="link" @click="acquire">
-            重試
-          </button>
+          <button v-if="!lease" type="button" class="link" @click="acquire">重試</button>
         </p>
         <footer>
-          <UButton
-            color="neutral"
-            variant="soft"
-            :disabled="saving"
-            @click="close(false)"
-          >取消</UButton>
+          <UButton color="neutral" variant="soft" :disabled="saving" @click="close(false)">
+            取消
+          </UButton>
           <UButton :loading="saving" :disabled="!lease || !valid" @click="save">
             儲存
           </UButton>
@@ -123,7 +115,11 @@
 </template>
 
 <script setup lang="ts">
-import type { WorkspaceCellChange, WorkspaceColumn, WorkspaceThemeOption } from '~/types/faanjyut-workspace'
+import type {
+  WorkspaceCellChange,
+  WorkspaceColumn,
+  WorkspaceThemeOption,
+} from '~/types/faanjyut-workspace'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 type ThemeValues = { DI: string; DJ: string; DK: string }
@@ -154,6 +150,7 @@ const saving = ref(false)
 const error = ref('')
 const savedDraft = ref<ThemeValues | null>(null)
 const restoreNotice = ref('')
+const pathSearch = ref('')
 
 const draftKey = computed(() =>
   user.value?.id && props.lexemeId
@@ -178,12 +175,48 @@ const midOptions = computed(() =>
 const leafOptions = computed(() =>
   options.value.filter((o) => o.level === 3 && o.parentValue === values.DJ),
 )
+
+const allLeafPaths = computed(() => {
+  const midMap = new Map<string, WorkspaceThemeOption>()
+  for (const o of options.value) {
+    if (o.level === 2) midMap.set(o.value, o)
+  }
+  const list: Array<{ l1: string; l2: string; l3: string }> = []
+  for (const o of options.value) {
+    if (o.level !== 3 || !o.parentValue) continue
+    const mid = midMap.get(o.parentValue)
+    if (!mid?.parentValue) continue
+    list.push({ l1: mid.parentValue, l2: mid.value, l3: o.value })
+  }
+  return list
+})
+
+const matchedPaths = computed(() => {
+  const q = pathSearch.value.trim().toLowerCase()
+  if (!q) return []
+  return allLeafPaths.value
+    .filter(
+      (p) =>
+        p.l1.toLowerCase().includes(q) ||
+        p.l2.toLowerCase().includes(q) ||
+        p.l3.toLowerCase().includes(q),
+    )
+    .slice(0, 12)
+})
+
 const valid = computed(
   () =>
     (!values.DI || topOptions.value.some((o) => o.value === values.DI)) &&
     (!values.DJ || midOptions.value.some((o) => o.value === values.DJ)) &&
     (!values.DK || leafOptions.value.some((o) => o.value === values.DK)),
 )
+
+function pickPath(p: { l1: string; l2: string; l3: string }) {
+  values.DI = p.l1
+  values.DJ = p.l2
+  values.DK = p.l3
+  pathSearch.value = ''
+}
 
 function releaseKeepalive(targetLexemeId: string, held: Lease) {
   if (typeof fetch !== 'function' || !props.sessionId) return
@@ -211,6 +244,7 @@ watch(
   () => [props.open, props.lexemeId] as const,
   ([open, id], previous) => {
     generation++
+    pathSearch.value = ''
     if (lease.value && previous?.[1] && (!open || id !== previous[1])) {
       const held = lease.value
       lease.value = null
@@ -478,12 +512,16 @@ async function save() {
 
 <style scoped>
 .dialog {
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  padding: 1rem;
+  background: var(--jc-canvas);
+  color: var(--jc-ink);
+  padding: 14px;
   display: grid;
-  gap: 0.8rem;
-  width: min(440px, 95vw);
+  gap: 10px;
+  width: min(460px, 95vw);
+}
+:global(.dark) .dialog {
+  background: var(--jc-dark-surface);
+  color: #f8fafc;
 }
 .dialog header,
 .dialog footer {
@@ -492,46 +530,67 @@ async function save() {
   justify-content: space-between;
 }
 .dialog h2 {
-  font-size: 1.1rem;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
 }
 .close-btn {
-  font-size: 1.25rem;
+  font-size: 20px;
   cursor: pointer;
 }
 .dialog label {
   display: grid;
-  gap: 0.25rem;
-  font-size: 0.85rem;
+  gap: 4px;
+  font-size: 12px;
+}
+.quick-search {
+  position: relative;
+}
+.path-results {
+  max-height: 160px;
+  overflow: auto;
+  border: 1px solid var(--jc-border);
+  margin-top: 4px;
+}
+.path-item {
+  width: 100%;
+  text-align: left;
+  padding: 5px 8px;
+  font-size: 12px;
+  border-bottom: 1px solid var(--jc-hairline);
+  cursor: pointer;
+}
+.path-item:hover {
+  background: var(--jc-accent-soft);
+  color: var(--jc-accent);
 }
 .field {
-  border: 1px solid var(--ui-border);
-  background: var(--ui-bg);
+  border: 1px solid var(--jc-border);
+  background: var(--jc-canvas-soft);
   color: inherit;
-  padding: 0.4rem;
+  padding: 5px 8px;
+  font-size: 13px;
 }
-.field:focus-visible,
-.close-btn:focus-visible,
-.link:focus-visible {
-  outline: 2px solid var(--jc-accent);
-  outline-offset: 1px;
+:global(.dark) .field {
+  border-color: var(--jc-dark-border);
+  background: var(--jc-dark-bg);
 }
 .dialog footer {
   justify-content: flex-end;
-  gap: 0.5rem;
+  gap: 8px;
 }
 .error {
   color: #dc2626;
+  font-size: 12px;
 }
 :global(.dark) .error {
   color: #f87171;
 }
 .draft {
-  font-size: 0.85rem;
+  font-size: 12px;
 }
 .link {
   color: var(--jc-accent);
-  margin-left: 0.4rem;
+  margin-left: 6px;
   cursor: pointer;
 }
 </style>

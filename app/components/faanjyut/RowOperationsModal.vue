@@ -15,45 +15,48 @@
               <input
                 v-model="query"
                 class="field"
-                placeholder="搜尋詞條、釋義或讀音"
+                placeholder="輸入字頭、釋義或讀音自動檢索…"
+                @input="scheduleSearch"
                 @keydown.enter.prevent="search"
               />
             </label>
-            <UButton size="xs" color="neutral" :loading="searching" @click="search">
-              搜尋
-            </UButton>
-            <p v-if="candidateTotal > candidates.length" class="muted">
-              顯示前 {{ candidates.length }} 筆，共 {{ candidateTotal }} 筆；可輸入更精確的字詞。
+            <p v-if="searching" class="muted">搜尋中…</p>
+            <p v-else-if="candidateTotal > candidates.length" class="muted">
+              顯示前 {{ candidates.length }} 筆，共 {{ candidateTotal }} 筆
             </p>
-            <select
-              v-model="destination"
-              class="field"
-              aria-label="選擇目標詞條"
-              :size="Math.min(Math.max(candidates.length, 2), 7)"
-            >
-              <option v-for="row in candidates" :key="row.id" :value="row.id">
-                {{ row.representativeChar?.display || row.sourceKey || row.id }}
-                · {{ row.definitionRaw }}
-              </option>
-            </select>
+            <div v-if="candidates.length" class="candidate-list" role="listbox" aria-label="目標詞條">
+              <button
+                v-for="row in candidates"
+                :key="row.id"
+                type="button"
+                role="option"
+                class="candidate-card"
+                :class="{ active: destination === row.id }"
+                :aria-selected="destination === row.id"
+                @click="selectCandidate(row.id)"
+              >
+                <span class="cand-char jc-headword-rare-font">
+                  {{ row.representativeChar?.display || row.representativeChar?.raw || '·' }}
+                </span>
+                <span class="cand-def truncate">{{ row.definitionRaw || '—' }}</span>
+                <span class="cand-key">{{ row.sourceKey }}</span>
+              </button>
+            </div>
             <label v-if="action === 'move'" class="checkbox-inline">
               <input v-model="moveToEnd" type="checkbox" /> 移至最後
             </label>
           </template>
-          <UButton
-            size="sm"
-            :loading="loading"
-            :disabled="!canPreview"
-            @click="fetchPreview"
-          >
-            預覽
-          </UButton>
+
+          <p v-if="loading" class="muted">正在載入預覽…</p>
+
           <template v-if="preview">
             <div class="preview-title">確認以下內容</div>
             <div v-for="row in preview.rows" :key="row.id" class="row-summary">
-              <strong>{{ row.sourceKey || row.id }}</strong>
+              <strong>{{ row.representativeChar?.display || row.sourceKey || row.id }}</strong>
+              <span class="muted ml-2">{{ row.sourceKey }}</span>
               <div>{{ row.definitionRaw || '—' }}</div>
             </div>
+
             <template v-if="action === 'merge'">
               <p class="muted">
                 合併後保留目標詞條，來源詞條移至回收站。釋義引用保留原文。
@@ -101,6 +104,7 @@
                 </tbody>
               </table>
             </template>
+
             <template v-if="action === 'split' && sourceRow">
               <p>選擇移到新詞條的義項，原詞條保留其他義項。</p>
               <label
@@ -120,23 +124,18 @@
               </p>
               <label>
                 原詞條釋義
-                <textarea
-                  v-model="retainedDefinition"
-                  class="field"
-                  rows="3"
-                />
+                <textarea v-model="retainedDefinition" class="field" rows="2" />
               </label>
               <label>
                 新詞條釋義
-                <textarea
-                  v-model="splitDefinition"
-                  class="field"
-                  rows="3"
-                />
+                <textarea v-model="splitDefinition" class="field" rows="2" />
               </label>
-              <p class="muted">
-                請逐列確認方音歸屬；圈號只作提示，原文保持不變。
-              </p>
+              <div class="bulk-bar">
+                <span class="muted">批量分配：</span>
+                <button type="button" class="mini-btn" @click="assignAll('keep')">全部保留原行</button>
+                <button type="button" class="mini-btn" @click="assignAll('move')">全部移至新行</button>
+                <button type="button" class="mini-btn" @click="assignAll('copy')">全部兩行保留</button>
+              </div>
               <table>
                 <thead>
                   <tr>
@@ -174,8 +173,9 @@
                 </tbody>
               </table>
             </template>
+
             <p v-if="action === 'delete'" class="warning">
-              詞條將移至回收站，可從回收站還原。
+              詞條將移至回收站，可隨時從回收站還原。
             </p>
             <p
               v-if="action === 'restore' && preview.restoreMerge"
@@ -200,12 +200,12 @@
         </div>
         <footer>
           <template v-if="confirmingCommit">
-            <span class="muted">確認按預覽結果執行「{{ labels[action] }}」？</span>
+            <span class="muted">確認執行「{{ labels[action] }}」？</span>
             <UButton
               color="neutral"
               variant="soft"
               :disabled="submitting"
-              @click="() => { confirmingCommit = false }"
+              @click="confirmingCommit = false"
             >返回</UButton>
             <UButton
               color="primary"
@@ -221,7 +221,7 @@
             <UButton
               :loading="submitting"
               :disabled="!canCommit"
-              @click="() => { confirmingCommit = true }"
+              @click="confirmingCommit = true"
             >{{ labels[action] }}</UButton>
           </template>
         </footer>
@@ -246,6 +246,7 @@ type PreviewRow = {
   id: string
   sourceKey?: string
   definitionRaw?: string
+  representativeChar?: { display?: string; raw?: string }
   cells: Record<string, Cell>
 }
 type Preview = {
@@ -274,7 +275,7 @@ const labels: Record<Action, string> = {
   merge: '合併詞條',
   split: '拆分詞條',
   move: '移動詞條',
-  delete: '刪除詞條',
+  delete: '移至回收站',
   restore: '還原詞條',
   undoSplit: '還原拆分',
 }
@@ -297,14 +298,7 @@ const selectedSenses = ref<number[]>([])
 const splitDefinition = ref('')
 const retainedDefinition = ref('')
 let requestGeneration = 0
-
-const canPreview = computed(
-  () =>
-    !!props.lexemeId &&
-    ((props.action !== 'merge' && props.action !== 'move') ||
-      !!destination.value ||
-      (props.action === 'move' && moveToEnd.value)),
-)
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 
 const sourceRow = computed(() =>
   preview.value?.rows.find((row) => row.id === props.lexemeId),
@@ -318,8 +312,7 @@ const splitCells = computed(() =>
   Object.entries(sourceRow.value?.cells || {})
     .filter(
       ([id, cell]) =>
-        props.columns.find((column) => column.id === id)?.sourceColumnLetter !==
-          'CZ' &&
+        props.columns.find((column) => column.id === id)?.sourceColumnLetter !== 'CZ' &&
         cell.state !== 'null' &&
         cell.state !== 'cleared',
     )
@@ -400,9 +393,7 @@ const canCommit = computed(
     !preview.value.restoreMerge?.conflict &&
     !preview.value.restoreSplit?.conflict &&
     (props.action !== 'merge' ||
-      preview.value.conflicts.every(
-        (c) => confirmedConflicts.value[c.columnId],
-      )) &&
+      preview.value.conflicts.every((c) => confirmedConflicts.value[c.columnId])) &&
     (props.action !== 'split' ||
       (!!splitDefinition.value.trim() &&
         !!retainedDefinition.value.trim() &&
@@ -412,9 +403,10 @@ const canCommit = computed(
 )
 
 watch(
-  () => [props.open, props.action, props.lexemeId],
-  () => {
+  () => [props.open, props.action, props.lexemeId] as const,
+  ([isOpen, action, lexemeId]) => {
     requestGeneration++
+    clearTimeout(searchTimer)
     loading.value = false
     searching.value = false
     confirmingCommit.value = false
@@ -431,15 +423,33 @@ watch(
     retainedDefinition.value = ''
     error.value = ''
     moveToEnd.value = false
+    if (isOpen && lexemeId) {
+      if (action === 'merge' || action === 'move') {
+        void search()
+      } else {
+        void fetchPreview()
+      }
+    }
   },
 )
 
-watch([destination, moveToEnd], () => {
-  requestGeneration++
-  loading.value = false
-  confirmingCommit.value = false
-  preview.value = null
+watch(moveToEnd, (toEnd) => {
+  if (props.action === 'move' && toEnd) {
+    destination.value = ''
+    void fetchPreview()
+  }
 })
+
+function selectCandidate(id: string) {
+  destination.value = id
+  moveToEnd.value = false
+  void fetchPreview()
+}
+
+function scheduleSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => void search(), 280)
+}
 
 function close(open: boolean) {
   if (!open && submitting.value) return
@@ -448,6 +458,12 @@ function close(open: boolean) {
 
 function columnLabel(id: string) {
   return props.columns.find((c) => c.id === id)?.label || id
+}
+
+function assignAll(mode: 'keep' | 'move' | 'copy') {
+  for (const cell of splitCells.value) {
+    assignments.value[cell.id] = mode
+  }
 }
 
 async function search() {
@@ -460,20 +476,16 @@ async function search() {
       const res = await $fetch<{
         data: { rows: WorkspaceRow[]; pagination: { total: number } }
       }>('/api/faanjyut/matrix', {
-        query: { page: 1, perPage: 50, columns: '' },
+        query: { page: 1, perPage: 30, columns: '' },
       })
       if (generation === requestGeneration) {
-        candidates.value = res.data.rows.filter(
-          (row) => row.id !== props.lexemeId,
-        )
+        candidates.value = res.data.rows.filter((row) => row.id !== props.lexemeId)
         candidateTotal.value = res.data.pagination.total
       }
       return
     }
     const searchRes = await $fetch<{
-      data: {
-        groups: Array<{ hits: Array<{ lexemeId: string }> }>
-      }
+      data: { groups: Array<{ hits: Array<{ lexemeId: string }> }> }
     }>('/api/faanjyut/search', {
       query: { q: trimmed, limit: 30 },
     })
@@ -491,7 +503,7 @@ async function search() {
       }
       return
     }
-    const ids = uniqueIds.slice(0, 120)
+    const ids = uniqueIds.slice(0, 60)
     const result = await $fetch<{ data: { rows: WorkspaceRow[] } }>(
       '/api/faanjyut/window',
       { method: 'POST', body: { ids, columnIds: [] } },
@@ -574,9 +586,7 @@ function toggleSense(index: number) {
   for (const cell of splitCells.value) {
     if (!cell.references.length || cell.warnings.length) continue
     const moved = cell.references.some((i) => selectedSenses.value.includes(i))
-    const retained = cell.references.some(
-      (i) => !selectedSenses.value.includes(i),
-    )
+    const retained = cell.references.some((i) => !selectedSenses.value.includes(i))
     assignments.value[cell.id] =
       moved && retained ? 'copy' : moved ? 'move' : 'keep'
   }
@@ -638,75 +648,138 @@ async function commit() {
 
 <style scoped>
 .dialog {
-  background: var(--ui-bg);
-  color: var(--ui-text);
+  background: var(--jc-canvas);
+  color: var(--jc-ink);
   width: min(850px, 95vw);
   max-height: 90vh;
   display: flex;
   flex-direction: column;
+}
+:global(.dark) .dialog {
+  background: var(--jc-dark-surface);
+  color: #f8fafc;
 }
 .dialog header,
 .dialog footer {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 1rem;
-  border-bottom: 1px solid var(--ui-border);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--jc-border);
+}
+:global(.dark) .dialog header,
+:global(.dark) .dialog footer {
+  border-color: var(--jc-dark-border);
 }
 .dialog h2 {
-  font-size: 1.1rem;
-  font-weight: 600;
+  font-size: 16px;
+  font-weight: 700;
 }
 .close-btn {
-  font-size: 1.25rem;
+  font-size: 20px;
   cursor: pointer;
 }
 .dialog footer {
   justify-content: flex-end;
-  gap: 0.5rem;
-  border-top: 1px solid var(--ui-border);
+  gap: 8px;
+  border-top: 1px solid var(--jc-border);
   border-bottom: 0;
 }
 .body {
   overflow: auto;
-  padding: 1rem;
+  padding: 14px 16px;
   display: grid;
-  gap: 0.7rem;
+  gap: 10px;
 }
 .body label {
   display: grid;
-  gap: 0.3rem;
+  gap: 4px;
+  font-size: 12px;
+}
+.candidate-list {
+  max-height: 180px;
+  overflow: auto;
+  border: 1px solid var(--jc-border);
+}
+:global(.dark) .candidate-list {
+  border-color: var(--jc-dark-border);
+}
+.candidate-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  font-size: 12px;
+  text-align: left;
+  border-bottom: 1px solid var(--jc-hairline);
+  cursor: pointer;
+}
+:global(.dark) .candidate-card {
+  border-bottom-color: rgba(51, 65, 85, 0.45);
+}
+.candidate-card.active {
+  background: var(--jc-accent-soft);
+  box-shadow: inset 3px 0 0 var(--jc-accent);
+}
+.cand-char {
+  font-size: 15px;
+  font-weight: 700;
+  min-width: 24px;
+}
+.cand-def {
+  flex: 1;
+  min-width: 0;
+}
+.cand-key {
+  font-family: var(--jc-font-mono);
+  font-size: 11px;
+  color: var(--jc-muted);
+}
+.bulk-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.mini-btn {
+  border: 1px solid var(--jc-border);
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
 }
 .checkbox-inline {
   display: flex !important;
   align-items: center;
-  gap: 0.4rem;
+  gap: 6px;
 }
 .field {
   width: 100%;
-  border: 1px solid var(--ui-border);
-  background: var(--ui-bg);
-  padding: 0.35rem;
+  border: 1px solid var(--jc-border);
+  background: var(--jc-canvas-soft);
+  padding: 5px 8px;
+  font-size: 13px;
 }
-.field:focus-visible,
-.close-btn:focus-visible {
-  outline: 2px solid var(--jc-accent);
-  outline-offset: 1px;
+:global(.dark) .field {
+  border-color: var(--jc-dark-border);
+  background: var(--jc-dark-bg);
 }
 .preview-title {
-  font-weight: 600;
+  font-weight: 700;
+  font-size: 13px;
 }
 .row-summary {
-  border: 1px solid var(--ui-border);
-  padding: 0.5rem;
+  border: 1px solid var(--jc-border);
+  padding: 8px;
+  font-size: 13px;
 }
 .muted {
-  color: var(--ui-text-muted);
-  font-size: 0.8rem;
+  color: var(--jc-muted);
+  font-size: 12px;
 }
 .warning {
   color: #d97706;
-  font-size: 0.85rem;
+  font-size: 12px;
 }
 :global(.dark) .warning {
   color: #fbbf24;
@@ -720,18 +793,18 @@ async function commit() {
 .sense {
   display: flex !important;
   align-items: start;
-  gap: 0.4rem;
+  gap: 6px;
 }
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 0.85rem;
+  font-size: 12px;
 }
 th,
 td {
   text-align: left;
-  border-bottom: 1px solid var(--ui-border);
-  padding: 0.35rem;
+  border-bottom: 1px solid var(--jc-hairline);
+  padding: 5px;
   vertical-align: top;
 }
 </style>

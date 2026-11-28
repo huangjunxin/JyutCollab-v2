@@ -1,7 +1,20 @@
 <template>
   <aside v-if="open" class="panel" aria-label="協作側欄">
-    <header>
-      <strong>{{ titles[tab] }}</strong>
+    <header class="panel-header">
+      <div class="panel-tabs" role="tablist">
+        <button
+          v-for="item in visibleTabs"
+          :key="item.id"
+          type="button"
+          role="tab"
+          class="panel-tab"
+          :class="{ active: tab === item.id }"
+          :aria-selected="tab === item.id"
+          @click="emit('update:tab', item.id)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
       <button
         type="button"
         class="close"
@@ -11,228 +24,379 @@
         ×
       </button>
     </header>
-    <p v-if="loading" class="muted">載入中…</p>
-    <p v-if="error" class="error">
-      {{ error }} <button type="button" class="link" @click="load">重試</button>
-    </p>
-    <template v-if="!loading">
-      <template v-if="tab === 'detail' && detail">
-        <div class="detail-title">
-          {{
-            detail.header.representativeChar?.display || detail.header.sourceKey
-          }}
-        </div>
-        <p class="definition">{{ detail.header.definitionRaw || '—' }}</p>
-        <table>
-          <tbody>
-            <tr
-              v-for="p in detail.pronunciations.filter(
-                (p) => p.cell.state !== 'null',
-              )"
-              :key="p.columnId"
-            >
-              <th>{{ p.label }}</th>
-              <td>{{ faanJyutCellDisplayText(p.cell) }}</td>
-            </tr>
-          </tbody>
-        </table>
-        <NuxtLink
-          :to="`/faanjyut/lexemes/${encodeURIComponent(detail.header.id)}`"
-          class="link"
-        >完整詳情</NuxtLink>
-      </template>
 
-      <template v-else-if="tab === 'comments'">
-        <p v-if="!target?.lexemeId" class="muted">選擇詞條或格查看批註</p>
-        <template v-else>
-          <article
-            v-for="comment in comments"
-            :key="comment.id"
-            class="record"
-            :class="{ reply: comment.replyTo }"
-          >
-            <div v-if="comment.replyTo" class="reply-ref">
-              回覆 {{ parentCommentSummary(comment.replyTo) }}
+    <div v-if="targetLexemeLabel || targetColumn" class="context-strip">
+      <span v-if="targetLexemeLabel" class="ctx-lexeme jc-headword-rare-font">
+        {{ targetLexemeLabel }}
+      </span>
+      <span
+        v-if="targetColumn"
+        class="ctx-col"
+        :style="targetColSwatch"
+      >
+        {{ targetColumn.label }}
+      </span>
+    </div>
+
+    <div class="panel-body">
+      <p v-if="loading" class="muted">載入中…</p>
+      <p v-if="error" class="error">
+        {{ error }} <button type="button" class="link" @click="load">重試</button>
+      </p>
+
+      <template v-if="!loading">
+        <template v-if="tab === 'detail'">
+          <p v-if="!target?.lexemeId" class="muted">選擇詞條查看詳情</p>
+          <template v-else-if="detail">
+            <div class="detail-head">
+              <span class="detail-title jc-headword-rare-font">
+                {{ detail.header.representativeChar?.display || detail.header.sourceKey }}
+              </span>
+              <span class="meta">{{ detail.header.sourceKey }}</span>
+              <span
+                v-if="detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw"
+                class="meta"
+              >
+                · {{ detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw }}
+              </span>
             </div>
-            <div class="meta">
-              {{ comment.authorDisplay || comment.authorId || '原表用戶' }} ·
-              {{
-                formatFaanJyutDateTime(
-                  comment.legacyMeta?.originalTimestamp || comment.createdAt,
-                )
-              }}
+
+            <div v-if="detailSenses.length > 1" class="sense-list">
+              <div v-for="s in detailSenses" :key="s.index" class="sense-row">
+                <span class="sense-idx">{{ s.index }}.</span>
+                <span>{{ s.text }}</span>
+              </div>
             </div>
-            <p>{{ comment.content }}</p>
-            <span v-if="comment.isResolved" class="meta">已解決</span>
-            <button type="button" class="link" @click="replyTo = comment.id">
-              回覆
-            </button>
-            <button
-              v-if="user?.role === 'admin' || comment.authorId === user?.id"
-              type="button"
-              class="link"
-              @click="setCommentStatus(comment)"
-            >
-              {{ comment.isResolved ? '重新開啟' : '標記已解決' }}
-            </button>
-          </article>
-          <button
-            v-if="hasMoreComments"
-            type="button"
-            class="link mt-2"
-            :disabled="loadingMoreComments"
-            @click="loadMoreComments"
-          >
-            {{ loadingMoreComments ? '載入中…' : '載入更多批註' }}
-          </button>
-          <p v-if="!comments.length" class="muted">沒有批註</p>
-          <form class="comment-form" @submit.prevent="submitComment">
-            <div v-if="replyTo" class="meta">
-              回覆 {{ parentCommentSummary(replyTo) }}
-              <button type="button" class="link" @click="replyTo = null">
-                取消
+            <p v-else class="definition">{{ detail.header.definitionRaw || '—' }}</p>
+
+            <div v-if="detail.links.length" class="sub-block">
+              <div class="sub-title">關聯詞條</div>
+              <div class="link-chips">
+                <button
+                  v-for="lnk in detail.links"
+                  :key="lnk.id"
+                  type="button"
+                  class="link-chip"
+                  :disabled="!lnk.toLexemeId"
+                  @click="lnk.toLexemeId && targetColumn && emit('navigate', { lexemeId: lnk.toLexemeId, columnId: targetColumn.id })"
+                >
+                  {{ lnk.type || '關聯' }}: {{ lnk.targetRaw || lnk.targetKey || '未解析' }}
+                </button>
+              </div>
+            </div>
+
+            <div v-if="detail.externalMaterials.length" class="sub-block">
+              <div class="sub-title">域外材料 ({{ detail.externalMaterials.length }})</div>
+              <div
+                v-for="ext in detail.externalMaterials.slice(0, 8)"
+                :key="ext.languageCode"
+                class="ext-row"
+              >
+                <span class="ext-lang">{{ ext.languageLabel }}</span>
+                <span class="ext-val">{{ ext.items.map((i) => i.scriptForm || i.raw).filter(Boolean).join('；') }}</span>
+              </div>
+            </div>
+
+            <div class="sub-block">
+              <div class="sub-title">方音對照（點擊跳至該列）</div>
+              <table>
+                <tbody>
+                  <tr
+                    v-for="p in detail.pronunciations.filter((p) => p.cell.state !== 'null')"
+                    :key="p.columnId"
+                    class="pron-row"
+                    @click="emit('navigate', { lexemeId: detail.header.id, columnId: p.columnId })"
+                  >
+                    <th>
+                      <span
+                        class="pron-swatch"
+                        :style="pronSwatchStyle(p.style)"
+                      />
+                      <span>{{ p.label }}</span>
+                    </th>
+                    <td>{{ faanJyutCellDisplayText(p.cell) }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <NuxtLink
+              :to="`/faanjyut/lexemes/${encodeURIComponent(detail.header.id)}`"
+              class="link block mt-3"
+            >完整詳情頁 →</NuxtLink>
+          </template>
+        </template>
+
+        <template v-else-if="tab === 'phonetics'">
+          <p v-if="!targetColumn" class="muted">選擇一列查看音系與記音規範</p>
+          <template v-else>
+            <div class="detail-title">{{ targetColumn.fullName || targetColumn.label }}</div>
+            <div class="meta mb-2">
+              <span v-if="targetColumn.sourceColumnLetter">原表列 {{ targetColumn.sourceColumnLetter }} · </span>
+              <span>{{ targetColumn.sourceRole }}</span>
+              <span v-if="targetColumn.fullNameNote"> · {{ targetColumn.fullNameNote }}</span>
+            </div>
+            <pre v-if="targetColumn.sourceMeta?.note" class="phonetics-note">{{ targetColumn.sourceMeta.note }}</pre>
+            <p v-else class="muted">此列暫無音系備註</p>
+          </template>
+        </template>
+
+        <template v-else-if="tab === 'comments'">
+          <p v-if="!target?.lexemeId" class="muted">選擇詞條或格查看批註</p>
+          <template v-else>
+            <div class="filter-strip">
+              <button
+                type="button"
+                class="mini-pill"
+                :class="{ active: commentFilter === 'unresolved' }"
+                @click="commentFilter = 'unresolved'"
+              >
+                未解決 ({{ unresolvedCount }})
+              </button>
+              <button
+                type="button"
+                class="mini-pill"
+                :class="{ active: commentFilter === 'all' }"
+                @click="commentFilter = 'all'"
+              >
+                全部 ({{ comments.length }})
               </button>
             </div>
-            <textarea
-              v-model.trim="commentBody"
-              rows="3"
-              placeholder="寫下批註"
-              aria-label="批註內容"
-            />
-            <UButton
-              type="submit"
-              size="sm"
-              :loading="submitting"
-              :disabled="!commentBody"
-            >發表</UButton>
-          </form>
-        </template>
-      </template>
-
-      <template v-else-if="tab === 'history'">
-        <p v-if="!target?.lexemeId || !target?.columnId" class="muted">
-          選擇格查看歷史
-        </p>
-        <template v-else>
-          <article
-            v-for="item in rowHistory"
-            :key="`${item.action}:${item.targetId}:${item.createdAt}`"
-            class="record"
-          >
-            <div class="meta">{{ formatFaanJyutDateTime(item.createdAt) }}</div>
-            <div>
-              {{ rowActionLabel(item.action) }}
-              <span v-if="item.undoneAt"> · 已還原</span>
-            </div>
-            <button
-              v-if="canRestoreRow && item === latestSplit"
-              type="button"
-              class="link"
-              @click="emit('undoSplit', item.sourceId)"
+            <article
+              v-for="comment in filteredComments"
+              :key="comment.id"
+              class="record"
+              :class="{ reply: comment.replyTo }"
             >
-              還原拆分
+              <div v-if="comment.replyTo" class="reply-ref">
+                回覆 {{ parentCommentSummary(comment.replyTo) }}
+              </div>
+              <div class="meta">
+                {{ comment.authorDisplay || comment.authorId || '原表用戶' }} ·
+                {{
+                  formatFaanJyutDateTime(
+                    comment.legacyMeta?.originalTimestamp || comment.createdAt,
+                  )
+                }}
+              </div>
+              <p>{{ comment.content }}</p>
+              <span v-if="comment.isResolved" class="meta">已解決</span>
+              <button type="button" class="link" @click="startReply(comment.id)">
+                回覆
+              </button>
+              <button
+                v-if="user?.role === 'admin' || comment.authorId === user?.id"
+                type="button"
+                class="link"
+                @click="setCommentStatus(comment)"
+              >
+                {{ comment.isResolved ? '重新開啟' : '標記已解決' }}
+              </button>
+            </article>
+            <button
+              v-if="hasMoreComments"
+              type="button"
+              class="link mt-2"
+              :disabled="loadingMoreComments"
+              @click="loadMoreComments"
+            >
+              {{ loadingMoreComments ? '載入中…' : '載入更多批註' }}
             </button>
-          </article>
-          <article v-for="item in history" :key="item.id" class="record">
-            <div class="meta">
-              {{ faanJyutHistoryActorLabel(item.userId) }} ·
-              {{ formatFaanJyutDateTime(item.createdAt) }}
-            </div>
-            <div>
-              {{ faanJyutDisplayValue(item.previousValue, '空白') }} →
-              {{ faanJyutDisplayValue(item.value, '空白') }}
-            </div>
-            <template v-if="canRestoreCell">
-              <div v-if="confirmRestoreId === item.id" class="confirm-row">
-                <span class="meta">還原為「{{ faanJyutDisplayValue(item.value, '空白') }}」？</span>
-                <button type="button" class="link" @click="confirmRestore(item)">
-                  確認還原
-                </button>
-                <button type="button" class="link" @click="confirmRestoreId = null">
+            <p v-if="!filteredComments.length" class="muted">沒有符合的批註</p>
+            <form class="comment-form" @submit.prevent="submitComment">
+              <div v-if="replyTo" class="meta">
+                回覆 {{ parentCommentSummary(replyTo) }}
+                <button type="button" class="link" @click="replyTo = null">
                   取消
                 </button>
               </div>
+              <textarea
+                ref="commentTextarea"
+                v-model.trim="commentBody"
+                rows="3"
+                placeholder="寫下批註（Ctrl+Enter 發表）"
+                aria-label="批註內容"
+                @keydown="onCommentKeydown"
+              />
+              <UButton
+                type="submit"
+                size="sm"
+                :loading="submitting"
+                :disabled="!commentBody"
+              >發表</UButton>
+            </form>
+          </template>
+        </template>
+
+        <template v-else-if="tab === 'history'">
+          <p v-if="!target?.lexemeId || !target?.columnId" class="muted">
+            選擇格查看歷史
+          </p>
+          <template v-else>
+            <article
+              v-for="item in rowHistory"
+              :key="`${item.action}:${item.targetId}:${item.createdAt}`"
+              class="record"
+            >
+              <div class="meta">{{ formatFaanJyutDateTime(item.createdAt) }}</div>
+              <div>
+                {{ rowActionLabel(item.action) }}
+                <span v-if="item.undoneAt"> · 已還原</span>
+              </div>
               <button
-                v-else
+                v-if="canRestoreRow && item === latestSplit"
                 type="button"
                 class="link"
-                @click="confirmRestoreId = item.id"
+                @click="emit('undoSplit', item.sourceId)"
               >
-                還原此值
+                還原拆分
               </button>
-            </template>
+            </article>
+            <article v-for="item in history" :key="item.id" class="record">
+              <div class="meta">
+                {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} ·
+                {{ formatFaanJyutDateTime(item.createdAt) }}
+              </div>
+              <div class="diff-line">
+                <template
+                  v-for="(seg, idx) in diffStrings(faanJyutDisplayValue(item.previousValue, ''), faanJyutDisplayValue(item.value, ''))"
+                  :key="idx"
+                >
+                  <del v-if="seg.type === 'remove'" class="diff-del">{{ seg.text }}</del>
+                  <ins v-else-if="seg.type === 'add'" class="diff-add">{{ seg.text }}</ins>
+                  <span v-else>{{ seg.text }}</span>
+                </template>
+                <span v-if="!item.previousValue && !item.value" class="muted">空白</span>
+              </div>
+              <template v-if="canRestoreCell">
+                <div v-if="confirmRestoreId === item.id" class="confirm-row">
+                  <span class="meta">還原為「{{ faanJyutDisplayValue(item.value, '空白') }}」？</span>
+                  <button type="button" class="link" @click="confirmRestore(item)">
+                    確認還原
+                  </button>
+                  <button type="button" class="link" @click="confirmRestoreId = null">
+                    取消
+                  </button>
+                </div>
+                <button
+                  v-else
+                  type="button"
+                  class="link"
+                  @click="confirmRestoreId = item.id"
+                >
+                  還原此值
+                </button>
+              </template>
+            </article>
+            <p v-if="!history.length && !rowHistory.length" class="muted">
+              沒有歷史記錄
+            </p>
+          </template>
+        </template>
+
+        <template v-else-if="tab === 'activity'">
+          <div class="filter-strip">
+            <button
+              type="button"
+              class="mini-pill"
+              :class="{ active: !activityOnlyOthers }"
+              @click="activityOnlyOthers = false; void load()"
+            >
+              全部
+            </button>
+            <button
+              type="button"
+              class="mini-pill"
+              :class="{ active: activityOnlyOthers }"
+              @click="activityOnlyOthers = true; void load()"
+            >
+              僅看他人
+            </button>
+            <button
+              v-if="target?.columnId"
+              type="button"
+              class="mini-pill"
+              :class="{ active: activityOnlyColumn }"
+              @click="activityOnlyColumn = !activityOnlyColumn; void load()"
+            >
+              僅當前列
+            </button>
+          </div>
+          <article
+            v-for="item in activity"
+            :key="item.id || `${item.lexemeId}:${item.columnId}:${item.version}`"
+            class="record"
+          >
+            <div class="meta">
+              {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} ·
+              {{ formatFaanJyutDateTime(item.createdAt) }}
+            </div>
+            <button
+              type="button"
+              class="link text-left"
+              @click="
+                emit('navigate', {
+                  lexemeId: item.lexemeId,
+                  columnId: item.columnId,
+                })
+              "
+            >
+              {{ activityLexemeLabel(item.lexemeId) }} ·
+              {{ columnLabel(item.columnId) }} ·
+              {{ faanJyutDisplayValue(item.value, '空白') }}
+            </button>
           </article>
-          <p v-if="!history.length && !rowHistory.length" class="muted">
-            沒有歷史記錄
-          </p>
+          <button
+            v-if="activityHasMore"
+            type="button"
+            class="link mt-2"
+            :disabled="loadingMoreActivity"
+            @click="loadMoreActivity"
+          >
+            {{ loadingMoreActivity ? '載入中…' : '載入更多修改' }}
+          </button>
+          <p v-if="!activity.length" class="muted">沒有近期修改</p>
+        </template>
+
+        <template v-else-if="tab === 'trash'">
+          <article v-for="row in trash" :key="row.id" class="record">
+            <div>
+              {{ row.representativeChar?.display || row.sourceKey || row.id }} ·
+              {{ row.definitionRaw || '—' }}
+            </div>
+            <button
+              v-if="canRestoreRow"
+              type="button"
+              class="link"
+              @click="emit('restoreRow', row.id)"
+            >
+              還原詞條
+            </button>
+          </article>
+          <button
+            v-if="trash.length < trashIds.length"
+            type="button"
+            class="link mt-2"
+            :disabled="loadingMoreTrash"
+            @click="loadMoreTrash"
+          >
+            {{
+              loadingMoreTrash
+                ? '載入中…'
+                : `載入更多（${trash.length} / ${trashIds.length}）`
+            }}
+          </button>
+          <p v-if="!trash.length" class="muted">回收站沒有詞條</p>
         </template>
       </template>
-
-      <template v-else-if="tab === 'activity'">
-        <article
-          v-for="item in activity"
-          :key="`${item.lexemeId}:${item.columnId}:${item.version}`"
-          class="record"
-        >
-          <div class="meta">
-            {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} ·
-            {{ formatFaanJyutDateTime(item.createdAt) }}
-          </div>
-          <button
-            type="button"
-            class="link text-left"
-            @click="
-              emit('navigate', {
-                lexemeId: item.lexemeId,
-                columnId: item.columnId,
-              })
-            "
-          >
-            {{ activityLexemeLabel(item.lexemeId) }} ·
-            {{ columnLabel(item.columnId) }} ·
-            {{ faanJyutDisplayValue(item.value, '空白') }}
-          </button>
-        </article>
-        <p v-if="!activity.length" class="muted">沒有近期修改</p>
-      </template>
-
-      <template v-else-if="tab === 'trash'">
-        <article v-for="row in trash" :key="row.id" class="record">
-          <div>
-            {{ row.representativeChar?.display || row.sourceKey || row.id }} ·
-            {{ row.definitionRaw || '—' }}
-          </div>
-          <button
-            v-if="canRestoreRow"
-            type="button"
-            class="link"
-            @click="emit('restoreRow', row.id)"
-          >
-            還原詞條
-          </button>
-        </article>
-        <button
-          v-if="trash.length < trashIds.length"
-          type="button"
-          class="link mt-2"
-          :disabled="loadingMoreTrash"
-          @click="loadMoreTrash"
-        >
-          {{
-            loadingMoreTrash
-              ? '載入中…'
-              : `載入更多（${trash.length} / ${trashIds.length}）`
-          }}
-        </button>
-        <p v-if="!trash.length" class="muted">回收站沒有詞條</p>
-      </template>
-    </template>
+    </div>
   </aside>
 </template>
 
 <script setup lang="ts">
 import type { WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
 import type { FaanJyutLexemeDetail } from '~/types/faanjyut'
+import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import {
   extractFaanJyutError,
   faanJyutCellDisplayText,
@@ -240,8 +404,10 @@ import {
   faanJyutHistoryActorLabel,
   formatFaanJyutDateTime,
 } from '~/utils/faanjyutFormat'
+import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
+import { diffStrings } from '~/utils/faanjyutDiff'
 
-type PanelTab = 'activity' | 'history' | 'comments' | 'detail' | 'trash'
+type PanelTab = 'activity' | 'history' | 'comments' | 'detail' | 'phonetics' | 'trash'
 type Target = { lexemeId: string; columnId?: string | null }
 interface Comment {
   id: string
@@ -259,9 +425,11 @@ interface History {
   previousValue: string
   version: number
   userId: string
+  userDisplay?: string
   createdAt: string
 }
 interface Activity {
+  id?: string
   lexemeId: string
   columnId: string
   value: unknown
@@ -280,18 +448,22 @@ interface RowHistory {
 
 const COMMENTS_PAGE_SIZE = 200
 const TRASH_PAGE_SIZE = 50
+const ACTIVITY_PAGE_SIZE = 60
 
 const props = defineProps<{
   open: boolean
   tab: PanelTab
   target?: Target | null
+  targetLexemeLabel?: string
   columns: WorkspaceColumn[]
   writeEnabled?: boolean
   commentEvent?: { seq: number; lexemeId: string; columnId?: string } | null
+  isDark?: boolean
 }>()
 
 const emit = defineEmits<{
   'update:open': [boolean]
+  'update:tab': [PanelTab]
   navigate: [{ lexemeId: string; columnId: string }]
   changed: [lexemeId: string, columnId?: string]
   restore: [
@@ -317,21 +489,37 @@ const canRestoreCell = computed(
     ),
 )
 
-const titles: Record<PanelTab, string> = {
-  activity: '最近修改',
-  history: '編輯歷史',
-  comments: '批註',
-  detail: '詞條詳情',
-  trash: '回收站',
-}
+const visibleTabs: Array<{ id: PanelTab; label: string }> = [
+  { id: 'detail', label: '詳情' },
+  { id: 'comments', label: '批註' },
+  { id: 'history', label: '歷史' },
+  { id: 'activity', label: '修改' },
+  { id: 'phonetics', label: '音系' },
+  { id: 'trash', label: '回收站' },
+]
+
+const targetColumn = computed(() =>
+  props.columns.find((c) => c.id === props.target?.columnId),
+)
+
+const targetColSwatch = computed(() =>
+  targetColumn.value
+    ? getColumnSwatchStyle(targetColumn.value, !!props.isDark)
+    : {},
+)
 
 const loading = ref(false)
 const submitting = ref(false)
 const loadingMoreComments = ref(false)
 const loadingMoreTrash = ref(false)
+const loadingMoreActivity = ref(false)
 const error = ref('')
 const commentBody = ref('')
 const replyTo = ref<string | null>(null)
+const commentFilter = ref<'unresolved' | 'all'>('all')
+const activityOnlyOthers = ref(false)
+const activityOnlyColumn = ref(false)
+const activityHasMore = ref(false)
 const confirmRestoreId = ref<string | null>(null)
 const comments = ref<Comment[]>([])
 const hasMoreComments = ref(false)
@@ -342,7 +530,21 @@ const activityLabels = ref<Record<string, string>>({})
 const trash = ref<WorkspaceRow[]>([])
 const trashIds = ref<string[]>([])
 const detail = ref<FaanJyutLexemeDetail | null>(null)
+const commentTextarea = ref<HTMLTextAreaElement>()
 
+const detailSenses = computed(() =>
+  detail.value?.header.definitionRaw
+    ? parseFaanjyutSenses(detail.value.header.definitionRaw).senses
+    : [],
+)
+const unresolvedCount = computed(
+  () => comments.value.filter((c) => !c.isResolved).length,
+)
+const filteredComments = computed(() =>
+  commentFilter.value === 'unresolved'
+    ? comments.value.filter((c) => !c.isResolved)
+    : comments.value,
+)
 const latestSplit = computed(() =>
   rowHistory.value.find((item) => item.action === 'split' && !item.undoneAt),
 )
@@ -359,10 +561,19 @@ function resetData() {
   rowHistory.value = []
   activity.value = []
   activityLabels.value = {}
+  activityHasMore.value = false
   trash.value = []
   trashIds.value = []
   detail.value = null
   confirmRestoreId.value = null
+}
+
+function pronSwatchStyle(style: Record<string, unknown> | null) {
+  if (!style) return {}
+  return getColumnSwatchStyle(
+    { id: '', label: '', sourceRole: 'domestic', canEdit: false, style: style as any },
+    !!props.isDark,
+  )
 }
 
 function parentCommentSummary(parentId: string): string {
@@ -380,10 +591,38 @@ function activityLexemeLabel(lexemeId: string): string {
   return activityLabels.value[lexemeId] || lexemeId
 }
 
+async function resolveActivityLabels(items: Activity[], reqId: number) {
+  const ids = [...new Set(items.map((item) => item.lexemeId))]
+    .filter((id) => !activityLabels.value[id])
+    .slice(0, 120)
+  if (!ids.length) return
+  try {
+    const w = await $fetch<{ data: { rows: WorkspaceRow[] } }>(
+      '/api/faanjyut/window',
+      { method: 'POST', body: { ids, columnIds: [] } },
+    )
+    if (reqId === request) {
+      activityLabels.value = {
+        ...activityLabels.value,
+        ...Object.fromEntries(
+          w.data.rows.map((row) => [
+            row.id,
+            row.representativeChar?.display ||
+              row.representativeChar?.raw ||
+              row.sourceKey ||
+              row.id,
+          ]),
+        ),
+      }
+    }
+  } catch {}
+}
+
 async function load() {
   if (!props.open) return
   const current = ++request
   resetData()
+  if (props.tab === 'phonetics') return
   loading.value = true
   error.value = ''
   try {
@@ -415,34 +654,24 @@ async function load() {
         rowHistory.value = rows.data.history
       }
     } else if (props.tab === 'activity') {
-      const r = await $fetch<{ data: { activity: Activity[] } }>(
+      const r = await $fetch<{ data: { activity: Activity[]; hasMore?: boolean } }>(
         '/api/faanjyut/activity',
+        {
+          query: {
+            skip: 0,
+            limit: ACTIVITY_PAGE_SIZE,
+            onlyOthers: activityOnlyOthers.value ? 'true' : undefined,
+            columnId:
+              activityOnlyColumn.value && query.columnId
+                ? query.columnId
+                : undefined,
+          },
+        },
       )
       if (current !== request) return
       activity.value = r.data.activity
-      const ids = [...new Set(r.data.activity.map((item) => item.lexemeId))].slice(
-        0,
-        120,
-      )
-      if (ids.length) {
-        try {
-          const w = await $fetch<{ data: { rows: WorkspaceRow[] } }>(
-            '/api/faanjyut/window',
-            { method: 'POST', body: { ids, columnIds: [] } },
-          )
-          if (current === request) {
-            activityLabels.value = Object.fromEntries(
-              w.data.rows.map((row) => [
-                row.id,
-                row.representativeChar?.display ||
-                  row.representativeChar?.raw ||
-                  row.sourceKey ||
-                  row.id,
-              ]),
-            )
-          }
-        } catch {}
-      }
+      activityHasMore.value = !!r.data.hasMore
+      await resolveActivityLabels(r.data.activity, current)
     } else if (props.tab === 'detail' && query.lexemeId) {
       const r = await $fetch<{ data: FaanJyutLexemeDetail }>(
         `/api/faanjyut/lexemes/${encodeURIComponent(query.lexemeId)}`,
@@ -471,6 +700,36 @@ async function load() {
     if (current === request) error.value = extractFaanJyutError(e, '載入失敗')
   } finally {
     if (current === request) loading.value = false
+  }
+}
+
+async function loadMoreActivity() {
+  if (loadingMoreActivity.value || !activityHasMore.value) return
+  const current = request
+  loadingMoreActivity.value = true
+  try {
+    const r = await $fetch<{ data: { activity: Activity[]; hasMore?: boolean } }>(
+      '/api/faanjyut/activity',
+      {
+        query: {
+          skip: activity.value.length,
+          limit: ACTIVITY_PAGE_SIZE,
+          onlyOthers: activityOnlyOthers.value ? 'true' : undefined,
+          columnId:
+            activityOnlyColumn.value && props.target?.columnId
+              ? props.target.columnId
+              : undefined,
+        },
+      },
+    )
+    if (current !== request) return
+    activity.value = [...activity.value, ...r.data.activity]
+    activityHasMore.value = !!r.data.hasMore
+    await resolveActivityLabels(r.data.activity, current)
+  } catch (e: unknown) {
+    if (current === request) error.value = extractFaanJyutError(e, '載入失敗')
+  } finally {
+    loadingMoreActivity.value = false
   }
 }
 
@@ -562,6 +821,21 @@ watch(
   },
 )
 
+function startReply(commentId: string) {
+  replyTo.value = commentId
+  void nextTick(() => {
+    commentTextarea.value?.scrollIntoView({ block: 'nearest' })
+    commentTextarea.value?.focus()
+  })
+}
+
+function onCommentKeydown(event: KeyboardEvent) {
+  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && commentBody.value) {
+    event.preventDefault()
+    void submitComment()
+  }
+}
+
 async function submitComment() {
   if (!props.target?.lexemeId || !commentBody.value) return
   const target = { ...props.target }
@@ -646,22 +920,190 @@ defineExpose({ reload: load })
   width: 360px;
   max-width: 100vw;
   height: 100%;
-  overflow: auto;
-  background: var(--ui-bg);
-  color: var(--ui-text);
-  border-left: 1px solid var(--ui-border);
-  padding: 1rem;
-  font-size: 14px;
-}
-.panel header {
   display: flex;
-  justify-content: space-between;
+  flex-direction: column;
+  background: var(--jc-canvas);
+  color: var(--jc-ink);
+  border-left: 1px solid var(--jc-border);
+  font-size: 13px;
+  flex-shrink: 0;
+}
+:global(.dark) .panel {
+  background: var(--jc-dark-surface);
+  color: #f8fafc;
+  border-left-color: var(--jc-dark-border);
+}
+.panel-header {
+  display: flex;
   align-items: center;
-  margin-bottom: 1rem;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--jc-border);
+  padding: 0 6px;
+  height: 34px;
+  flex-shrink: 0;
+}
+:global(.dark) .panel-header {
+  border-bottom-color: var(--jc-dark-border);
+}
+.panel-tabs {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  overflow-x: auto;
+}
+.panel-tab {
+  padding: 0 8px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--jc-muted);
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.panel-tab.active {
+  color: var(--jc-accent);
+  border-bottom-color: var(--jc-accent);
 }
 .close {
-  font-size: 1.5rem;
+  font-size: 18px;
+  padding: 0 6px;
   cursor: pointer;
+}
+.context-strip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--jc-hairline);
+  background: var(--jc-canvas-soft);
+  flex-shrink: 0;
+}
+:global(.dark) .context-strip {
+  border-bottom-color: var(--jc-dark-border);
+  background: var(--jc-dark-bg);
+}
+.ctx-lexeme {
+  font-weight: 700;
+  font-size: 14px;
+}
+.ctx-col {
+  padding: 1px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid rgba(15, 23, 42, 0.22);
+}
+.panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px;
+}
+.filter-strip {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.mini-pill {
+  border: 1px solid var(--jc-border);
+  padding: 2px 7px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.mini-pill.active {
+  background: var(--jc-accent-surface);
+  border-color: var(--jc-accent-surface);
+  color: white;
+}
+.detail-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.detail-title {
+  font-size: 20px;
+  font-weight: 700;
+}
+.sense-list {
+  display: grid;
+  gap: 4px;
+  margin: 8px 0;
+}
+.sense-row {
+  display: flex;
+  gap: 4px;
+}
+.sense-idx {
+  font-weight: 700;
+  color: var(--jc-accent);
+}
+.definition {
+  white-space: pre-wrap;
+  margin: 6px 0;
+}
+.sub-block {
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--jc-hairline);
+}
+:global(.dark) .sub-block {
+  border-top-color: var(--jc-dark-border);
+}
+.sub-title {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--jc-muted);
+  margin-bottom: 6px;
+}
+.link-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.link-chip {
+  border: 1px solid var(--jc-border);
+  padding: 2px 6px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.link-chip:hover:not(:disabled) {
+  border-color: var(--jc-accent);
+  color: var(--jc-accent);
+}
+.ext-row {
+  display: flex;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  border-bottom: 1px solid var(--jc-hairline);
+}
+:global(.dark) .ext-row {
+  border-bottom-color: rgba(51, 65, 85, 0.45);
+}
+.ext-lang {
+  font-weight: 600;
+  min-width: 64px;
+  color: var(--jc-muted);
+}
+.pron-row {
+  cursor: pointer;
+}
+.pron-row:hover {
+  background: var(--jc-accent-soft);
+}
+.pron-swatch {
+  display: inline-block;
+  width: 8px;
+  height: 11px;
+  margin-right: 5px;
+  vertical-align: -1px;
+  border: 1px solid rgba(15, 23, 42, 0.25);
+}
+.phonetics-note {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font: inherit;
+  line-height: 1.55;
 }
 .link {
   color: var(--jc-accent);
@@ -670,29 +1112,45 @@ defineExpose({ reload: load })
 .link + .link {
   margin-left: 0.6rem;
 }
-.close:focus-visible,
-.link:focus-visible,
-.comment-form textarea:focus-visible {
-  outline: 2px solid var(--jc-accent);
-  outline-offset: 2px;
-}
 .muted,
 .meta {
-  color: var(--ui-text-muted);
-  font-size: 0.8rem;
+  color: var(--jc-muted);
+  font-size: 11px;
 }
 .reply-ref {
-  color: var(--ui-text-muted);
-  font-size: 0.78rem;
-  border-left: 2px solid var(--ui-border);
-  padding-left: 0.45rem;
-  margin-bottom: 0.25rem;
+  color: var(--jc-muted);
+  font-size: 11px;
+  border-left: 2px solid var(--jc-border);
+  padding-left: 6px;
+  margin-bottom: 3px;
+}
+.diff-line {
+  margin: 3px 0;
+  word-break: break-all;
+}
+.diff-del {
+  background: rgba(220, 38, 38, 0.16);
+  color: #b91c1c;
+  text-decoration: line-through;
+  padding: 0 2px;
+}
+.diff-add {
+  background: rgba(22, 163, 74, 0.16);
+  color: #15803d;
+  text-decoration: none;
+  padding: 0 2px;
+}
+:global(.dark) .diff-del {
+  color: #fca5a5;
+}
+:global(.dark) .diff-add {
+  color: #86efac;
 }
 .confirm-row {
   display: flex;
   align-items: center;
-  gap: 0.5rem;
-  margin-top: 0.25rem;
+  gap: 8px;
+  margin-top: 4px;
 }
 .error {
   color: #dc2626;
@@ -701,34 +1159,29 @@ defineExpose({ reload: load })
   color: #f87171;
 }
 .record {
-  padding: 0.65rem 0;
-  border-bottom: 1px solid var(--ui-border);
+  padding: 8px 0;
+  border-bottom: 1px solid var(--jc-hairline);
   white-space: pre-wrap;
 }
+:global(.dark) .record {
+  border-bottom-color: var(--jc-dark-border);
+}
 .reply {
-  margin-left: 1rem;
+  margin-left: 14px;
 }
 .comment-form {
   display: grid;
-  gap: 0.5rem;
-  margin-top: 1rem;
+  gap: 6px;
+  margin-top: 10px;
 }
 .comment-form textarea {
   width: 100%;
-  padding: 0.5rem;
-  border: 1px solid var(--ui-border);
+  padding: 6px;
+  border: 1px solid var(--jc-border);
   background: transparent;
 }
 .comment-form button {
   justify-self: end;
-}
-.detail-title {
-  font-size: 1.4rem;
-  font-weight: 600;
-}
-.definition {
-  white-space: pre-wrap;
-  margin: 0.5rem 0;
 }
 table {
   width: 100%;
@@ -737,20 +1190,25 @@ table {
 th,
 td {
   text-align: left;
-  border-bottom: 1px solid var(--ui-border);
-  padding: 0.35rem;
+  border-bottom: 1px solid var(--jc-hairline);
+  padding: 4px;
+  font-size: 12px;
+}
+:global(.dark) th,
+:global(.dark) td {
+  border-bottom-color: rgba(51, 65, 85, 0.45);
 }
 th {
-  width: 40%;
-  color: var(--ui-text-muted);
+  width: 44%;
+  font-weight: 600;
 }
-@media (max-width: 767px) {
+@media (max-width: 1023px) {
   .panel {
     position: fixed;
     top: 0;
     right: 0;
     bottom: 0;
-    z-index: 50;
+    z-index: 55;
     width: min(360px, 100vw);
     box-shadow: var(--jc-shadow-hard-lg);
   }
