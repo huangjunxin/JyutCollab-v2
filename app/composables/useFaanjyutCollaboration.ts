@@ -45,6 +45,7 @@ export function useFaanjyutCollaboration(options: {
   let generation = 0
   let ticking = false
   let nextPresenceSnapshot = 0
+  let lastSelectionKey = ''
 
   function scheduleLeaseExpiry() {
     clearTimeout(leaseExpiryTimer)
@@ -159,11 +160,15 @@ export function useFaanjyutCollaboration(options: {
   }
 
   function publishSelection() {
+    const sel = options.getSelected()
+    const key = sel ? `${sel.lexemeId}:${sel.columnId}` : ''
+    if (key === lastSelectionKey && connected.value) return
     clearTimeout(presenceTimer)
     presenceTimer = setTimeout(() => {
       presenceTimer = undefined
+      lastSelectionKey = key
       void publishPresence(!connected.value)
-    }, 100)
+    }, 250)
   }
 
   async function renewLease(session: EditSession) {
@@ -420,6 +425,7 @@ export function useFaanjyutCollaboration(options: {
     remoteChanges.clear()
     commentEvent.value = null
     sessionId.value = ''
+    lastSelectionKey = ''
   }
 
   return {
