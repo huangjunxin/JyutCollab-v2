@@ -185,7 +185,7 @@ import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 const props = defineProps<{
   selected: CellAddress | null
-  selectedRow?: WorkspaceRow
+  selectedRow?: Omit<WorkspaceRow, 'cells'> & { cells?: WorkspaceRow['cells'] }
   selectedColumn?: WorkspaceColumn
   rowIndex: number
   totalRows: number
@@ -253,7 +253,7 @@ const senseInfo = computed(() =>
 )
 
 const affectedCircleRefs = computed(() => {
-  if (!isDefinition.value || !props.selectedRow) return []
+  if (!isDefinition.value || !props.selectedRow?.cells) return []
   const warnings: string[] = []
   for (const [colId, cell] of Object.entries(props.selectedRow.cells)) {
     if (!cell?.raw) continue

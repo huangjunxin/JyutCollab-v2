@@ -88,7 +88,7 @@
             @contextmenu.prevent.stop="emit('columnMenu', item.column, $event)"
             @dragstart="onColDragStart(item.column.id, $event)"
             @dragover.prevent="dragOverColumnId = item.column.id"
-            @dragleave="if (dragOverColumnId === item.column.id) dragOverColumnId = null"
+            @dragleave="() => { if (dragOverColumnId === item.column.id) dragOverColumnId = null }"
             @drop.prevent="onColDrop(item.column.id)"
             @dragend="dragColumnId = null; dragOverColumnId = null"
           >

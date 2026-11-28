@@ -205,7 +205,7 @@
               color="neutral"
               variant="soft"
               :disabled="submitting"
-              @click="confirmingCommit = false"
+              @click="() => { confirmingCommit = false }"
             >返回</UButton>
             <UButton
               color="primary"
@@ -221,7 +221,7 @@
             <UButton
               :loading="submitting"
               :disabled="!canCommit"
-              @click="confirmingCommit = true"
+              @click="() => { confirmingCommit = true }"
             >{{ labels[action] }}</UButton>
           </template>
         </footer>

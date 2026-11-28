@@ -233,7 +233,7 @@
                   draggable="true"
                   @dragstart="dragSourceId = col.id"
                   @dragover.prevent="dragOverId = col.id"
-                  @dragleave="if (dragOverId === col.id) dragOverId = null"
+                  @dragleave="() => { if (dragOverId === col.id) dragOverId = null }"
                   @drop.prevent="dropSelected(col.id)"
                   @dragend="dragSourceId = null; dragOverId = null"
                 >
