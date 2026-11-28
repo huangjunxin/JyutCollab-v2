@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" title="快速跳轉與指令" :ui="{ content: 'rounded-none' }" @update:open="emit('update:open', $event)">
+  <UModal :open="open" title="快速跳轉與指令" :ui="{ content: 'rounded-none sm:max-w-xl' }" @update:open="emit('update:open', $event)">
     <template #content>
       <div class="fj-cmd" @keydown.esc.stop="emit('update:open', false)">
         <div class="fj-cmd-search">
@@ -205,7 +205,7 @@ watch(items, () => {
 
 <style scoped>
 .fj-cmd {
-  width: min(560px, 94vw);
+  width: 100%;
   background: var(--fj-surface);
   color: var(--fj-ink);
   border: 1px solid var(--fj-border);
