@@ -26,15 +26,13 @@
           </NuxtLink>
         </div>
 
-        <!-- Navigation (desktop) -->
-        <!-- min-w-0 + overflow-x-auto：AI 面板打开（-420px）或窄窗口时导航区内滚动，
-             不溢出压到面板/右侧图标区（2026-08-06 用户实测：顶栏与 AI 面板重叠） -->
-        <nav class="hidden md:flex items-center gap-1 whitespace-nowrap min-w-0 overflow-x-auto fj-nav-scroll">
+        <nav class="hidden md:flex flex-1 items-center gap-0.5 lg:gap-1 whitespace-nowrap min-w-0 overflow-x-auto fj-nav-scroll">
           <UButton
             to="/"
             variant="ghost"
             color="neutral"
             icon="i-heroicons-home"
+            class="px-2 xl:px-2.5 text-[13px] xl:text-sm shrink-0"
             :class="[$route.path === '/' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             首頁
@@ -44,6 +42,7 @@
             variant="ghost"
             color="neutral"
             icon="i-heroicons-book-open"
+            class="px-2 xl:px-2.5 text-[13px] xl:text-sm shrink-0"
             :class="[$route.path.startsWith('/docs') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             使用指南
@@ -53,6 +52,7 @@
             variant="ghost"
             color="neutral"
             icon="i-heroicons-document-text"
+            class="px-2 xl:px-2.5 text-[13px] xl:text-sm shrink-0"
             :class="[$route.path.startsWith('/entries') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             詞條列表
@@ -63,6 +63,7 @@
             variant="ghost"
             color="neutral"
             icon="i-heroicons-table-cells"
+            class="px-2 xl:px-2.5 text-[13px] xl:text-sm shrink-0"
             :class="[$route.path.startsWith('/faanjyut') ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             泛粵字表
@@ -73,6 +74,7 @@
             variant="ghost"
             color="neutral"
             icon="i-heroicons-clipboard-document-check"
+            class="px-2 xl:px-2.5 text-[13px] xl:text-sm shrink-0"
             :class="[$route.path === '/review' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             審核隊列
@@ -83,6 +85,7 @@
             variant="ghost"
             color="neutral"
             icon="i-heroicons-clock"
+            class="px-2 xl:px-2.5 text-[13px] xl:text-sm shrink-0"
             :class="[$route.path === '/histories' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
           >
             編輯歷史

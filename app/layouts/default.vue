@@ -3,20 +3,18 @@
     <div class="flex min-w-0 flex-1 flex-col">
       <LayoutAppHeader />
       <main
-        class="flex-1 min-h-0 p-3 sm:p-4 md:p-6"
-        :class="isFaanjyutMatrix ? 'overflow-hidden' : 'overflow-y-auto overflow-x-hidden'"
+        class="flex-1 min-h-0"
+        :class="isFaanjyutMatrix ? 'p-0 overflow-hidden' : 'p-3 sm:p-4 md:p-6 overflow-y-auto overflow-x-hidden'"
         :style="isFaanjyutMatrix ? { containerType: 'inline-size' } : undefined"
       >
         <slot />
       </main>
     </div>
 
-    <!-- Desktop: sidebar panel -->
     <Transition v-if="!isMobile" name="agent-slide">
       <AgentPanel v-if="agentOpen" class="w-[420px] shrink-0" />
     </Transition>
 
-    <!-- Mobile: full-screen overlay -->
     <Transition v-else name="agent-fade">
       <div
         v-if="agentOpen"
@@ -37,6 +35,23 @@ const { open: agentOpen } = useAgentChat()
 const { isMobile } = useMobileBreakpoint()
 const route = useRoute()
 const isFaanjyutMatrix = computed(() => route.name === 'faanjyut-matrix')
+const faanjyutPanelOpen = useState<boolean>('faanjyut-panel-open', () => false)
+
+function isNarrowDesktop(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth < 1360
+}
+
+watch(agentOpen, (open) => {
+  if (open && isFaanjyutMatrix.value && isNarrowDesktop()) {
+    faanjyutPanelOpen.value = false
+  }
+})
+
+watch(faanjyutPanelOpen, (open) => {
+  if (open && isFaanjyutMatrix.value && isNarrowDesktop()) {
+    agentOpen.value = false
+  }
+})
 </script>
 
 <style scoped>
