@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" title="編輯詞場分類" @update:open="close">
+  <UModal :open="open" title="編輯詞場分類" :ui="{ content: 'rounded-none' }" @update:open="close">
     <template #content>
       <div class="dialog">
         <header>
@@ -512,16 +512,12 @@ async function save() {
 
 <style scoped>
 .dialog {
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   padding: 14px;
   display: grid;
   gap: 10px;
   width: min(460px, 95vw);
-}
-:global(.dark) .dialog {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
 }
 .dialog header,
 .dialog footer {
@@ -548,7 +544,7 @@ async function save() {
 .path-results {
   max-height: 160px;
   overflow: auto;
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   margin-top: 4px;
 }
 .path-item {
@@ -556,7 +552,7 @@ async function save() {
   text-align: left;
   padding: 5px 8px;
   font-size: 12px;
-  border-bottom: 1px solid var(--jc-hairline);
+  border-bottom: 1px solid var(--fj-hairline);
   cursor: pointer;
 }
 .path-item:hover {
@@ -564,26 +560,19 @@ async function save() {
   color: var(--jc-accent);
 }
 .field {
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
-  color: inherit;
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   padding: 5px 8px;
   font-size: 13px;
-}
-:global(.dark) .field {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .dialog footer {
   justify-content: flex-end;
   gap: 8px;
 }
 .error {
-  color: #dc2626;
+  color: var(--fj-danger);
   font-size: 12px;
-}
-:global(.dark) .error {
-  color: #f87171;
 }
 .draft {
   font-size: 12px;

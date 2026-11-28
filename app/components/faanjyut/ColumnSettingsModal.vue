@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" title="列設定與代表色" @update:open="close">
+  <UModal :open="open" title="列設定與代表色" :ui="{ content: 'rounded-none' }" @update:open="close">
     <template #content>
       <div class="dialog">
         <h2>列設定與代表色</h2>
@@ -184,14 +184,10 @@ async function save() {
 .dialog {
   padding: 16px;
   width: min(500px, 95vw);
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   display: grid;
   gap: 10px;
-}
-:global(.dark) .dialog {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
 }
 .dialog h2 {
   font-size: 16px;
@@ -208,15 +204,11 @@ async function save() {
   gap: 8px;
 }
 .field {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   padding: 5px 8px;
-  background: var(--jc-canvas-soft);
+  background: var(--fj-surface-soft);
   color: inherit;
   font-size: 13px;
-}
-:global(.dark) .field {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .colors,
 .actions {
@@ -234,18 +226,15 @@ async function save() {
   gap: 6px;
 }
 .preview-box {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   padding: 8px;
   display: grid;
   gap: 6px;
 }
-:global(.dark) .preview-box {
-  border-color: var(--jc-dark-border);
-}
 .preview-title {
   font-size: 11px;
   font-weight: 700;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
 }
 .preview-row {
   display: grid;
@@ -253,12 +242,12 @@ async function save() {
   gap: 8px;
 }
 .preview-col {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
 }
 .preview-cell {
   padding: 4px 8px;
   font-size: 12px;
-  border-bottom: 1px solid rgba(15, 23, 42, 0.12);
+  border-bottom: 1px solid var(--fj-grid-line);
 }
 .preview-cell.head {
   font-weight: 700;
@@ -266,21 +255,18 @@ async function save() {
   border-bottom-width: 2px;
 }
 .warn {
-  color: #d97706;
+  color: var(--fj-warn);
   font-size: 11px;
 }
 .muted {
-  color: var(--jc-muted);
+  color: var(--fj-muted);
   font-size: 12px;
 }
 .actions {
   justify-content: flex-end;
 }
 .error {
-  color: #dc2626;
+  color: var(--fj-danger);
   font-size: 12px;
-}
-:global(.dark) .error {
-  color: #f87171;
 }
 </style>

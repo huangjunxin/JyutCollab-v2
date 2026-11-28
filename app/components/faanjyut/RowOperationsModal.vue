@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" :title="labels[action]" @update:open="close">
+  <UModal :open="open" :title="labels[action]" :ui="{ content: 'rounded-none' }" @update:open="close">
     <template #content>
       <div class="dialog">
         <header>
@@ -648,16 +648,12 @@ async function commit() {
 
 <style scoped>
 .dialog {
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   width: min(850px, 95vw);
   max-height: 90vh;
   display: flex;
   flex-direction: column;
-}
-:global(.dark) .dialog {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
 }
 .dialog header,
 .dialog footer {
@@ -665,11 +661,7 @@ async function commit() {
   align-items: center;
   justify-content: space-between;
   padding: 12px 16px;
-  border-bottom: 1px solid var(--jc-border);
-}
-:global(.dark) .dialog header,
-:global(.dark) .dialog footer {
-  border-color: var(--jc-dark-border);
+  border-bottom: 1px solid var(--fj-border);
 }
 .dialog h2 {
   font-size: 16px;
@@ -682,7 +674,7 @@ async function commit() {
 .dialog footer {
   justify-content: flex-end;
   gap: 8px;
-  border-top: 1px solid var(--jc-border);
+  border-top: 1px solid var(--fj-border);
   border-bottom: 0;
 }
 .body {
@@ -699,10 +691,7 @@ async function commit() {
 .candidate-list {
   max-height: 180px;
   overflow: auto;
-  border: 1px solid var(--jc-border);
-}
-:global(.dark) .candidate-list {
-  border-color: var(--jc-dark-border);
+  border: 1px solid var(--fj-border);
 }
 .candidate-card {
   width: 100%;
@@ -712,11 +701,8 @@ async function commit() {
   padding: 6px 8px;
   font-size: 12px;
   text-align: left;
-  border-bottom: 1px solid var(--jc-hairline);
+  border-bottom: 1px solid var(--fj-hairline);
   cursor: pointer;
-}
-:global(.dark) .candidate-card {
-  border-bottom-color: rgba(51, 65, 85, 0.45);
 }
 .candidate-card.active {
   background: var(--jc-accent-soft);
@@ -734,7 +720,7 @@ async function commit() {
 .cand-key {
   font-family: var(--jc-font-mono);
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
 }
 .bulk-bar {
   display: flex;
@@ -743,7 +729,7 @@ async function commit() {
   flex-wrap: wrap;
 }
 .mini-btn {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   padding: 2px 7px;
   font-size: 11px;
   cursor: pointer;
@@ -755,40 +741,31 @@ async function commit() {
 }
 .field {
   width: 100%;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   padding: 5px 8px;
   font-size: 13px;
-}
-:global(.dark) .field {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .preview-title {
   font-weight: 700;
   font-size: 13px;
 }
 .row-summary {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   padding: 8px;
   font-size: 13px;
 }
 .muted {
-  color: var(--jc-muted);
+  color: var(--fj-muted);
   font-size: 12px;
 }
 .warning {
-  color: #d97706;
+  color: var(--fj-warn);
   font-size: 12px;
 }
-:global(.dark) .warning {
-  color: #fbbf24;
-}
 .error {
-  color: #dc2626;
-}
-:global(.dark) .error {
-  color: #f87171;
+  color: var(--fj-danger);
 }
 .sense {
   display: flex !important;
@@ -803,7 +780,7 @@ table {
 th,
 td {
   text-align: left;
-  border-bottom: 1px solid var(--jc-hairline);
+  border-bottom: 1px solid var(--fj-hairline);
   padding: 5px;
   vertical-align: top;
 }

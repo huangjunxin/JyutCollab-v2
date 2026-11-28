@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" title="新增詞條" @update:open="close">
+  <UModal :open="open" title="新增詞條" :ui="{ content: 'rounded-none' }" @update:open="close">
     <template #content>
       <UCard class="jc-modal-card w-full max-w-2xl max-h-[90vh] flex flex-col">
         <template #header>

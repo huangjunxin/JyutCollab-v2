@@ -38,6 +38,28 @@
     --jc-font-sans: Inter, "PingFang HK", "PingFang TC", "Microsoft JhengHei", "Noto Sans CJK TC", "Noto Sans TC", system-ui, -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif;
     --jc-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --jc-font-headword: "JyutCollab Headword Rare P1", "JyutCollab Headword Rare P2", "JyutCollab Headword Rare Noto", "PingFang TC", "PingFang HK", "Noto Sans CJK TC", "Noto Sans TC", "Noto Sans HK", var(--jc-font-sans);
+    --fj-bg: var(--jc-paper);
+    --fj-surface: var(--jc-canvas);
+    --fj-surface-soft: var(--jc-canvas-soft);
+    --fj-surface-muted: var(--jc-canvas-muted);
+    --fj-border: var(--jc-border);
+    --fj-hairline: var(--jc-hairline);
+    --fj-ink: var(--jc-ink);
+    --fj-muted: var(--jc-muted);
+    --fj-grid-line: rgba(15, 23, 42, 0.12);
+    --fj-grid-head-border: rgba(15, 23, 42, 0.16);
+    --fj-grid-head-bottom: rgba(15, 23, 42, 0.28);
+    --fj-grid-shadow-pin: rgba(15, 23, 42, 0.22);
+    --fj-sel-outer: #0F172A;
+    --fj-sel-inner: #D32913;
+    --fj-editor-bg: #FFFFFF;
+    --fj-editor-shadow: var(--jc-shadow-hard-lg);
+    --fj-danger: #DC2626;
+    --fj-warn: #B45309;
+    --fj-del-bg: rgba(220, 38, 38, 0.16);
+    --fj-del-fg: #B91C1C;
+    --fj-add-bg: rgba(22, 163, 74, 0.16);
+    --fj-add-fg: #15803D;
   }
 
   .dark {
@@ -46,6 +68,28 @@
     --jc-accent-surface: #DC2626;
     --jc-accent-soft: rgba(248, 113, 113, 0.14);
     --jc-accent-soft-strong: rgba(248, 113, 113, 0.22);
+    --fj-bg: var(--jc-dark-bg);
+    --fj-surface: var(--jc-dark-surface);
+    --fj-surface-soft: var(--jc-dark-bg);
+    --fj-surface-muted: var(--jc-dark-surface-muted);
+    --fj-border: var(--jc-dark-border);
+    --fj-hairline: rgba(51, 65, 85, 0.55);
+    --fj-ink: #F8FAFC;
+    --fj-muted: #94A3B8;
+    --fj-grid-line: rgba(248, 250, 252, 0.10);
+    --fj-grid-head-border: rgba(248, 250, 252, 0.14);
+    --fj-grid-head-bottom: rgba(248, 250, 252, 0.28);
+    --fj-grid-shadow-pin: rgba(248, 250, 252, 0.20);
+    --fj-sel-outer: #FFFFFF;
+    --fj-sel-inner: #F87171;
+    --fj-editor-bg: #020617;
+    --fj-editor-shadow: var(--jc-shadow-hard-lg-dark);
+    --fj-danger: #F87171;
+    --fj-warn: #FCD34D;
+    --fj-del-bg: rgba(248, 113, 113, 0.22);
+    --fj-del-fg: #FCA5A5;
+    --fj-add-bg: rgba(74, 222, 128, 0.20);
+    --fj-add-fg: #86EFAC;
   }
 
   body {

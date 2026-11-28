@@ -147,7 +147,7 @@
       <slot name="grid" />
     </div>
 
-    <UModal v-model:open="sheetOpen" :title="sheetTitle">
+    <UModal v-model:open="sheetOpen" :title="sheetTitle" :ui="{ content: 'rounded-none' }">
       <template #content>
         <div v-if="sheetRow && sheetCol" class="fj-m-sheet">
           <header class="fj-m-sheet-head">
@@ -235,7 +235,7 @@
       </template>
     </UModal>
 
-    <UModal v-model:open="filterSheetOpen" title="篩選字表">
+    <UModal v-model:open="filterSheetOpen" title="篩選字表" :ui="{ content: 'rounded-none' }">
       <template #content>
         <div class="fj-m-sheet">
           <header class="fj-m-sheet-head">
@@ -284,7 +284,7 @@
       </template>
     </UModal>
 
-    <UModal v-model:open="columnsSheetOpen" title="選擇顯示列">
+    <UModal v-model:open="columnsSheetOpen" title="選擇顯示列" :ui="{ content: 'rounded-none' }">
       <template #content>
         <div class="fj-m-sheet">
           <header class="fj-m-sheet-head">
@@ -436,22 +436,16 @@ function onCardsScroll() {
   flex-direction: column;
   height: 100%;
   min-height: 0;
-  background: var(--jc-paper);
-}
-:global(.dark) .fj-mobile {
-  background: var(--jc-dark-bg);
+  background: var(--fj-bg);
+  color: var(--fj-ink);
 }
 .fj-m-topbar {
   display: flex;
   align-items: center;
   gap: 4px;
   padding: 6px 8px;
-  border-bottom: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
-}
-:global(.dark) .fj-m-topbar {
-  border-bottom-color: var(--jc-dark-border);
-  background: var(--jc-dark-surface);
+  border-bottom: 1px solid var(--fj-border);
+  background: var(--fj-surface);
 }
 .fj-m-search-form {
   display: flex;
@@ -463,21 +457,18 @@ function onCardsScroll() {
   flex: 1;
   min-width: 0;
   height: 44px;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   padding: 0 10px;
   font-size: 14px;
-}
-:global(.dark) .fj-m-search {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .fj-m-icon-btn {
   min-width: 44px;
   height: 44px;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   font-size: 13px;
   font-weight: 600;
   display: inline-flex;
@@ -485,11 +476,6 @@ function onCardsScroll() {
   justify-content: center;
   flex-shrink: 0;
   cursor: pointer;
-}
-:global(.dark) .fj-m-icon-btn {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
-  color: #f8fafc;
 }
 .fj-m-icon-btn.active,
 .fj-m-primary {
@@ -503,19 +489,16 @@ function onCardsScroll() {
   gap: 6px;
   padding: 6px 8px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
+  border-bottom: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
   flex-shrink: 0;
-}
-:global(.dark) .fj-m-subbar {
-  border-bottom-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .fj-m-chip {
   min-height: 36px;
   padding: 0 10px;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   font-size: 12px;
   white-space: nowrap;
   cursor: pointer;
@@ -529,13 +512,9 @@ function onCardsScroll() {
   border-color: var(--jc-accent);
   color: var(--jc-accent);
 }
-:global(.dark) .fj-m-chip {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-surface);
-}
 .fj-m-count {
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
   white-space: nowrap;
 }
 .fj-m-cards {
@@ -548,15 +527,11 @@ function onCardsScroll() {
   align-content: start;
 }
 .fj-m-card {
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface);
   padding: 10px;
   display: grid;
   gap: 8px;
-}
-:global(.dark) .fj-m-card {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-surface);
 }
 .fj-m-card-head {
   display: flex;
@@ -567,10 +542,7 @@ function onCardsScroll() {
 .fj-m-headword {
   font-size: 20px;
   font-weight: 700;
-  color: var(--jc-ink-strong);
-}
-:global(.dark) .fj-m-headword {
-  color: #ffffff;
+  color: var(--fj-ink);
 }
 .fj-m-pron {
   font-size: 13px;
@@ -579,13 +551,13 @@ function onCardsScroll() {
 }
 .fj-m-key {
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
   margin-left: auto;
 }
 .fj-m-more {
   min-width: 36px;
   height: 36px;
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
 }
 .fj-m-def {
   font-size: 13px;
@@ -599,7 +571,7 @@ function onCardsScroll() {
 }
 .fj-m-more-senses {
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
 }
 .fj-m-dialects {
   display: flex;
@@ -610,21 +582,17 @@ function onCardsScroll() {
   display: inline-flex;
   align-items: stretch;
   min-height: 44px;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
   font-size: 12px;
   cursor: pointer;
-}
-:global(.dark) .fj-m-dialect-chip {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .fj-m-d-label {
   display: inline-flex;
   align-items: center;
   padding: 0 8px;
   font-weight: 700;
-  border-right: 1px solid rgba(15, 23, 42, 0.16);
+  border-right: 1px solid var(--fj-grid-head-border);
 }
 .fj-m-d-val {
   display: inline-flex;
@@ -652,32 +620,29 @@ function onCardsScroll() {
 .fj-m-load-more {
   min-height: 44px;
   padding: 0 16px;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   font-size: 13px;
 }
 .fj-m-empty {
   padding: 24px;
   text-align: center;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
 }
 .fj-m-sheet {
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   display: flex;
   flex-direction: column;
   max-height: 85vh;
-}
-:global(.dark) .fj-m-sheet {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
 }
 .fj-m-sheet-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   padding: 10px 12px;
-  border-bottom: 1px solid var(--jc-border);
+  border-bottom: 1px solid var(--fj-border);
 }
 .fj-m-sheet-title {
   display: flex;
@@ -692,14 +657,11 @@ function onCardsScroll() {
 }
 .fj-m-sheet-input {
   width: 100%;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   padding: 10px;
   font-size: 16px;
-}
-:global(.dark) .fj-m-sheet-input {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .fj-m-sym-row {
   display: flex;
@@ -709,11 +671,13 @@ function onCardsScroll() {
 .fj-m-sym-btn {
   min-width: 44px;
   height: 44px;
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   font-size: 15px;
 }
 .fj-m-phonetics {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   padding: 8px;
 }
 .fj-m-phon-toggle {
@@ -739,7 +703,9 @@ function onCardsScroll() {
 .fj-m-action-btn {
   min-height: 44px;
   padding: 0 14px;
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   font-size: 13px;
 }
 .fj-m-action-btn.primary {
@@ -754,8 +720,9 @@ function onCardsScroll() {
 }
 .fj-m-select {
   height: 44px;
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   padding: 0 8px;
 }
 .fj-m-col-list {
@@ -768,7 +735,7 @@ function onCardsScroll() {
   gap: 10px;
   min-height: 44px;
   padding: 6px 12px;
-  border-bottom: 1px solid var(--jc-hairline);
+  border-bottom: 1px solid var(--fj-hairline);
 }
 .fj-m-swatch {
   width: 12px;

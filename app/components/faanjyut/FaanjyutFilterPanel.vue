@@ -255,9 +255,9 @@ function applyPanel() {
 
 <style scoped>
 .fj-adv-btn {
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   padding: 0 8px;
   height: 26px;
   font-size: 12px;
@@ -269,23 +269,14 @@ function applyPanel() {
   color: var(--jc-accent);
   background: var(--jc-accent-soft);
 }
-:global(.dark) .fj-adv-btn {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-surface);
-  color: #e2e8f0;
-}
 .fj-filter-panel {
   width: min(440px, 94vw);
   padding: 12px;
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
   display: grid;
   gap: 10px;
   font-size: 12px;
-}
-:global(.dark) .fj-filter-panel {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
 }
 .fp-section {
   display: grid;
@@ -318,31 +309,22 @@ function applyPanel() {
   font-weight: 600;
 }
 .fp-field {
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas-soft);
-  color: inherit;
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   height: 28px;
   padding: 2px 6px;
   min-width: 0;
 }
-:global(.dark) .fp-field {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
-}
 .fp-mini,
 .fp-add,
 .fp-apply {
-  border: 1px solid var(--jc-border);
-  background: var(--jc-canvas);
-  color: inherit;
+  border: 1px solid var(--fj-border);
+  background: var(--fj-surface-soft);
+  color: var(--fj-ink);
   padding: 3px 8px;
   font-size: 11px;
   cursor: pointer;
-}
-:global(.dark) .fp-mini,
-:global(.dark) .fp-add {
-  border-color: var(--jc-dark-border);
-  background: var(--jc-dark-bg);
 }
 .fp-mini.active,
 .fp-apply {
@@ -369,9 +351,6 @@ function applyPanel() {
   align-items: center;
   justify-content: space-between;
   padding-top: 6px;
-  border-top: 1px solid var(--jc-hairline);
-}
-:global(.dark) .fp-footer {
-  border-top-color: var(--jc-dark-border);
+  border-top: 1px solid var(--fj-hairline);
 }
 </style>

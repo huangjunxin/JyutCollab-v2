@@ -41,6 +41,12 @@ function isNarrowDesktop(): boolean {
   return typeof window !== 'undefined' && window.innerWidth < 1360
 }
 
+function handleResize() {
+  if (isFaanjyutMatrix.value && isNarrowDesktop() && agentOpen.value && faanjyutPanelOpen.value) {
+    faanjyutPanelOpen.value = false
+  }
+}
+
 watch(agentOpen, (open) => {
   if (open && isFaanjyutMatrix.value && isNarrowDesktop()) {
     faanjyutPanelOpen.value = false
@@ -50,6 +56,18 @@ watch(agentOpen, (open) => {
 watch(faanjyutPanelOpen, (open) => {
   if (open && isFaanjyutMatrix.value && isNarrowDesktop()) {
     agentOpen.value = false
+  }
+})
+
+onMounted(() => {
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', handleResize, { passive: true })
+  }
+})
+
+onBeforeUnmount(() => {
+  if (typeof window !== 'undefined') {
+    window.removeEventListener('resize', handleResize)
   }
 })
 </script>

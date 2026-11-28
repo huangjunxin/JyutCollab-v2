@@ -97,18 +97,12 @@ watch(
   position: fixed;
   min-width: 210px;
   max-width: 260px;
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
-  border: 1px solid var(--jc-border);
-  box-shadow: var(--jc-shadow-hard-lg);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
+  border: 1px solid var(--fj-border);
+  box-shadow: var(--fj-editor-shadow);
   padding: 4px 0;
   z-index: 81;
-}
-:global(.dark) .fj-ctx-menu {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
-  border-color: var(--jc-dark-border);
-  box-shadow: var(--jc-shadow-hard-lg-dark);
 }
 .fj-ctx-item {
   width: 100%;
@@ -128,10 +122,7 @@ watch(
   outline: none;
 }
 .fj-ctx-item.danger {
-  color: #dc2626;
-}
-:global(.dark) .fj-ctx-item.danger {
-  color: #f87171;
+  color: var(--fj-danger);
 }
 .fj-ctx-item:disabled {
   opacity: 0.4;
@@ -139,15 +130,12 @@ watch(
 }
 .fj-ctx-shortcut {
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
   font-family: var(--jc-font-mono);
 }
 .fj-ctx-divider {
   height: 1px;
-  background: var(--jc-hairline);
+  background: var(--fj-hairline);
   margin: 4px 0;
-}
-:global(.dark) .fj-ctx-divider {
-  background: var(--jc-dark-border);
 }
 </style>

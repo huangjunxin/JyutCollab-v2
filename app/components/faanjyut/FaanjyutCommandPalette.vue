@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" title="快速跳轉與指令" @update:open="emit('update:open', $event)">
+  <UModal :open="open" title="快速跳轉與指令" :ui="{ content: 'rounded-none' }" @update:open="emit('update:open', $event)">
     <template #content>
       <div class="fj-cmd" @keydown.esc.stop="emit('update:open', false)">
         <div class="fj-cmd-search">
@@ -206,24 +206,16 @@ watch(items, () => {
 <style scoped>
 .fj-cmd {
   width: min(560px, 94vw);
-  background: var(--jc-canvas);
-  color: var(--jc-ink);
-  border: 1px solid var(--jc-border);
-}
-:global(.dark) .fj-cmd {
-  background: var(--jc-dark-surface);
-  color: #f8fafc;
-  border-color: var(--jc-dark-border);
+  background: var(--fj-surface);
+  color: var(--fj-ink);
+  border: 1px solid var(--fj-border);
 }
 .fj-cmd-search {
   display: flex;
   align-items: center;
-  border-bottom: 1px solid var(--jc-border);
+  border-bottom: 1px solid var(--fj-border);
   padding: 6px 8px;
   gap: 8px;
-}
-:global(.dark) .fj-cmd-search {
-  border-bottom-color: var(--jc-dark-border);
 }
 .fj-cmd-input {
   flex: 1;
@@ -231,14 +223,15 @@ watch(items, () => {
   border: 0;
   outline: none;
   background: transparent;
+  color: var(--fj-ink);
   font-size: 14px;
   padding: 4px;
 }
 .fj-cmd-close {
-  border: 1px solid var(--jc-border);
+  border: 1px solid var(--fj-border);
   padding: 2px 6px;
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
   cursor: pointer;
 }
 .fj-cmd-list {
@@ -253,11 +246,8 @@ watch(items, () => {
   padding: 7px 10px;
   text-align: left;
   font-size: 13px;
-  border-bottom: 1px solid var(--jc-hairline);
+  border-bottom: 1px solid var(--fj-hairline);
   cursor: pointer;
-}
-:global(.dark) .fj-cmd-item {
-  border-bottom-color: rgba(51, 65, 85, 0.5);
 }
 .fj-cmd-item.active {
   background: var(--jc-accent-soft);
@@ -279,19 +269,19 @@ watch(items, () => {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 11px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
 }
 .fj-cmd-badge {
   font-size: 11px;
   padding: 1px 5px;
-  border: 1px solid var(--jc-border);
-  color: var(--jc-muted);
+  border: 1px solid var(--fj-border);
+  color: var(--fj-muted);
   flex-shrink: 0;
 }
 .fj-cmd-empty {
   padding: 20px;
   text-align: center;
   font-size: 13px;
-  color: var(--jc-muted);
+  color: var(--fj-muted);
 }
 </style>
