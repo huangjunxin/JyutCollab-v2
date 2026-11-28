@@ -1,13 +1,25 @@
+export type WorkspaceDensity = 'ultra' | 'compact' | 'standard' | 'comfortable'
+
+export type WorkspaceSortBy =
+  | 'matrixOrder'
+  | 'composite'
+  | 'headword'
+  | 'updatedAt'
+  | 'completeness'
+
 export interface WorkspaceColumn {
   id: string
   label: string
+  rawLabel?: string
   shortLabel?: string
   fullName?: string
+  fullNameNote?: string
   sourceColumnLetter?: string
   sourceRole: string
   dialectId?: string
   languageCode?: string
   canEdit: boolean
+  filledCount?: number
   style?: {
     color?: string
     defaultTextColor?: string
@@ -24,11 +36,24 @@ export interface WorkspaceCell {
   commentCount?: number
 }
 
+export interface WorkspaceRowLink {
+  id: string
+  toLexemeId: string | null
+  targetKey: string | null
+  targetRaw: string | null
+  type: string | null
+  broken: boolean
+  unresolved: boolean
+}
+
 export interface WorkspaceRow {
   id: string
   sourceKey?: string
   definitionRaw?: string
   representativeChar?: { raw?: string; display?: string }
+  compositePronunciation?: { raw?: string; display?: string }
+  theme?: { level1?: string; level2?: string; level3?: string }
+  links?: WorkspaceRowLink[]
   cells: Partial<Record<string, WorkspaceCell>>
 }
 
@@ -36,26 +61,62 @@ export interface CellAddress {
   lexemeId: string
   columnId: string
 }
+
+export interface CellRange {
+  anchor: CellAddress
+  focus: CellAddress
+}
+
+export interface ColumnFilterRule {
+  columnId: string
+  state: 'null' | 'normal' | 'absent' | 'cleared'
+}
+
+export interface WorkspaceFilterSnapshot {
+  q?: string
+  scope?: string
+  regex?: boolean
+  cellFilter?: string
+  match?: string
+  columnFilters?: ColumnFilterRule[]
+  columnFilterLogic?: 'and' | 'or'
+  theme?: string
+  rowMark?: string
+  hasComments?: boolean
+  source?: string
+  sortBy?: WorkspaceSortBy
+  sortDir?: 'asc' | 'desc'
+}
+
 export type WorkspaceCellChange = CellAddress & { value: string; version: number }
+
 export interface WorkspaceThemeOption {
   value: string
   label: string
   level: 1 | 2 | 3
   parentValue?: string
 }
+
 export interface WorkspacePreset {
   id: string
   name: string
   columnIds: string[]
   frozenColumnIds: string[]
+  density?: WorkspaceDensity
+  filters?: WorkspaceFilterSnapshot
+  builtin?: boolean
 }
+
 export interface WorkspacePreferences {
   matrixColumns: string[]
   widths: Record<string, number>
   presets: WorkspacePreset[]
   frozenColumnIds: string[]
   currentPresetId: string | null
+  density: WorkspaceDensity
+  showGroupHeaders: boolean
 }
+
 export interface WorkspacePresence {
   userId: string
   sessionId: string
@@ -65,6 +126,7 @@ export interface WorkspacePresence {
   editing?: CellAddress | null
   expiresAt?: string
 }
+
 export interface CellDraft extends CellAddress {
   value: string
   baseValue: string
@@ -72,8 +134,13 @@ export interface CellDraft extends CellAddress {
   updatedAt: number
   error?: string
   mutationId?: string
+  sourceKey?: string
+  representativeChar?: string
+  definitionSnippet?: string
 }
+
 export type EditSession = CellDraft & { token: string; expiresAt: string }
+
 export type CellLease = CellAddress & {
   userId: string
   sessionId: string

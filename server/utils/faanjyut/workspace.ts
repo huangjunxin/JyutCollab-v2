@@ -1,4 +1,5 @@
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
+import { resolveFaanjyutColumnMeta } from '../../../shared/faanjyut-groups'
 import { canEditColumn } from './matrix'
 
 export function workspaceCanEdit(column: any, user: any): boolean {
@@ -9,7 +10,11 @@ export function workspaceCanEdit(column: any, user: any): boolean {
   return canEditColumn(column, user)
 }
 
-export function workspaceColumns(columns: any[], user: any) {
+export function workspaceColumns(
+  columns: any[],
+  user: any,
+  filledCounts?: Map<string, number>,
+) {
   return columns
     .filter(
       (column) =>
@@ -17,17 +22,25 @@ export function workspaceColumns(columns: any[], user: any) {
         column.sourceRole === 'external' ||
         FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter],
     )
-    .map((column) => ({
-      id: column.id,
-      label: column.label,
-      shortLabel: column.shortLabel,
-      sourceRole: column.sourceRole,
-      sourceColumnLetter: column.sourceColumnLetter,
-      dialectId: column.dialectId,
-      languageCode: column.languageCode,
-      canEdit: workspaceCanEdit(column, user),
-      style: column.style ?? null,
-    }))
+    .map((column) => {
+      const meta = resolveFaanjyutColumnMeta(column)
+      return {
+        id: column.id,
+        label: meta.roleGroup === 'meta' ? meta.displayLabel : column.label,
+        rawLabel: column.label,
+        shortLabel: column.shortLabel,
+        fullName: column.fullName,
+        fullNameNote: column.fullNameNote,
+        sourceRole: column.sourceRole,
+        sourceColumnLetter: column.sourceColumnLetter,
+        dialectId: column.dialectId,
+        languageCode: column.languageCode,
+        canEdit: workspaceCanEdit(column, user),
+        style: column.style ?? null,
+        ...(column.sourceMeta?.note ? { sourceMeta: { note: column.sourceMeta.note } } : {}),
+        ...(filledCounts ? { filledCount: filledCounts.get(column.id) ?? 0 } : {}),
+      }
+    })
 }
 
 export function normalizeDefinition(value: string): string {

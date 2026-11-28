@@ -5,6 +5,7 @@ import { Lexeme } from '../../utils/Lexeme'
 import { Entry } from '../../utils/Entry'
 import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
 import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
+import { FaanJyutLink } from '../../utils/FaanJyutLink'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { pivotMatrix, type MatrixCellView } from '../../utils/faanjyut/matrix'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
@@ -29,13 +30,15 @@ export default defineEventHandler(async (event) => {
     await readBody(event),
   )
   await connectDB()
-  const [lexemes, columns, cells, entries] = await Promise.all([
+  const [lexemes, columns, cells, entries, links] = await Promise.all([
     Lexeme.find({
       id: { $in: ids },
       'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
       'status.publicationStatus': trash ? 'archived' : { $ne: 'archived' },
     })
-      .select('id meta.sourceKey meta.definitionRaw meta.representativeChar')
+      .select(
+        'id meta.sourceKey meta.definitionRaw meta.representativeChar meta.compositePronunciation meta.theme',
+      )
       .lean(),
     FaanJyutColumn.find({
       id: { $in: columnIds },
@@ -54,8 +57,29 @@ export default defineEventHandler(async (event) => {
           .select('lexemeId dialect.name phonetic.original')
           .lean()
       : [],
+    ids.length
+      ? FaanJyutLink.find({ fromLexemeId: { $in: ids } })
+          .select('id fromLexemeId toLexemeId targetKey targetRaw type status')
+          .lean()
+      : [],
   ])
   const rows = pivotMatrix({ lexemes, columns, cells, entries })
+  const lexemeById = new Map(lexemes.map((l: any) => [l.id, l]))
+  const linksByLexeme = new Map<string, any[]>()
+  for (const link of links as any[]) {
+    const arr = linksByLexeme.get(link.fromLexemeId) ?? []
+    arr.push({
+      id: link.id,
+      toLexemeId: link.toLexemeId ?? null,
+      targetKey: link.targetKey ?? null,
+      targetRaw: link.targetRaw ?? null,
+      type: link.type ?? null,
+      broken: link.status === 'broken',
+      unresolved: link.status === 'unresolved',
+    })
+    linksByLexeme.set(link.fromLexemeId, arr)
+  }
+
   const visibleIds = rows.map((row) => row.id)
   const cellIds = visibleIds.flatMap((id) =>
     columnIds.map((columnId) => cellStateId(id, columnId)),
@@ -76,36 +100,51 @@ export default defineEventHandler(async (event) => {
         .toArray()
     : []
   const countById = new Map(counts.map((item) => [item._id, item.count]))
-  const rowMap = new Map(rows.map((row) => {
-    const cells: Record<string, Pick<MatrixCellView, 'state' | 'raw' | 'version'> & {
-      commentCount?: number
-    }> = {}
-    for (const [columnId, { state, raw, version }] of Object.entries(row.cells)) {
-      const commentCount = countById.get(cellStateId(row.id, columnId))
-      if (state === 'null' && !version && !commentCount) continue
-      cells[columnId] = { state, raw, version, commentCount }
-    }
-    return [row.id, {
-      id: row.id,
-      sourceKey: row.sourceKey,
-      definitionRaw: row.definitionRaw,
-      representativeChar: row.representativeChar,
-      cells,
-    }] as const
-  }))
-  const leases = visibleIds.length && columnIds.length
-    ? await mongoose.connection
-        .db!.collection('faanjyut_leases')
-        .find(
-          {
-            lexemeId: { $in: visibleIds },
-            columnId: { $in: columnIds },
-            expiresAt: { $gt: new Date() },
-          },
-          { projection: { _id: 0, token: 0 } },
-        )
-        .toArray()
-    : []
+  const rowMap = new Map(
+    rows.map((row) => {
+      const cellsMap: Record<
+        string,
+        Pick<MatrixCellView, 'state' | 'raw' | 'version'> & {
+          commentCount?: number
+        }
+      > = {}
+      for (const [columnId, { state, raw, version }] of Object.entries(
+        row.cells,
+      )) {
+        const commentCount = countById.get(cellStateId(row.id, columnId))
+        if (state === 'null' && !version && !commentCount) continue
+        cellsMap[columnId] = { state, raw, version, commentCount }
+      }
+      const rawLex = lexemeById.get(row.id)
+      return [
+        row.id,
+        {
+          id: row.id,
+          sourceKey: row.sourceKey,
+          definitionRaw: row.definitionRaw,
+          representativeChar: row.representativeChar,
+          compositePronunciation: rawLex?.meta?.compositePronunciation,
+          theme: rawLex?.meta?.theme,
+          links: linksByLexeme.get(row.id) ?? [],
+          cells: cellsMap,
+        },
+      ] as const
+    }),
+  )
+  const leases =
+    visibleIds.length && columnIds.length
+      ? await mongoose.connection
+          .db!.collection('faanjyut_leases')
+          .find(
+            {
+              lexemeId: { $in: visibleIds },
+              columnId: { $in: columnIds },
+              expiresAt: { $gt: new Date() },
+            },
+            { projection: { _id: 0, token: 0 } },
+          )
+          .toArray()
+      : []
   return {
     success: true,
     data: {

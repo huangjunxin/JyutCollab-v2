@@ -248,6 +248,7 @@ export interface FaanJyutCreateLexemePayload {
   compositePronunciation?: string
   representativeChar?: string
   note?: string
+  theme?: { level1?: string; level2?: string; level3?: string }
   initialCells: Array<{ dialectId: string; raw: string; op?: 'set' | 'absent' }>
 }
 

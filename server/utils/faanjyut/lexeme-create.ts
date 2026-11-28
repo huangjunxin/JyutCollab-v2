@@ -44,6 +44,7 @@ export interface CreateLexemeInput {
   compositePronunciation?: string
   representativeChar?: string
   note?: string
+  theme?: { level1?: string; level2?: string; level3?: string }
   initialCells: Array<{ dialectId: string; raw: string; op?: 'set' | 'absent' }>
 }
 
@@ -105,6 +106,13 @@ export const CreateLexemeBodySchema = z.object({
   compositePronunciation: z.string().trim().optional(),
   representativeChar: z.string().trim().optional(),
   note: z.string().trim().optional(),
+  theme: z
+    .object({
+      level1: z.string().trim().optional(),
+      level2: z.string().trim().optional(),
+      level3: z.string().trim().optional(),
+    })
+    .optional(),
   initialCells: z.array(InitialCellSchema).min(INITIAL_CELLS_MIN).max(INITIAL_CELLS_MAX)
 }).superRefine((body, ctx) => {
   const seen = new Set<string>()
@@ -135,6 +143,7 @@ export function buildLexemeDoc(args: {
   compositePronunciation?: string
   representativeChar?: string
   note?: string
+  theme?: { level1?: string; level2?: string; level3?: string }
   matrixOrder: number
   userId: string
 }): Record<string, unknown> {
@@ -162,6 +171,13 @@ export function buildLexemeDoc(args: {
   }
   if (representativeChar) {
     meta.representativeChar = { raw: representativeChar, display: representativeChar }
+  }
+  if (args.theme && (args.theme.level1 || args.theme.level2 || args.theme.level3)) {
+    meta.theme = {
+      ...(args.theme.level1 ? { level1: args.theme.level1 } : {}),
+      ...(args.theme.level2 ? { level2: args.theme.level2 } : {}),
+      ...(args.theme.level3 ? { level3: args.theme.level3 } : {}),
+    }
   }
   return {
     id,
@@ -225,6 +241,7 @@ export async function createLexeme(
       compositePronunciation: input.compositePronunciation,
       representativeChar: input.representativeChar,
       note: input.note,
+      theme: input.theme,
       matrixOrder,
       userId: user.id
     }))

@@ -18,6 +18,8 @@ const Body = z.object({
         id: z.string().min(1),
         label: z.string().trim().min(1).max(100).optional(),
         shortLabel: z.string().max(100).optional(),
+        fullName: z.string().max(200).optional(),
+        note: z.string().max(10000).optional(),
         style: z
           .object({
             color: hexColorSchema.optional(),
@@ -41,10 +43,12 @@ export default defineEventHandler(async (event) => {
   const session = await mongoose.connection.startSession()
   try {
     await session.withTransaction(async () => {
-      for (const { id, label, shortLabel, style } of columns) {
+      for (const { id, label, shortLabel, fullName, note, style } of columns) {
         const $set: Record<string, unknown> = { updatedBy: user.id }
         if (label !== undefined) $set.label = label
         if (shortLabel !== undefined) $set.shortLabel = shortLabel
+        if (fullName !== undefined) $set.fullName = fullName
+        if (note !== undefined) $set['sourceMeta.note'] = note
         if (style?.color !== undefined) $set['style.color'] = style.color
         if (style?.defaultTextColor !== undefined) {
           $set['style.defaultTextColor'] = style.defaultTextColor

@@ -20,11 +20,15 @@ const Preferences = z.object({
         name: z.string().max(100),
         columnIds: z.array(z.string().max(128)).max(MAX_COLUMNS),
         frozenColumnIds: z.array(z.string().max(128)).max(MAX_FROZEN_COLUMNS).default([]),
+        density: z.enum(['ultra', 'compact', 'standard', 'comfortable']).optional(),
+        filters: z.record(z.string(), z.unknown()).optional(),
       }),
     )
     .max(100)
     .default([]),
   currentPresetId: z.string().max(128).nullable().optional(),
+  density: z.enum(['ultra', 'compact', 'standard', 'comfortable']).default('compact'),
+  showGroupHeaders: z.boolean().default(true),
 })
 
 export default defineEventHandler(async (event) => {

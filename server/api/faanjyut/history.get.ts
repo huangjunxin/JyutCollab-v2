@@ -1,5 +1,6 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
+import { User } from '../../utils/User'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 
 const Query = z.object({
@@ -18,10 +19,29 @@ export default defineEventHandler(async (event) => {
     .sort({ createdAt: -1 })
     .limit(100)
     .toArray()
+  const ids = [
+    ...new Set(
+      docs
+        .map((item) => item.userId)
+        .filter((id) => mongoose.isValidObjectId(id)),
+    ),
+  ]
+  const users = ids.length
+    ? await User.find({ _id: { $in: ids } })
+        .select('displayName username')
+        .lean()
+    : []
+  const names = new Map(
+    users.map((user) => [String(user._id), user.displayName || user.username]),
+  )
   return {
     success: true,
     data: {
-      history: docs.map(({ _id, ...doc }) => ({ id: String(_id), ...doc })),
+      history: docs.map(({ _id, ...doc }) => ({
+        id: String(_id),
+        ...doc,
+        userDisplay: names.get(doc.userId) ?? doc.userId,
+      })),
     },
   }
 })
