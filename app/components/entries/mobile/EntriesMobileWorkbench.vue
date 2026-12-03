@@ -79,10 +79,10 @@
       :jyutdict-suggested="jyutdictSuggestedForActive"
       :jyutdict-visible="jyutdictVisibleForActive"
       @back="closeRowEditor"
-      @save="(entry) => $emit('save-entry', entry)"
-      @cancel="(entry) => { $emit('cancel-entry', entry); closeRowEditor() }"
+      @save="(entry) => workbench.save(entry)"
+      @cancel="(entry) => { workbench.cancel(entry); closeRowEditor() }"
       @duplicate="handleDuplicate"
-      @delete="(entry) => $emit('delete-entry', entry)"
+      @delete="(entry) => workbench.remove(entry)"
       @update:entry="(entry) => $emit('update:entry', entry)"
       @make-new-lexeme="(entry) => $emit('make-new-lexeme', entry)"
       @join-lexeme="(entry) => $emit('join-lexeme', entry)"
@@ -426,8 +426,6 @@ const props = withDefaults(defineProps<{
   statusOptions: Array<{ value: string; label: string }>
   canChangeStatus: boolean
   canEditExternalEtymons?: boolean
-  canEditEntry: (entry: Entry) => boolean
-  isEntrySaving: (entry: Entry) => boolean
 
   // Filters
   filterDialect: string
@@ -500,16 +498,15 @@ const props = withDefaults(defineProps<{
   jyutdictVisible: () => new Map()
 })
 
+const workbench = useEntriesWorkbenchContext()
+const canEditEntry = workbench.canEdit
+const isEntrySaving = workbench.isSaving
+
 const emit = defineEmits<{
   'search': [query: string]
-  'add-new': []
   'save-all': []
   'row-click': [entry: Entry]
   'update:currentPage': [page: number]
-  'save-entry': [entry: Entry]
-  'cancel-entry': [entry: Entry]
-  'duplicate-entry': [entry: Entry]
-  'delete-entry': [entry: Entry]
   'update:entry': [entry: Entry]
   'update:viewMode': [mode: string]
   'update:filterDialect': [value: string]
@@ -645,7 +642,7 @@ watch(activeEntry, (entry) => {
 
 // --- Computed AI / reference data for the active entry ---
 const activeEntryKey = computed(() => activeEntry.value ? getEntryIdString(activeEntry.value) : '')
-const activeReadOnly = computed(() => activeEntry.value ? !props.canEditEntry(activeEntry.value) : false)
+const activeReadOnly = computed(() => activeEntry.value ? !workbench.canEdit(activeEntry.value) : false)
 
 const themeAISuggestionForActive = computed(() =>
   activeEntryKey.value ? props.themeAISuggestions.get(activeEntryKey.value) ?? null : null
@@ -681,66 +678,54 @@ const showThemePage = computed(() => activeSubPage.value === 'theme')
 const showMorphemePage = computed(() => activeSubPage.value === 'morpheme')
 const showRulesPage = computed(() => activeSubPage.value === 'rules')
 
-// In-page back closes local state first, then consumes the pushed history entry.
-const skipNextPopState = ref(false)
-
-function pushMobileHistory(marker: Record<string, unknown>) {
-  history.pushState({ ...(history.state || {}), ...marker }, '')
+function pushMobileHistory() {
+  history.pushState({
+    ...history.state,
+    mobileWorkbench: {
+      entryKey: activeEntryKeyState.value,
+      subPage: activeSubPage.value,
+      viewPage: showViewPage.value
+    }
+  }, '')
 }
 
-// --- Navigation: Row Editor ---
 function openRowEditor(entry: Entry) {
   activeEntryKeyState.value = getEntryIdString(entry)
-  pushMobileHistory({ mobileEditor: true })
+  pushMobileHistory()
 }
 
 function closeRowEditor() {
-  activeSubPage.value = null
-  if (history.state?.mobileEditor) {
-    activeEntryKeyState.value = null
-    skipNextPopState.value = true
-    history.back()
-  } else {
-    activeEntryKeyState.value = null
-  }
+  if (history.state?.mobileWorkbench?.entryKey) history.back()
+  else activeEntryKeyState.value = null
 }
 
 function migrateActiveEntryKey(prevId: string, nextId: string) {
   if (activeEntryKeyState.value === prevId) {
     activeEntryKeyState.value = nextId
+    if (history.state?.mobileWorkbench?.entryKey === prevId) {
+      history.replaceState({ ...history.state, mobileWorkbench: { ...history.state.mobileWorkbench, entryKey: nextId } }, '')
+    }
   }
 }
 
-// --- Navigation: View Page ---
 function openViewPage() {
   showViewPage.value = true
-  pushMobileHistory({ mobileViewPage: true })
+  pushMobileHistory()
 }
 
 function closeViewPage() {
-  if (history.state?.mobileViewPage) {
-    showViewPage.value = false
-    skipNextPopState.value = true
-    history.back()
-  } else {
-    showViewPage.value = false
-  }
+  if (history.state?.mobileWorkbench?.viewPage) history.back()
+  else showViewPage.value = false
 }
 
-// --- Navigation: Sub-pages (senses, theme, morpheme, rules) ---
 function openSubPage(page: 'senses' | 'theme' | 'morpheme' | 'rules') {
   activeSubPage.value = page
-  pushMobileHistory({ mobileSubPage: page })
+  pushMobileHistory()
 }
 
 function closeSubPage() {
-  if (history.state?.mobileSubPage) {
-    activeSubPage.value = null
-    skipNextPopState.value = true
-    history.back()
-  } else {
-    activeSubPage.value = null
-  }
+  if (history.state?.mobileWorkbench?.subPage) history.back()
+  else activeSubPage.value = null
 }
 
 function closeSensesPage() { closeSubPage() }
@@ -752,23 +737,14 @@ function handleSearchEnter(event: KeyboardEvent) {
   emit('search', localSearchQuery.value)
 }
 
-// --- Browser back button ---
-function handlePopState() {
-  if (skipNextPopState.value) {
-    skipNextPopState.value = false
-    return
-  }
-  // Close in priority: sub-page > row editor > view page
-  if (activeSubPage.value) {
-    activeSubPage.value = null
-  } else if (activeEntryKeyState.value) {
-    activeEntryKeyState.value = null
-  } else if (showViewPage.value) {
-    showViewPage.value = false
-  }
+function handlePopState(event: PopStateEvent) {
+  const state = event.state?.mobileWorkbench
+  activeEntryKeyState.value = state?.entryKey ?? null
+  activeSubPage.value = state?.subPage ?? null
+  showViewPage.value = state?.viewPage ?? false
 }
 
-defineExpose({ migrateActiveEntryKey, closeRowEditor })
+defineExpose({ migrateActiveEntryKey, closeRowEditor, handleAddNew })
 
 onMounted(() => {
   window.addEventListener('popstate', handlePopState)
@@ -918,7 +894,7 @@ function handleRowClick(entry: Entry) {
 }
 
 function handleAddNew() {
-  emit('add-new')
+  workbench.add()
   nextTick(() => {
     const firstRow = props.tableRows.find(r => r.type === 'entry')
     if (firstRow && (firstRow.entry as any)._isNew) {
@@ -928,7 +904,7 @@ function handleAddNew() {
 }
 
 function handleDuplicate(entry: Entry) {
-  emit('duplicate-entry', entry)
+  workbench.duplicate(entry)
   // 父層 duplicateEntry() 會 unshift 新詞條到列表頂部，nextTick 後打開新副本
   nextTick(() => {
     const newRow = props.tableRows.find(r => r.type === 'entry' && (r as any).entry?._isNew)

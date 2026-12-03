@@ -1,7 +1,8 @@
+import { collectSenseImages, protectSenseImages } from '../../utils/sense-images'
 import { z } from 'zod'
 import { nanoid } from 'nanoid'
 import { DIALECT_IDS } from '../../../shared/dialects'
-import { canContributeToDialect, canReviewDialect } from '../../utils/auth'
+import { canContributeToDialect } from '../../utils/auth'
 import { formatZodErrorToMessage } from '../../utils/validation'
 import { connectDB } from '../../utils/db'
 import { AISuggestion } from '../../utils/AISuggestion'
@@ -233,10 +234,7 @@ export default defineEventHandler(async (event) => {
     if (data.lexemeId) assertNotFaanJyutLexeme(await Lexeme.findOne({ id: lexemeId }).select('meta.sourceBook').lean())
 
     const requestedStatus = data.status || 'draft'
-    if (
-      (requestedStatus === 'approved' || requestedStatus === 'rejected')
-      && !canReviewDialect(auth, dialect.name)
-    ) {
+    if ((requestedStatus === 'approved' || requestedStatus === 'rejected') && auth.role !== 'admin') {
       throw createError({
         statusCode: 403,
         message: '無權直接建立已審核詞條'
@@ -267,6 +265,7 @@ export default defineEventHandler(async (event) => {
       entryData.morphemeRefs = data.morphemeRefs
     }
 
+    await protectSenseImages(collectSenseImages(senses))
     const entry = await Entry.create(entryData)
 
     // 確保每個 lexemeId 在 lexemes 集合均具備一致的父實體

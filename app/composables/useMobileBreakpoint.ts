@@ -13,7 +13,7 @@ function detectInitialMobile(): boolean {
     const ua = headers['user-agent'] || ''
     return MOBILE_UA_PATTERN.test(ua)
   }
-  return false
+  return window.matchMedia(`(max-width: ${MOBILE_BREAKPOINT - 1}px)`).matches
 }
 
 /**

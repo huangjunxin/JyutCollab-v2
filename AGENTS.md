@@ -114,7 +114,7 @@ try {
 
 ### TypeScript Types
 
-- Shared types: `app/types/index.ts` and `server/utils/types.ts`
+- Shared types: `shared/types/`
 - Use `interface` for objects, `type` for unions
 - Mongoose interfaces use `I` prefix: `IEntry`, `ISense`
 
@@ -174,8 +174,7 @@ Required in `.env`:
 - `NUXT_CLOUDINARY_CLOUD_NAME`, `NUXT_CLOUDINARY_API_KEY`, `NUXT_CLOUDINARY_API_SECRET` - Image uploads
 
 Optional:
-- `JWT_SECRET` (32+ chars) - JWT signing (production)
-- `OPENROUTER_MODEL` - AI model (default: `deepseek-v4-flash`)
+- `OPENROUTER_MODEL` - AI model (default: `deepseek/deepseek-chat-v3-0324`)
 - `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` - Google login
 - `NUXT_PUBLIC_TURNSTILE_SITE_KEY`, `NUXT_TURNSTILE_SECRET_KEY` - CAPTCHA
 - `NUXT_PUBLIC_SITE_URL` - Site URL (default: `http://localhost:3100`)

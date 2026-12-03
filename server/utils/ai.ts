@@ -3,7 +3,8 @@ import OpenAI from 'openai'
 import { z } from 'zod'
 import { convertToHongKongTraditional } from './textConversion'
 import { THEME_AI_PROMPT_LIST } from '../../shared/themes'
-import type { Register, MultiCategorizationResult, DefinitionResult, ExampleResult, RegisterSuggestionResult } from './types'
+import type { Register } from '../../shared/types/entries'
+import type { MultiCategorizationResult, DefinitionResult, ExampleResult, RegisterSuggestionResult } from './types'
 
 // Configure OpenRouter client
 export const getOpenAIClient = () => {
@@ -30,13 +31,7 @@ export const getOpenAIClient = () => {
   })
 }
 
-// Unified OpenRouter model (provider/model format)
-const DEFAULT_MODEL = 'deepseek/deepseek-chat-v3-0324'
-
-export const getLLMModel = () => {
-  const config = useRuntimeConfig()
-  return config.openrouterModel || DEFAULT_MODEL
-}
+export const getLLMModel = () => useRuntimeConfig().openrouterModel
 
 // Zod validation schemas
 const ThemeSchema = z.object({

@@ -1,4 +1,7 @@
+import mongoose from 'mongoose'
 import { canContributeToDialect } from '../../../utils/auth'
+import { removeEntry } from '../../../utils/remove-entry'
+import { collectSenseImages, queueUnusedSenseImages } from '../../../utils/sense-images'
 import { Lexeme } from '../../../utils/Lexeme'
 import { assertValidObjectId, isValidObjectId } from '../../../utils/validation'
 import { assertNotFaanJyutEntry, assertNotFaanJyutLexeme } from '../../../utils/faanjyut/intercept'
@@ -55,160 +58,156 @@ export default defineEventHandler(async (event) => {
 
     await connectDB()
 
-    const history = await EditHistory.findById(historyId)
-    if (!history) {
-      throw createError({
-        statusCode: 404,
-        message: '歷史記錄不存在'
-      })
-    }
-
-    if (history.isReverted) {
-      throw createError({
-        statusCode: 400,
-        message: '該歷史記錄已被撤銷'
-      })
-    }
-
-    if (history.entryId.startsWith('faanjyut:')) {
-      throw createError({ statusCode: 409, message: '請從泛粵字表恢復格歷史' })
-    }
-
-    const entry = isValidObjectId(history.entryId) ? await Entry.findById(history.entryId) : null
-    assertNotFaanJyutEntry(entry)
-    assertNotFaanJyutEntry(history.beforeSnapshot as { sourceBook?: string | null } | null | undefined)
-
-    const isAdmin = user.role === 'admin'
-    const isReviewerOrAdmin = isAdmin || user.role === 'reviewer'
-    const beforeSnap = (history.beforeSnapshot || {}) as Record<string, any>
-
-    // 嚴格分層權限校驗（SEC-01）
-    if (history.action === 'delete') {
-      // 還原已刪除詞條僅限管理員（防止貢獻者還原管理員刪除的違規詞條）
-      if (!isAdmin) {
-        throw createError({
-          statusCode: 403,
-          message: '僅管理員可還原已刪除詞條'
-        })
-      }
-    } else if (history.action === 'create') {
-      if (!entry) {
+    return await mongoose.connection.transaction(async (session) => {
+      const history = await EditHistory.findById(historyId).session(session)
+      if (!history) {
         throw createError({
           statusCode: 404,
-          message: '詞條已不存在'
+          message: '歷史記錄不存在'
         })
       }
-      if (entry.status === 'approved') {
+
+      if (history.isReverted) {
+        throw createError({
+          statusCode: 409,
+          message: '該歷史記錄已被撤銷'
+        })
+      }
+
+      if (history.entryId.startsWith('faanjyut:')) {
+        throw createError({ statusCode: 409, message: '請從泛粵字表恢復格歷史' })
+      }
+
+      const entry = isValidObjectId(history.entryId) ? await Entry.findById(history.entryId).session(session) : null
+      assertNotFaanJyutEntry(entry)
+      assertNotFaanJyutEntry(history.beforeSnapshot as { sourceBook?: string | null } | null | undefined)
+
+      const isAdmin = user.role === 'admin'
+      const isReviewerOrAdmin = isAdmin || user.role === 'reviewer'
+      const beforeSnap = (history.beforeSnapshot || {}) as Record<string, any>
+
+      if (history.action === 'delete') {
         if (!isAdmin) {
           throw createError({
             statusCode: 403,
-            message: '僅管理員可撤銷已發佈詞條的建立記錄'
+            message: '僅管理員可還原已刪除詞條'
           })
         }
-      } else if (!isReviewerOrAdmin) {
-        throw createError({
-          statusCode: 403,
-          message: '無權撤銷此建立記錄'
-        })
-      }
-    } else if (history.action === 'status_change') {
-      if (!isReviewerOrAdmin) {
-        throw createError({
-          statusCode: 403,
-          message: '僅審核員或管理員可撤銷狀態變更記錄'
-        })
-      }
-    } else {
-      // action === 'update'
-      if (!entry) {
-        throw createError({
-          statusCode: 404,
-          message: '詞條不存在'
-        })
-      }
-      if (!isReviewerOrAdmin) {
-        const isOwnHistory = history.userId === user.id && entry.createdBy === user.id
-        const currentEditable = entry.status === 'draft' || entry.status === 'rejected'
-        const beforeStatus = beforeSnap.status
-        const beforeEditable = !beforeStatus || beforeStatus === 'draft' || beforeStatus === 'rejected'
-        const currentDialect = entry.dialect?.name || ''
-        const targetDialect = beforeSnap.dialect?.name || currentDialect
-        const hasDialectPerm = canContributeToDialect(user, currentDialect)
-          && (!targetDialect || canContributeToDialect(user, targetDialect))
-
-        if (!isOwnHistory || !currentEditable || !beforeEditable || !hasDialectPerm) {
+      } else if (history.action === 'create') {
+        if (!entry) {
+          throw createError({
+            statusCode: 404,
+            message: '詞條已不存在'
+          })
+        }
+        if (entry.status === 'approved') {
+          if (!isAdmin) {
+            throw createError({
+              statusCode: 403,
+              message: '僅管理員可撤銷已發佈詞條的建立記錄'
+            })
+          }
+        } else if (!isReviewerOrAdmin) {
           throw createError({
             statusCode: 403,
-            message: '貢獻者僅可撤銷自己於草稿或已拒絕狀態下的本人編輯記錄'
+            message: '無權撤銷此建立記錄'
           })
         }
-      }
-    }
+      } else if (history.action === 'status_change') {
+        if (!isReviewerOrAdmin) {
+          throw createError({
+            statusCode: 403,
+            message: '僅審核員或管理員可撤銷狀態變更記錄'
+          })
+        }
+      } else {
+        if (!entry) {
+          throw createError({
+            statusCode: 404,
+            message: '詞條不存在'
+          })
+        }
+        if (!isReviewerOrAdmin) {
+          const isOwnHistory = history.userId === user.id && entry.createdBy === user.id
+          const currentEditable = entry.status === 'draft' || entry.status === 'rejected'
+          const beforeStatus = beforeSnap.status
+          const beforeEditable = !beforeStatus || beforeStatus === 'draft' || beforeStatus === 'rejected'
+          const currentDialect = entry.dialect?.name || ''
+          const targetDialect = beforeSnap.dialect?.name || currentDialect
+          const hasDialectPerm = canContributeToDialect(user, currentDialect)
+            && (!targetDialect || canContributeToDialect(user, targetDialect))
 
-    // 前置資料檢查（在搶佔鎖之前完成）
-    if (history.action === 'delete') {
-      if (entry) {
+          if (!isOwnHistory || !currentEditable || !beforeEditable || !hasDialectPerm) {
+            throw createError({
+              statusCode: 403,
+              message: '貢獻者僅可撤銷自己於草稿或已拒絕狀態下的本人編輯記錄'
+            })
+          }
+        }
+      }
+
+      if (history.action === 'delete') {
+        if (entry) {
+          throw createError({
+            statusCode: 409,
+            message: '詞條已存在，無法還原刪除記錄'
+          })
+        }
+        if (Object.keys(beforeSnap).length === 0) {
+          throw createError({
+            statusCode: 400,
+            message: '無可恢復的快照數據'
+          })
+        }
+      } else if (history.action !== 'create') {
+        if (!entry) {
+          throw createError({
+            statusCode: 404,
+            message: '詞條不存在'
+          })
+        }
+        if (Object.keys(beforeSnap).length === 0) {
+          throw createError({
+            statusCode: 400,
+            message: '無可恢復的快照數據'
+          })
+        }
+        if (isReviewerOrAdmin && typeof beforeSnap.lexemeId === 'string' && beforeSnap.lexemeId) {
+          assertNotFaanJyutLexeme(await Lexeme.findOne({ id: beforeSnap.lexemeId }).session(session).select('meta.sourceBook').lean())
+        }
+      }
+
+      const claimed = await EditHistory.findOneAndUpdate(
+        { _id: historyId, isReverted: { $ne: true } },
+        { $set: { isReverted: true, revertedAt: new Date(), revertedBy: user.id } },
+        { returnDocument: 'after', session }
+      )
+      if (!claimed) {
         throw createError({
           statusCode: 409,
-          message: '詞條已存在，無法還原刪除記錄'
+          message: '該歷史記錄已被撤銷或正在處理中'
         })
       }
-      if (Object.keys(beforeSnap).length === 0) {
-        throw createError({
-          statusCode: 400,
-          message: '無可恢復的快照數據'
-        })
-      }
-    } else if (history.action !== 'create') {
-      if (!entry) {
-        throw createError({
-          statusCode: 404,
-          message: '詞條不存在'
-        })
-      }
-      if (Object.keys(beforeSnap).length === 0) {
-        throw createError({
-          statusCode: 400,
-          message: '無可恢復的快照數據'
-        })
-      }
-      if (isReviewerOrAdmin && typeof beforeSnap.lexemeId === 'string' && beforeSnap.lexemeId) {
-        assertNotFaanJyutLexeme(await Lexeme.findOne({ id: beforeSnap.lexemeId }).select('meta.sourceBook').lean())
-      }
-    }
 
-    // 原子搶佔撤銷鎖，防止並發重複還原（SEC-19）
-    const claimed = await EditHistory.findOneAndUpdate(
-      { _id: historyId, isReverted: false },
-      { $set: { isReverted: true, revertedAt: new Date(), revertedBy: user.id } },
-      { returnDocument: 'after' }
-    )
-    if (!claimed) {
-      throw createError({
-        statusCode: 409,
-        message: '該歷史記錄已被撤銷或正在處理中'
-      })
-    }
+      let beforeSnapshot: Record<string, any>
+      let afterSnapshot: Record<string, any>
+      let revertedEntry: any = entry
+      let revertAction: 'create' | 'update' | 'delete' = 'update'
 
-    let beforeSnapshot: Record<string, any>
-    let afterSnapshot: Record<string, any>
-    let revertedEntry: any = entry
-    let revertAction: 'create' | 'update' | 'delete' = 'update'
-
-    try {
       if (history.action === 'create') {
         beforeSnapshot = entry!.toObject()
-        await entry!.deleteOne()
+        await removeEntry(entry!, session)
         afterSnapshot = {}
         revertedEntry = null
         revertAction = 'delete'
       } else if (history.action === 'delete') {
         beforeSnapshot = {}
         const { __v: _ignoredV, updatedAt: _ignoredUpdatedAt, ...restorableDoc } = beforeSnap
-        revertedEntry = await Entry.create({
+        revertedEntry = await new Entry({
           ...restorableDoc,
+          updatedAt: new Date(),
           updatedBy: user.id
-        })
+        }).save({ session, timestamps: { updatedAt: false } })
         afterSnapshot = revertedEntry.toObject()
         revertAction = 'create'
       } else {
@@ -224,38 +223,38 @@ export default defineEventHandler(async (event) => {
         }
 
         entry!.updatedBy = user.id
-        // 保留正常 timestamps: true，使 updatedAt 反映本次還原時間並遞增 __v
-        await entry!.save()
+        await entry!.save({ session })
         afterSnapshot = entry!.toObject()
       }
-    } catch (mutationErr) {
-      // 還原詞條失敗時補償釋放鎖
-      await EditHistory.updateOne(
-        { _id: historyId },
-        { $set: { isReverted: false }, $unset: { revertedAt: 1, revertedBy: 1 } }
-      ).catch(rollbackErr => console.error('[Revert History] Failed to rollback lock:', rollbackErr))
-      throw mutationErr
-    }
 
-    await EditHistory.create({
-      entryId: (revertedEntry?._id || history.entryId).toString(),
-      userId: user.id,
-      beforeSnapshot,
-      afterSnapshot,
-      changedFields: ['_reverted'],
-      action: revertAction,
-      comment: `撤銷歷史記錄 ${historyId}`
+      if (revertedEntry?.lexemeId) {
+        await Lexeme.updateOne({ id: revertedEntry.lexemeId }, { $setOnInsert: { id: revertedEntry.lexemeId } }, { upsert: true, session })
+      }
+      if (revertAction === 'update') {
+        const kept = new Set(collectSenseImages(revertedEntry.senses))
+        await queueUnusedSenseImages(collectSenseImages(beforeSnapshot.senses).filter(id => !kept.has(id)), session)
+      }
+
+      await new EditHistory({
+        entryId: (revertedEntry?._id || history.entryId).toString(),
+        userId: user.id,
+        beforeSnapshot,
+        afterSnapshot,
+        changedFields: ['_reverted'],
+        action: revertAction,
+        comment: `撤銷歷史記錄 ${historyId}`
+      }).save({ session })
+
+      return {
+        success: true,
+        message: '已撤銷到歷史版本',
+        data: revertedEntry ? {
+          id: revertedEntry.id,
+          status: revertedEntry.status,
+          version: (revertedEntry as any).__v ?? 0
+        } : null
+      }
     })
-
-    return {
-      success: true,
-      message: '已撤銷到歷史版本',
-      data: revertedEntry ? {
-        id: revertedEntry.id,
-        status: revertedEntry.status,
-        version: (revertedEntry as any).__v ?? 0
-      } : null
-    }
   } catch (error: any) {
     console.error('Revert history error:', error)
     if (error.statusCode) throw error

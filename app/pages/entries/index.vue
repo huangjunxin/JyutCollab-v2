@@ -252,7 +252,6 @@
       v-if="!isMobile"
       ref="desktopTableRef"
       :table-rows="tableRows"
-      :editable-columns="editableColumns"
       :column-widths="columnWidths"
       :view-mode="viewMode"
       :pagination="pagination"
@@ -302,15 +301,13 @@
       :get-reference-search-query="getReferenceSearchQuery"
       :reference-headword-visible-entry-id="referenceHeadwordVisibleEntryId"
       :column-indices="{ themeColIndex: themeColIndex, phoneticColIndex: phoneticColIndex, headwordColIndex: headwordColIndex, registerColIndex: registerColIndex }"
-      :is-entry-saving="isEntrySaving"
-      :can-edit-entry="canEditEntry"
       :can-edit-external-etymons="canEditExternalEtymons"
       :sort-by="sortBy"
       :sort-order="sortOrder"
       :unlinked-morpheme-entry-id="unlinkedMorphemeEntryId"
       :unlinked-morpheme-candidates="unlinkedMorphemeCandidates"
       v-model:edit-value="editValue"
-      @update:currentPage="(p: number) => { currentPage = p }"
+      @update:currentPage="changePage"
       @cell-click="(entry: any, field: string, event: any, rowIndex?: number, colIndex?: number, forceEdit?: boolean) => handleCellClick(entry, field, event, rowIndex, colIndex, forceEdit)"
       @set-input-ref="(el: any, entryId: string, field: string) => setInputRef(el, entryId, field)"
       @cell-keydown="(event: KeyboardEvent, entry: any, field: string) => handleKeydown(event, entry, field)"
@@ -319,10 +316,6 @@
       @theme-expand-click="(entry: any) => toggleThemeExpand(entry)"
       @accept-theme-ai="(entry: any) => acceptThemeAI(entry)"
       @dismiss-theme-ai="(entry: any) => dismissThemeAI(entry)"
-      @save-row="(entry: any) => (entry as any)._isNew ? saveNewEntry(entry) : saveEntryChanges(entry)"
-      @duplicate="(entry: any) => duplicateEntry(entry)"
-      @delete="(entry: any) => deleteEntry(entry)"
-      @cancel="(entry: any) => cancelEdit(entry)"
       @make-new-lexeme="(entry: any) => makeEntryNewLexeme(entry)"
       @join-lexeme="(entry: any) => openMergeModalForEntry(entry)"
       @toggle-morpheme-refs="(entry: any) => toggleMorphemeRefsExpand(entry)"
@@ -332,7 +325,7 @@
       @toggle-select-all="toggleSelectAll"
       @clear-selection="clearSelection"
       @batch-delete="batchDeleteSelected"
-      @jump-to-page="(page: number) => { currentPage = page }"
+      @jump-to-page="changePage"
       @table-keydown="(event: KeyboardEvent) => handleTableKeydown(event)"
       @ai-definition="(entry: any) => generateAIDefinitionFromDesktopCell(entry)"
       @ai-theme="(entry: any, rowIndex: number, colIndex: number) => { focusedCell = { rowIndex, colIndex }; generateAICategorization(entry) }"
@@ -405,8 +398,6 @@
       :status-options="statusOptionsForTable"
       :can-change-status="isReviewerOrAdmin"
       :can-edit-external-etymons="canEditExternalEtymons"
-      :can-edit-entry="canEditEntry"
-      :is-entry-saving="isEntrySaving"
       :filter-dialect="filters.dialect"
       :filter-status="filters.status"
       :filter-theme="filters.theme"
@@ -437,21 +428,16 @@
       :jyutdict-visible="jyutdictVisible"
       :get-cell-overlay-meta="(e: any, f: string) => ruleOverlays.getCellOverlayMeta(e, f)"
       @search="(q: string) => { searchQuery = q; handleSearch() }"
-      @add-new="addNewRow"
       @save-all="saveAllChanges"
       @row-click="handleMobileRowClick"
       @update:entry="onMobileEntryUpdate"
-      @update:currentPage="(p: number) => { currentPage = p }"
+      @update:currentPage="changePage"
       @update:viewMode="(v: string) => setViewMode(v)"
       @update:filterDialect="(v: string) => { filterDialect = v }"
       @update:filterStatus="(v: string) => { filterStatus = v }"
       @update:filterTheme="(v: string) => { filterTheme = v }"
       @update:sortBy="setMobileSortBy"
       @update:sortOrder="setMobileSortOrder"
-      @save-entry="(entry: any) => (entry as any)._isNew ? saveNewEntry(entry) : saveEntryChanges(entry)"
-      @cancel-entry="(entry: any) => cancelEdit(entry)"
-      @duplicate-entry="(entry: any) => duplicateEntry(entry)"
-      @delete-entry="(entry: any) => deleteEntry(entry)"
       @apply-saved-view="(view: any) => applySavedView(view)"
       @toggle-group-expanded="(key: string) => toggleGroupExpanded(key)"
       @save-current-view="openSaveCurrentViewModal"
@@ -713,8 +699,8 @@ import { useEntryMorphemeRefs } from '~/composables/useEntryMorphemeRefs'
 import { useEntriesTableEdit } from '~/composables/useEntriesTableEdit'
 import { useEntriesAISuggestions } from '~/composables/useEntriesAISuggestions'
 import { useEntriesRowHints } from '~/composables/useEntriesRowHints'
+import { entriesWorkbenchKey } from '~/composables/useEntriesWorkbenchContext'
 import { useEntriesWorkbenchMutations } from '~/composables/useEntriesWorkbenchMutations'
-import { isImeComposing } from '~/utils/entriesHelpers'
 import { isFaanJyutEntry } from '~shared/faanjyut'
 import { saveEntriesToLocalStorage, removeEntryFromLocalStorage } from '~/composables/useEntriesLocalStorage'
 import type { Entry } from '~/types'
@@ -734,7 +720,6 @@ import { useEntriesSavedViews, type SavedViewRecord, type SavedViewVisibility } 
 import {
   ENTRIES_SHARED_VIEW_QUERY_PARAM,
   ENTRIES_SHARED_VIEW_VERSION,
-  decodeEntriesSharedView,
   summarizeEntriesSharedView,
   type EntriesSharedViewState
 } from '~/utils/entriesSharedView'
@@ -815,7 +800,7 @@ watch(includeFaanjyut, () => {
   invalidateCache()
   if (hasActiveAdvancedFilters.value) void fetchAllEntries()
   else void fetchEntries()
-})
+}, { flush: 'sync' })
 
 // Handle URL parameters - will be processed in onMounted before fetchEntries
 const route = useRoute()
@@ -1043,25 +1028,6 @@ const visibleRuleOverlayEntries = computed(() => tableRows.value
   .filter((row): row is Extract<TableRow, { type: 'entry' }> => row.type === 'entry')
   .map(row => row.entry))
 
-function getEntryAtTableRow(rowIndex: number): Entry | null {
-  const row = tableRows.value[rowIndex]
-  return row?.type === 'entry' ? row.entry : null
-}
-
-function findNextEntryTableRow(startIndex: number, direction: -1 | 1): number {
-  let nextIndex = startIndex
-  while (nextIndex + direction >= 0 && nextIndex + direction < tableRows.value.length) {
-    nextIndex += direction
-    // 泛粵詞條整行只讀（§9）：方向鍵導航跳過
-    const row = tableRows.value[nextIndex]
-    if (row?.type === 'entry' && !isFaanJyutEntry(row.entry)) return nextIndex
-  }
-  return startIndex
-}
-
-function findFirstEntryTableRow(): number {
-  return tableRows.value.findIndex(row => row.type === 'entry' && !isFaanJyutEntry(row.entry))
-}
 const ruleOverlays = useEntriesRuleOverlays({
   visibleEntries: visibleRuleOverlayEntries,
   buildRowContext: advancedFilters.buildRowContext
@@ -1082,7 +1048,6 @@ function updateRuleOverlayDraft(nextDraft: EntriesRuleDraft) {
 
 const savedViews = useEntriesSavedViews()
 const selectedViewId = ref<string | null>(null)
-const lastAppliedSharedView = ref<string | null>(null)
 const saveViewModalOpen = ref(false)
 const saveViewModalId = ref<string | undefined>(undefined)
 const saveViewModalName = ref('')
@@ -1099,27 +1064,10 @@ const manageViewsModalOpen = ref(false)
 const manageViewsError = ref('')
 const manageViewDeleting = ref(false)
 
-type SharedViewBannerState =
-  | { kind: 'named'; viewName: string; creatorName: string; state: EntriesSharedViewState }
-  | { kind: 'anonymous'; state: EntriesSharedViewState }
-  | { kind: 'not-found'; state?: undefined }
-
-const sharedViewBanner = ref<SharedViewBannerState | null>(null)
-const sharedViewErrorReason = ref('')
-
-const mobileSharedViewBanner = computed(() => {
-  if (!sharedViewBanner.value) return null
-  if (sharedViewBanner.value.kind === 'named') {
-    return {
-      kind: 'named' as const,
-      viewName: sharedViewBanner.value.viewName,
-      creatorName: sharedViewBanner.value.creatorName
-    }
-  }
-  if (sharedViewBanner.value.kind === 'anonymous') {
-    return { kind: 'anonymous' as const }
-  }
-  return { kind: 'not-found' as const, reason: sharedViewErrorReason.value }
+const { sharedViewBanner, sharedViewErrorReason, mobileSharedViewBanner, applySharedViewQuery, clearSharedViewQuery } = useEntriesSharedViewsController({
+  selectedViewId,
+  getViewById: savedViews.getViewById,
+  restoreSharedViewState: state => restoreSharedViewState(state, false)
 })
 
 const currentSharedViewState = computed<EntriesSharedViewState>(() => ({
@@ -1139,7 +1087,7 @@ watch(
   { deep: true }
 )
 
-function restoreSharedViewState(state: EntriesSharedViewState) {
+function restoreSharedViewState(state: EntriesSharedViewState, refresh = true) {
   const prevSuppress = suppressAutoFetch.value
   suppressAutoFetch.value = true
   try {
@@ -1149,7 +1097,7 @@ function restoreSharedViewState(state: EntriesSharedViewState) {
   } finally {
     suppressAutoFetch.value = prevSuppress
   }
-  if (!isInitializing.value && !suppressAutoFetch.value) {
+  if (refresh && !isInitializing.value && !suppressAutoFetch.value) {
     currentPage.value = 1
     if (hasActiveAdvancedFilters.value) void fetchAllEntries()
     else void fetchEntries()
@@ -1279,62 +1227,6 @@ function saveSharedViewBannerAsOwn() {
   saveViewModalState.value = sharedViewBanner.value.state
   saveViewError.value = null
   saveViewModalOpen.value = true
-}
-
-async function applySharedViewQuery(): Promise<boolean> {
-  const sharedViewParam = route.query[ENTRIES_SHARED_VIEW_QUERY_PARAM]
-  if (typeof sharedViewParam !== 'string') {
-    sharedViewErrorReason.value = ''
-    sharedViewBanner.value = null
-    lastAppliedSharedView.value = null
-    return false
-  }
-  if (lastAppliedSharedView.value === sharedViewParam) return false
-
-  if (sharedViewParam.startsWith('eyJ')) {
-    const result = decodeEntriesSharedView(sharedViewParam)
-    if (!result.ok) {
-      sharedViewErrorReason.value = result.reason || '分享連結格式無效或已損壞'
-      sharedViewBanner.value = { kind: 'not-found' }
-      lastAppliedSharedView.value = sharedViewParam
-      return false
-    }
-    sharedViewErrorReason.value = ''
-    restoreSharedViewState(result.data)
-    sharedViewBanner.value = { kind: 'anonymous', state: result.data }
-    selectedViewId.value = null
-    lastAppliedSharedView.value = sharedViewParam
-    return true
-  }
-
-  try {
-    const view = await savedViews.getViewById(sharedViewParam)
-    sharedViewErrorReason.value = ''
-    restoreSharedViewState(view.state)
-    selectedViewId.value = view.id
-    sharedViewBanner.value = {
-      kind: 'named',
-      viewName: view.name,
-      creatorName: view.creatorName || '未知用戶',
-      state: view.state
-    }
-    lastAppliedSharedView.value = sharedViewParam
-    return true
-  } catch {
-    sharedViewErrorReason.value = '視圖可能已被刪除或設為私人'
-    sharedViewBanner.value = { kind: 'not-found' }
-    lastAppliedSharedView.value = sharedViewParam
-    return false
-  }
-}
-
-function clearSharedViewQuery() {
-  const query = { ...route.query }
-  delete query[ENTRIES_SHARED_VIEW_QUERY_PARAM]
-  sharedViewErrorReason.value = ''
-  sharedViewBanner.value = null
-  lastAppliedSharedView.value = null
-  navigateTo({ path: route.path, query }, { replace: true })
 }
 
 /** 當前頁用於多選等可見列操作的條目列表（跟隨進階篩選）。 */
@@ -1884,57 +1776,6 @@ watch(editValue, (nextVal, prevVal) => {
   }
 })
 
-function handleKeydown(event: KeyboardEvent, entry: Entry, field: string) {
-  // 輸入法組字期間不攔截任何導航／確認按鍵（Enter/Tab/Escape）
-  if (isImeComposing(event)) return
-
-  const col = editableColumns.value.find(c => c.key === field)
-  if (!col) return
-
-  switch (event.key) {
-    case 'Enter':
-      // Shift+Enter = 單元格內換行（文本/粵拼/釋義/分類 textarea）；Enter = 保存並退出編輯
-      if (event.shiftKey) {
-        if (col.type === 'text' || col.type === 'phonetic') return
-        event.preventDefault()
-        break
-      }
-      event.preventDefault()
-      saveCellEdit({ focusWrapper: true })
-      break
-    case 'Tab': {
-      event.preventDefault()
-      if (aiSuggestion.value) {
-        acceptAISuggestion()
-      }
-      const entryId = getEntryIdString(entry)
-      const jyutSuggestion = jyutdictSuggested.value.get(entryId)
-      if (jyutSuggestion && getJyutdictVisible(entryId)) {
-        acceptJyutdict(entry, jyutSuggestion)
-      }
-      if (field === 'theme' && themeAISuggestions.value.get(entryId)) {
-        acceptThemeAI(entry)
-      }
-      if (field === 'register' && registerAISuggestions.value.get(entryId)) {
-        acceptRegisterAI(entry)
-      }
-      saveCellEdit({ focusWrapper: false })
-      const opened = moveToNextCell(entry, field, event.shiftKey ? -1 : 1)
-      if (!opened) {
-        nextTick(() => tableWrapperRef.value?.focus())
-      }
-      break
-    }
-    case 'Escape':
-      event.preventDefault()
-      if (dismissTopHintForEntry(entry, editableColumns.value.findIndex(c => c.key === field))) {
-        return
-      }
-      cancelCellEdit()
-      break
-  }
-}
-
 function handleBlur(entry: Entry, field: string) {
   clearBlurTimer()
   const entryId = entry?.id ?? (entry as any)?._tempId
@@ -2032,158 +1873,12 @@ function cancelCellEdit() {
   })
 }
 
-/** 保存當前格並跳到下一格（Tab 方向）。返回是否成功打開下一格。 */
-function moveToNextCell(entry: Entry, currentField: string, direction: number): boolean {
-  const currentRowIndex = tableRows.value.findIndex(r => r.type === 'entry' && getEntryKey(r.entry) === getEntryKey(entry))
-  const currentColIndex = editableColumns.value.findIndex(c => c.key === currentField)
-  let nextRow = currentRowIndex
-  let nextCol = currentColIndex + direction
-
-  if (nextCol < 0) {
-    nextCol = editableColumns.value.length - 1
-    nextRow--
-  } else if (nextCol >= editableColumns.value.length) {
-    nextCol = 0
-    nextRow++
-  }
-  const rows = tableRows.value
-  if (nextRow < 0 || nextRow >= rows.length) return false
-  // 跳過聚合視圖下的組標題行與泛粵只讀行（§9），只停在可編輯的 entry 行
-  let row = rows[nextRow]
-  while (nextRow >= 0 && nextRow < rows.length) {
-    const candidate = rows[nextRow]
-    if (candidate?.type === 'entry' && !isFaanJyutEntry(candidate.entry)) break
-    nextRow += direction
-  }
-  if (nextRow < 0 || nextRow >= rows.length) return false
-  row = rows[nextRow]
-  const nextEntry = row?.type === 'entry' ? row.entry : null
-  const nextColDef = editableColumns.value[nextCol]
-  if (!nextEntry || !nextColDef) return false
-  handleCellClick(nextEntry, nextColDef.key, new MouseEvent('click'), nextRow, nextCol, true)
-  return true
-}
-
-function handleTableKeydown(event: KeyboardEvent) {
-  if (isImeComposing(event)) return
-  // 若焦點在可編輯元素內（如展開區的 input/textarea），不攔截按鍵，讓用戶正常輸入
-  // Phase 04: also guard when focus is inside toolbar, panels, popovers, alerts, color picker, or fallback URL controls
-  const target = event.target as Node
-  if (
-    target &&
-    (target instanceof HTMLInputElement ||
-      target instanceof HTMLTextAreaElement ||
-      target instanceof HTMLSelectElement ||
-      target instanceof HTMLButtonElement ||
-      (target instanceof HTMLElement && target.isContentEditable) ||
-      (target instanceof HTMLElement && (
-        target.closest('#entries-advanced-filter-panel') ||
-        target.closest('#entries-rule-overlay-panel') ||
-        target.closest('[role="alert"]') ||
-        target.closest('.popover-content') ||
-        target.closest('[data-testid="color-picker"]')
-      )))
-  ) {
-    return
-  }
-  if (editingCell.value) return
-  const rows = tableRows.value.length
-  const cols = editableColumns.value.length
-  if (rows === 0 || cols === 0) return
-
-  // 尚無焦點格時，用方向鍵/Enter/Tab 從第一個 entry 行開始
-  if (!focusedCell.value) {
-    if (event.key === 'Enter' || event.key.startsWith('Arrow') || event.key === 'Tab') {
-      const firstEntryRow = findFirstEntryTableRow()
-      if (firstEntryRow < 0) return
-      focusedCell.value = { rowIndex: firstEntryRow, colIndex: 0 }
-    } else {
-      return
-    }
-  }
-
-  const { rowIndex, colIndex } = focusedCell.value
-  const currentEntry = getEntryAtTableRow(rowIndex)
-  const currentEntryKey = currentEntry ? getEntryIdString(currentEntry) : ''
-  let nextRow = rowIndex
-  let nextCol = colIndex
-
-  switch (event.key) {
-    case 'ArrowUp':
-      event.preventDefault()
-      nextRow = findNextEntryTableRow(rowIndex, -1)
-      break
-    case 'ArrowDown':
-      event.preventDefault()
-      nextRow = findNextEntryTableRow(rowIndex, 1)
-      break
-    case 'ArrowLeft':
-      event.preventDefault()
-      nextCol = Math.max(0, colIndex - 1)
-      break
-    case 'ArrowRight':
-      event.preventDefault()
-      nextCol = Math.min(cols - 1, colIndex + 1)
-      break
-    case 'Tab':
-      event.preventDefault()
-      // 若當前在分類或語域列且有待採納的 AI 建議，Tab 先採納再移動（與釋義列一致）
-      if (colIndex === themeColIndex.value && currentEntry && themeAISuggestions.value.get(currentEntryKey)) {
-        acceptThemeAI(currentEntry)
-      }
-      if (colIndex === registerColIndex.value && currentEntry && registerAISuggestions.value.get(currentEntryKey)) {
-        acceptRegisterAI(currentEntry)
-      }
-      if (event.shiftKey) {
-        nextCol = colIndex - 1
-        if (nextCol < 0) {
-          nextCol = cols - 1
-          nextRow = findNextEntryTableRow(rowIndex, -1)
-        }
-      } else {
-        nextCol = colIndex + 1
-        if (nextCol >= cols) {
-          nextCol = 0
-          nextRow = findNextEntryTableRow(rowIndex, 1)
-        }
-      }
-      const tabEntry = getEntryAtTableRow(nextRow)
-      const tabColDef = editableColumns.value[nextCol]
-      if (tabEntry && tabColDef) {
-        handleCellClick(tabEntry, tabColDef.key, event, nextRow, nextCol, true)
-      }
-      return
-    case 'Escape':
-      // 有多個提示時：Esc 逐個由上到下忽略（不要一次全關）
-      if (currentEntry && dismissTopHintForEntry(currentEntry, colIndex)) {
-        event.preventDefault()
-        return
-      }
-      return
-    case 'Enter':
-      event.preventDefault()
-      const entry = getEntryAtTableRow(rowIndex)
-      const colDef = editableColumns.value[colIndex]
-      if (entry && colDef) {
-        handleCellClick(entry, colDef.key, event, rowIndex, colIndex, true)
-      }
-      return
-    default:
-      // Notion: 直接輸入字符激活當前選中格進入編輯，並把該字符填入
-      if (focusedCell.value && event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-        const typableEntry = getEntryAtTableRow(focusedCell.value.rowIndex)
-        const typableCol = editableColumns.value[focusedCell.value.colIndex]
-        if (typableEntry && typableCol) {
-          event.preventDefault()
-          handleCellClick(typableEntry, typableCol.key, event, focusedCell.value.rowIndex, focusedCell.value.colIndex, true)
-          editValue.value = String(editValue.value || '') + event.key
-        }
-      }
-      return
-  }
-
-  focusedCell.value = { rowIndex: nextRow, colIndex: nextCol }
-}
+const { handleKeydown, handleTableKeydown } = useEntriesKeyboardNavigation({
+  tableRows, editableColumns, focusedCell, editingCell, editValue, tableWrapperRef,
+  aiSuggestion, jyutdictSuggested, themeAISuggestions, registerAISuggestions, themeColIndex,
+  registerColIndex, saveCellEdit, cancelCellEdit, acceptAISuggestion, getJyutdictVisible,
+  acceptJyutdict, acceptThemeAI, acceptRegisterAI, dismissTopHintForEntry, handleCellClick
+})
 
 // Entry CRUD, lexeme operations, and mobile batch actions
 const {
@@ -2269,6 +1964,32 @@ const {
   }
 })
 
+provide(entriesWorkbenchKey, {
+  columns: editableColumns,
+  add: addNewRow,
+  save: entry => entry._isNew ? saveNewEntry(entry) : saveEntryChanges(entry),
+  cancel: cancelEdit,
+  duplicate: duplicateEntry,
+  remove: deleteEntry,
+  canEdit: canEditEntry,
+  isSaving: isEntrySaving
+})
+
+useEntriesCreateNavigation(async () => {
+  if (loading.value) {
+    await new Promise<void>((resolve) => {
+      const stop = watch(loading, (value) => {
+        if (!value) {
+          stop()
+          resolve()
+        }
+      })
+    })
+  }
+  if (isMobile.value) mobileWorkbenchRef.value?.handleAddNew()
+  else addNewRow()
+}, computed(() => !isInitializing.value))
+
 /** 手機端詞條更新後觸發重複檢查、Jyutjyu 參考與 Jyutdict 建議（模擬桌面 handleBlur 行為） */
 function onMobileEntryUpdate(entry: Entry) {
   persistDirtyDrafts()
@@ -2312,11 +2033,11 @@ function applyUrlParams(): boolean {
   return changed
 }
 
-// Watch for page changes
-watch(currentPage, () => {
-  if (isInitializing.value || suppressAutoFetch.value || isAllFetched.value) return
-  fetchEntries()
-})
+function changePage(page: number) {
+  if (page === currentPage.value) return
+  currentPage.value = page
+  if (!isAllFetched.value) fetchEntries()
+}
 
 // Watch for filter changes (sidebar or page dropdowns) - reset to page 1 and fetch
 watch([() => filters.dialect, () => filters.status, () => filters.theme, () => filters.createdBy], () => {
@@ -2324,25 +2045,29 @@ watch([() => filters.dialect, () => filters.status, () => filters.theme, () => f
   currentPage.value = 1
   if (hasActiveAdvancedFilters.value) fetchAllEntries()
   else fetchEntries()
-})
+}, { flush: 'sync' })
 
 watch(hasActiveAdvancedFilters, (active) => {
   if (isInitializing.value || suppressAutoFetch.value) return
   currentPage.value = 1
   if (active) fetchAllEntries()
   else fetchEntries()
-})
+}, { flush: 'sync' })
 
 // Watch for route.query changes (handles navigation from homepage with search/filter params)
 watch(
   () => route.query,
-  () => {
-    if (isInitializing.value) return
-    void applySharedViewQuery()
+  async (query) => {
+    if (isInitializing.value || route.name !== 'entries-index') return
+    const appliedSharedView = await applySharedViewQuery()
+    if (query !== route.query || route.name !== 'entries-index') return
+    suppressAutoFetch.value = true
     const changed = applyUrlParams()
-    if (changed) {
+    suppressAutoFetch.value = false
+    if (appliedSharedView || changed) {
       currentPage.value = 1
-      fetchEntries()
+      if (hasActiveAdvancedFilters.value) fetchAllEntries()
+      else fetchEntries()
     }
   },
   { deep: true }

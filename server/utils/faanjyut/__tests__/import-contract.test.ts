@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest'
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { validateExportPackage, FINDING_CODES } from '../import-contract'
 import {
@@ -23,6 +24,19 @@ function codes(findings: Array<{ code: string }>): string[] {
 }
 
 describe('faanjyut/import-contract', () => {
+  it('將校驗過的資料流式暫存供寫入', async () => {
+    const dir = buildFixtureDir()
+    const staging = mkdtempSync(join(tmpdir(), 'faanjyut-stage-test-'))
+    try {
+      const result = await validateExportPackage(dir, 'local', staging)
+      expect(result.blockers).toEqual([])
+      const records = readFileSync(join(staging, 'lexemes.ndjson'), 'utf8').trim().split('\n').map((line) => JSON.parse(line))
+      expect(records.map((record) => record.id)).toEqual([LEXEME_1, LEXEME_2])
+    } finally {
+      rmSync(staging, { recursive: true, force: true })
+    }
+  })
+
   it('合法 fixture → 零 blocker 零 warning，計數正確', async () => {
     const dir = buildFixtureDir()
     const result = await run(dir)

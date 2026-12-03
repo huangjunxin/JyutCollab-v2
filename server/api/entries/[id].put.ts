@@ -5,7 +5,7 @@ import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation
 import { connectDB } from '../../utils/db'
 import { AISuggestion } from '../../utils/AISuggestion'
 import { Lexeme } from '../../utils/Lexeme'
-import { deleteImage } from '../../utils/cloudinary'
+import { collectSenseImages, protectSenseImages, queueUnusedSenseImages } from '../../utils/sense-images'
 import { createNotificationSafely, getEntryNotificationRecipients } from '../../utils/Notification'
 import { assertNotFaanJyutEntry, assertNotFaanJyutLexeme, isFaanJyutEntry } from '../../utils/faanjyut/intercept'
 import { ENTRY_VERSION_CONFLICT_MESSAGE, entryVersion, isEntryVersionConflict } from '../../utils/entry-version'
@@ -24,11 +24,6 @@ function formatMongoDuplicateMessage(error: any) {
   }
 
   return '已有相同資料，請檢查詞條內容或重新整理頁面後再試。'
-}
-
-function collectSenseImages(senses: Array<{ images?: string[] }> | undefined): string[] {
-  if (!Array.isArray(senses)) return []
-  return senses.flatMap(s => (Array.isArray(s.images) ? s.images.filter(Boolean) : []))
 }
 
 /**
@@ -344,7 +339,6 @@ export default defineEventHandler(async (event) => {
         assertNotFaanJyutLexeme(await Lexeme.findOne({ id: data.lexemeId }).select('meta.sourceBook').lean())
         existingEntry.lexemeId = data.lexemeId
         changedFields.push('lexemeId')
-        await Lexeme.updateOne({ id: data.lexemeId }, { $setOnInsert: { id: data.lexemeId } }, { upsert: true })
       }
     }
 
@@ -363,10 +357,10 @@ export default defineEventHandler(async (event) => {
           })
         }
         if (statusActuallyChanged) {
-          if (data.status === 'approved' && userRole !== 'admin' && existingEntry.createdBy === userId) {
+          if (userRole !== 'admin' && existingEntry.createdBy === userId) {
             throw createError({
               statusCode: 403,
-              message: '審核員不可審批自己建立的詞條'
+              message: '審核員不可審核自己建立的詞條'
             })
           }
           if (data.status === 'rejected' && !data.reviewNotes?.trim()) {
@@ -409,7 +403,18 @@ export default defineEventHandler(async (event) => {
     }
 
     existingEntry.updatedBy = userId
+    if (changedFields.includes('senses')) {
+      const afterImages = collectSenseImages(existingEntry.senses)
+      await protectSenseImages(afterImages.filter(id => !beforeImages.has(id)))
+      const keptImages = new Set(afterImages)
+      await queueUnusedSenseImages([...beforeImages].filter(id => !keptImages.has(id)))
+    }
     await existingEntry.save()
+
+    if (changedFields.includes('lexemeId')) {
+      const id = existingEntry.lexemeId
+      await Lexeme.updateOne({ id }, { $setOnInsert: { id } }, { upsert: true })
+    }
 
     if (changedFields.length > 0) {
       await EditHistory.create({
@@ -420,22 +425,6 @@ export default defineEventHandler(async (event) => {
         changedFields,
         action: 'update'
       })
-    }
-
-    // 清理已被替換/移除且無其他詞條引用的孤兒配圖
-    if (changedFields.includes('senses') && beforeImages.size > 0) {
-      const afterImages = new Set(collectSenseImages(existingEntry.senses))
-      const removedImages = [...beforeImages].filter(pid => !afterImages.has(pid))
-      if (removedImages.length > 0) {
-        void (async () => {
-          for (const publicId of removedImages) {
-            const stillReferenced = await Entry.exists({ 'senses.images': publicId })
-            if (!stillReferenced) {
-              await deleteImage(publicId)
-            }
-          }
-        })().catch(err => console.error('[Entry Update] Orphan image cleanup failed:', err))
-      }
     }
 
     if (changedFields.includes('status') && (data.status === 'approved' || data.status === 'rejected') && canReviewThisEntry) {

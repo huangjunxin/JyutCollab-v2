@@ -80,6 +80,7 @@ export interface WriteImportOptions {
   bulkSize?: number
   /** 已在同一流程完成 validateExportPackage 校驗時可跳過重複 Zod 解析 */
   skipRevalidation?: boolean
+  stagedDir?: string
   onProgress?: (collection: string, written: number) => void
 }
 
@@ -209,7 +210,7 @@ export async function runWriteImport(
     for (const { collection, ndjsonFile } of WRITE_ORDER) {
       const batchIdPath = COLLECTION_BATCH_ID_PATH[collection]!
       counts[collection] = 0
-      await streamNdjsonChunks(join(inputDir, ndjsonFile), ndjsonFile, bulkSize, skipRevalidation, async (docs) => {
+      await streamNdjsonChunks(join(options.stagedDir ?? inputDir, ndjsonFile), ndjsonFile, bulkSize, skipRevalidation, async (docs) => {
         const now = new Date()
         for (const doc of docs) {
           doc.createdAt = now

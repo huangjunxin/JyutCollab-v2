@@ -1,5 +1,7 @@
 import type { AgentAuditEventItem } from '../types/agent'
 
+let auditRequest = 0
+
 export function useAgentAudit() {
   const events = useState<AgentAuditEventItem[]>('agent-audit-events', () => [])
   const loading = useState('agent-audit-loading', () => false)
@@ -8,19 +10,25 @@ export function useAgentAudit() {
   const scope = useState<'current' | 'all'>('agent-audit-scope', () => 'current')
 
   async function fetchEvents(conversationId?: string | null) {
+    const request = ++auditRequest
     loading.value = true
     error.value = null
+    const cid = conversationId === undefined ? filterConversationId.value : conversationId
+    if (scope.value === 'current' && !cid) {
+      events.value = []
+      loading.value = false
+      return
+    }
     try {
       const params: Record<string, string> = { limit: '50' }
-      const cid = conversationId === undefined ? filterConversationId.value : conversationId
       if (cid) params.conversationId = cid
       const query = new URLSearchParams(params).toString()
       const response = await $fetch<{ events: AgentAuditEventItem[] }>(`/api/agent/audit-events?${query}`)
-      events.value = response.events
+      if (request === auditRequest) events.value = response.events
     } catch (err: any) {
-      error.value = err?.data?.message || err?.message || '無法載入審計記錄。'
+      if (request === auditRequest) error.value = err?.data?.message || err?.message || '無法載入審計記錄。'
     } finally {
-      loading.value = false
+      if (request === auditRequest) loading.value = false
     }
   }
 
@@ -33,6 +41,7 @@ export function useAgentAudit() {
   }
 
   function reset() {
+    auditRequest += 1
     events.value = []
     loading.value = false
     error.value = null

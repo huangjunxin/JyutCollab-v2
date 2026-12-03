@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import type { Types } from 'mongoose'
+import { loadEntryCreators } from '../../utils/entry-creators'
 import { getActiveAuthUserById, getReviewableDialects } from '../../utils/auth'
 import { optionalBooleanQuery } from '../../utils/validation'
 
@@ -125,7 +127,7 @@ export default defineEventHandler(async (event) => {
     if (themeIdL3) filter['theme.level3Id'] = themeIdL3
 
     const creator = createdBy || contributorId
-    if (creator) filter.createdBy = creator
+    if (creator && viewer) filter.createdBy = creator
 
     if (register) filter['meta.register'] = register
 
@@ -158,9 +160,12 @@ export default defineEventHandler(async (event) => {
     if (!effectiveFetchAll && perPage !== undefined && perPage > PAGE_MAX_LIMIT) {
       throw createError({ statusCode: 400, message: '每頁不能超過 100 條詞條' })
     }
-    const effectiveLimit = perPage ?? (effectiveFetchAll ? ALL_MAX_LIMIT : 20)
+    const effectiveLimit = groupBy
+      ? Math.min(perPage ?? 20, PAGE_MAX_LIMIT)
+      : perPage ?? (effectiveFetchAll ? ALL_MAX_LIMIT : 20)
     const skip = (page - 1) * effectiveLimit
 
+    const creators = new Map<string, string>()
     const transformEntry = (entry: any) => {
       const canSeeInternal = isGlobalReviewerOrAdmin
         || (viewer != null && entry.createdBy === viewer.id)
@@ -191,6 +196,7 @@ export default defineEventHandler(async (event) => {
         phoneticNotation: entry.phonetic?.jyutping?.join?.('; '),
         notationSystem: 'jyutping' as const,
         status: entry.status,
+        createdByDisplay: creators.get(entry.createdBy),
         ...(canSeeInternal
           ? {
               createdBy: entry.createdBy,
@@ -210,9 +216,6 @@ export default defineEventHandler(async (event) => {
     }
 
     if (groupBy === 'headword' || groupBy === 'lexeme') {
-      const sortStage = Object.keys(sort).length
-        ? { $sort: sort }
-        : { $sort: groupBy === 'headword' ? { 'headword.display': 1 as const } : { createdAt: -1 as const } }
       const groupKey = groupBy === 'headword'
         ? { $ifNull: ['$headword.normalized', '$headword.display'] }
         : {
@@ -222,50 +225,47 @@ export default defineEventHandler(async (event) => {
             ]
           }
 
-      // 分步查詢：先計算分組總數與本頁分組的 _id 列表，再回表撈取完整詞條，避免 $facet 內 $push $$ROOT 突破 16MB BSON 上限
-      const [countRes, pageGroupRows] = await Promise.all([
-        Entry.aggregate([
-          { $match: finalFilter },
-          { $group: { _id: groupKey } },
-          { $count: 'count' }
-        ]),
-        Entry.aggregate([
-          { $match: finalFilter },
-          sortStage,
-          {
-            $group: {
-              _id: groupKey,
-              headwordDisplay: { $first: '$headword.display' },
-              entryIds: { $push: '$_id' }
-            }
-          },
+      const grouped = [{ $match: finalFilter }, { $group: { _id: groupKey } }]
+      const [counts, pageGroups] = await Promise.all([
+        Entry.aggregate<{ count: number }>([...grouped, { $count: 'count' }]).allowDiskUse(true).option({ maxTimeMS: 5000 }),
+        Entry.aggregate<{ _id: string | null }>([
+          ...grouped,
           { $sort: { _id: sortOrder === 'asc' ? 1 : -1 } },
           { $skip: skip },
-          { $limit: effectiveLimit },
-          {
-            $project: {
-              headwordDisplay: 1,
-              entryIds: { $slice: ['$entryIds', MAX_ENTRIES_PER_GROUP] }
-            }
-          }
-        ])
+          { $limit: effectiveLimit }
+        ]).allowDiskUse(true).option({ maxTimeMS: 5000 })
       ])
 
-      const total = countRes[0]?.count ?? 0
-      const pageEntryIds = pageGroupRows.flatMap((g: any) => g.entryIds ?? [])
+      const keys = pageGroups.map(group => group._id)
+      const members = keys.length > 0 ? await Entry.aggregate<{ _id: string | null; entryIds: Types.ObjectId[] }>([
+        { $match: { $and: [finalFilter, { $expr: { $in: [groupKey, { $literal: keys }] } }] } },
+        {
+          $group: {
+            _id: groupKey,
+            entryIds: { $topN: { n: MAX_ENTRIES_PER_GROUP, sortBy: sort, output: '$_id' } }
+          }
+        }
+      ]).option({ maxTimeMS: 5000 }) : []
+      const memberIds = new Map(members.map(group => [group._id, group.entryIds]))
+      const pageEntryIds = members.flatMap(group => group.entryIds)
       const hydrated = pageEntryIds.length > 0
-        ? await Entry.find({ _id: { $in: pageEntryIds } }).lean()
+        ? await Entry.find({ $and: [finalFilter, { _id: { $in: pageEntryIds } }] }).maxTimeMS(5000).lean()
         : []
-      const byId = new Map<string, any>(hydrated.map((doc: any) => [doc._id.toString(), doc]))
+      for (const [id, display] of await loadEntryCreators(hydrated.map(doc => doc.createdBy))) creators.set(id, display)
+      const byId = new Map(hydrated.map(doc => [doc._id.toString(), doc]))
+      const groups = pageGroups.map(({ _id }) => {
+        const entries = (memberIds.get(_id) ?? []).flatMap((id) => {
+          const entry = byId.get(id.toString())
+          return entry ? [transformEntry(entry)] : []
+        })
 
-      const groups = pageGroupRows.map((g: any) => ({
-        headwordNormalized: g._id,
-        headwordDisplay: g.headwordDisplay ?? (groupBy === 'headword' ? g._id : '—'),
-        entries: (g.entryIds ?? [])
-          .map((oid: any) => byId.get(oid.toString()))
-          .filter(Boolean)
-          .map((e: any) => transformEntry(e))
-      }))
+        return {
+          headwordNormalized: _id,
+          headwordDisplay: entries[0]?.headword?.display ?? (groupBy === 'headword' ? _id : '—'),
+          entries
+        }
+      })
+      const total = counts[0]?.count ?? 0
 
       return {
         data: groups,
@@ -278,10 +278,11 @@ export default defineEventHandler(async (event) => {
     }
 
     const [entries, total] = await Promise.all([
-      Entry.find(finalFilter).sort(sort).skip(skip).limit(effectiveLimit).lean(),
-      Entry.countDocuments(finalFilter)
+      Entry.find(finalFilter).sort(sort).skip(skip).limit(effectiveLimit).maxTimeMS(5000).lean(),
+      Entry.countDocuments(finalFilter).maxTimeMS(5000)
     ])
-    const data = entries.map((entry: any) => transformEntry(entry))
+    for (const [id, display] of await loadEntryCreators(entries.map(entry => entry.createdBy))) creators.set(id, display)
+    const data = entries.map(transformEntry)
 
     return {
       data,

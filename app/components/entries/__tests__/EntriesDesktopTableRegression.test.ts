@@ -8,6 +8,7 @@ const themeExpandSource = readFileSync(resolve(process.cwd(), 'app/components/en
 const tableColumnsSource = readFileSync(resolve(process.cwd(), 'app/composables/useEntriesTableColumns.ts'), 'utf8')
 const tableEditSource = readFileSync(resolve(process.cwd(), 'app/composables/useEntriesTableEdit.ts'), 'utf8')
 const aiSuggestionsSource = readFileSync(resolve(process.cwd(), 'app/composables/useEntriesAISuggestions.ts'), 'utf8')
+const keyboardSource = readFileSync(resolve(process.cwd(), 'app/composables/useEntriesKeyboardNavigation.ts'), 'utf8')
 const breakpointSource = readFileSync(resolve(process.cwd(), 'app/composables/useMobileBreakpoint.ts'), 'utf8')
 
 describe('Entries desktop table regression guards', () => {
@@ -18,8 +19,9 @@ describe('Entries desktop table regression guards', () => {
   })
 
   it('returns focus to the desktop table after Enter saves an edited cell', () => {
-    expect(pageSource).toContain("case 'Enter':")
-    expect(pageSource).toContain('saveCellEdit({ focusWrapper: true })')
+    expect(keyboardSource).toContain("case 'Enter':")
+    expect(keyboardSource).toContain('saveCellEdit({ focusWrapper: true })')
+    expect(pageSource).toContain('useEntriesKeyboardNavigation({')
   })
 
   it('normalizes theme IDs across desktop table display, save, and selector updates', () => {

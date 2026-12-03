@@ -30,23 +30,41 @@ export default defineEventHandler(async () => {
 
     const sevenDaysAgo = new Date(now - 7 * 24 * 60 * 60 * 1000)
 
-    const [approved, pending, rejected, contributors, activeContributors, recentContributions] = await Promise.all([
-      Entry.countDocuments({ status: 'approved' }),
-      Entry.countDocuments({ status: 'pending_review' }),
-      Entry.countDocuments({ status: 'rejected' }),
-      Entry.distinct('createdBy', { status: { $ne: 'draft' } }).then(userIds => userIds.filter(Boolean).length),
-      EditHistory.distinct('userId', { createdAt: { $gte: sevenDaysAgo } }).then(userIds => userIds.filter(Boolean).length),
-      EditHistory.countDocuments({ createdAt: { $gte: sevenDaysAgo } })
+    const [statusTotals, contributorTotals, recentTotals] = await Promise.all([
+      Entry.aggregate<{ _id: string; count: number }>([
+        { $match: { status: { $in: ['approved', 'pending_review', 'rejected'] } } },
+        { $group: { _id: '$status', count: { $sum: 1 } } }
+      ]),
+      Entry.aggregate<{ count: number }>([
+        { $match: { status: { $ne: 'draft' }, createdBy: { $nin: [null, ''] } } },
+        { $group: { _id: '$createdBy' } },
+        { $count: 'count' }
+      ]).allowDiskUse(true),
+      EditHistory.aggregate<{ activeContributors: number; recentContributions: number }>([
+        { $match: { createdAt: { $gte: sevenDaysAgo } } },
+        { $group: { _id: { $ifNull: ['$userId', ''] }, count: { $sum: 1 } } },
+        {
+          $group: {
+            _id: null,
+            activeContributors: { $sum: { $cond: [{ $ne: ['$_id', ''] }, 1, 0] } },
+            recentContributions: { $sum: '$count' }
+          }
+        }
+      ]).allowDiskUse(true)
     ])
 
+    const byStatus = new Map(statusTotals.map(row => [row._id, row.count]))
+    const approved = byStatus.get('approved') ?? 0
+    const pending = byStatus.get('pending_review') ?? 0
+    const rejected = byStatus.get('rejected') ?? 0
     const payload: PublicStatsPayload = {
       total: approved + pending + rejected,
       approved,
       pending,
       rejected,
-      contributors,
-      activeContributors,
-      recentContributions
+      contributors: contributorTotals[0]?.count ?? 0,
+      activeContributors: recentTotals[0]?.activeContributors ?? 0,
+      recentContributions: recentTotals[0]?.recentContributions ?? 0
     }
 
     statsCache = { data: payload, expiresAt: now + CACHE_TTL_MS }

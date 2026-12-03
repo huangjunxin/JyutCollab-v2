@@ -47,44 +47,39 @@ async function getGlobalDialectStats() {
 
   await connectDB()
 
-  const dialectStats = await Entry.aggregate([
+  const dialectStats = await Entry.aggregate<{ _id: string; entries: number; approved: number; contributors: number }>([
+    { $match: { sourceBook: { $ne: 'faanjyut' } } },
     {
       $group: {
-        _id: '$dialect.name',
-        total: { $sum: 1 },
-        approved: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } },
-        contributors: { $addToSet: '$createdBy' }
+        _id: { dialect: '$dialect.name', creator: { $ifNull: ['$createdBy', ''] } },
+        entries: { $sum: 1 },
+        approved: { $sum: { $cond: [{ $eq: ['$status', 'approved'] }, 1, 0] } }
+      }
+    },
+    {
+      $set: {
+        '_id.dialect': {
+          $switch: {
+            branches: [...DIALECT_NAME_TO_ID].map(([label, id]) => ({
+              case: { $eq: ['$_id.dialect', label] },
+              then: id
+            })),
+            default: { $cond: [{ $in: ['$_id.dialect', DIALECT_IDS] }, '$_id.dialect', 'other'] }
+          }
+        }
+      }
+    },
+    { $group: { _id: '$_id', entries: { $sum: '$entries' }, approved: { $sum: '$approved' } } },
+    {
+      $group: {
+        _id: '$_id.dialect',
+        entries: { $sum: '$entries' },
+        approved: { $sum: '$approved' },
+        contributors: { $sum: { $cond: [{ $ne: ['$_id.creator', ''] }, 1, 0] } }
       }
     }
-  ])
-
-  // 合併方言別名時以 Set 去重貢獻者，避免同一人重複計算
-  const rawMap = new Map<string, { entries: number; approved: number; contributorSet: Set<string> }>()
-
-  for (const stat of dialectStats) {
-    const dialectId = resolveDialectId(stat._id) || 'other'
-    let existing = rawMap.get(dialectId)
-    if (!existing) {
-      existing = { entries: 0, approved: 0, contributorSet: new Set<string>() }
-      rawMap.set(dialectId, existing)
-    }
-    existing.entries += stat.total
-    existing.approved += stat.approved
-    if (Array.isArray(stat.contributors)) {
-      for (const c of stat.contributors) {
-        if (c) existing.contributorSet.add(String(c))
-      }
-    }
-  }
-
-  const dialectMap = new Map<string, { entries: number; approved: number; contributors: number }>()
-  for (const [dialectId, agg] of rawMap) {
-    dialectMap.set(dialectId, {
-      entries: agg.entries,
-      approved: agg.approved,
-      contributors: agg.contributorSet.size
-    })
-  }
+  ]).allowDiskUse(true)
+  const dialectMap = new Map(dialectStats.map(({ _id, ...stat }) => [_id, stat]))
 
   const dialects: DialectCoverage[] = []
   for (const id of DIALECT_IDS) {

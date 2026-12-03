@@ -1,14 +1,10 @@
 import bcrypt from 'bcrypt'
-import type { AuthUser, RegisterData } from './types'
+import type { AuthUser, LoginData, RegisterData } from '../../shared/types/auth'
 import { User, type IUser } from './User'
 import { connectDB } from './db'
 
 const SALT_ROUNDS = 12
-
-export interface LoginData {
-  email: string
-  password: string
-}
+const LOGIN_PADDING_HASH = '$2b$12$2E7VABS8a9t0sLFooDcqNu9/lPPSaDfY3ysIrQ2uFSZuDWr3ts2k6'
 
 // Password utilities (bcrypt; named to avoid conflict with nuxt-auth-utils's hashPassword/verifyPassword)
 async function bcryptHash(password: string): Promise<string> {
@@ -25,21 +21,10 @@ export async function registerUser(data: RegisterData): Promise<{ user?: AuthUse
     await connectDB()
 
     const normalizedEmail = data.email.toLowerCase()
-    const existingUser = await User.findOne({
-      $or: [{ email: normalizedEmail }, { username: data.username }]
-    }).select('_id').lean()
-
-    if (existingUser) {
-      return { error: '郵箱或用戶名已被使用，請直接登錄或更換資料' }
-    }
-
     const passwordHash = await bcryptHash(data.password)
 
     // 根據用戶選擇的方言自動分配貢獻者權限（去重）
-    const rawDialects = data.dialects && data.dialects.length > 0
-      ? data.dialects
-      : (data.dialect ? [data.dialect] : [])
-    const dialects = [...new Set(rawDialects)]
+    const dialects = [...new Set(data.dialects)]
     const dialectPermissions = dialects.map(name => ({
       dialectName: name,
       role: 'contributor' as const
@@ -66,7 +51,7 @@ export async function registerUser(data: RegisterData): Promise<{ user?: AuthUse
     }
   } catch (err: any) {
     if (err?.code === 11000) {
-      return { error: '郵箱或用戶名已被使用，請直接登錄或更換資料' }
+      return { error: '註冊失敗，請確認資料後重試' }
     }
     console.error('Registration error:', err)
     return { error: '註冊失敗，請稍後重試' }
@@ -82,12 +67,8 @@ export async function loginUser(data: LoginData): Promise<{ user?: AuthUser; err
       email: data.email.toLowerCase()
     })
 
-    if (!user || !user.passwordHash) {
-      return { error: '郵箱或密碼錯誤' }
-    }
-
-    const isValid = await bcryptVerify(data.password, user.passwordHash)
-    if (!isValid) {
+    const isValid = await bcryptVerify(data.password, user?.passwordHash || LOGIN_PADDING_HASH)
+    if (!user?.passwordHash || !isValid) {
       return { error: '郵箱或密碼錯誤' }
     }
 

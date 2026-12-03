@@ -1,3 +1,4 @@
+import { isIP } from 'node:net'
 import { getHeader, getRequestIP, type H3Event } from 'h3'
 import { z, type ZodError } from 'zod'
 
@@ -64,39 +65,18 @@ export function isSafeHttpUrl(raw: string): boolean {
   }
 }
 
-function isTrustedProxyPeer(ip: string | undefined): boolean {
-  if (!ip) return true // Unix domain socket
-  const normalized = ip.startsWith('::ffff:') ? ip.slice(7) : ip
-  if (normalized === '127.0.0.1' || normalized === '::1') return true
-  if (normalized.startsWith('10.') || normalized.startsWith('192.168.')) return true
-  if (/^172\.(1[6-9]|2\d|3[0-1])\./.test(normalized)) return true
-  return false
-}
-
-/**
- * 在反向代理（Cloudflare / Nginx / Docker 內網）下安全取得客戶端真實 IP：
- * - 僅當設定 TRUSTED_PROXY 或直連 peer 屬於本機/內網反代時，才信任代理標頭。
- */
 export function getClientIp(event: H3Event): string {
-  const socketIp = getRequestIP(event) || event.node?.req?.socket?.remoteAddress
-  const trustedProxyEnv = (process.env.NUXT_TRUSTED_PROXY || process.env.TRUSTED_PROXY || '').toLowerCase()
-  const trustProxy = trustedProxyEnv === 'true'
-    || trustedProxyEnv === '1'
-    || trustedProxyEnv === 'cloudflare'
-    || (trustedProxyEnv !== 'false' && trustedProxyEnv !== '0' && isTrustedProxyPeer(socketIp))
+  const socketIp = getRequestIP(event) || event.node.req.socket?.remoteAddress
+  const proxy = (process.env.NUXT_TRUSTED_PROXY || process.env.TRUSTED_PROXY || '').toLowerCase()
+  if (proxy === 'cloudflare') {
+    const clientIp = getHeader(event, 'cf-connecting-ip')?.trim()
+    if (clientIp && isIP(clientIp)) return clientIp
+  }
 
-  if (trustProxy) {
-    const cfIp = getHeader(event, 'cf-connecting-ip')?.trim()
-    if (cfIp) return cfIp
-
-    const xff = getHeader(event, 'x-forwarded-for')
-    if (xff) {
-      const first = xff.split(',')[0]?.trim()
-      if (first) return first
-    }
-
-    const realIp = getHeader(event, 'x-real-ip')?.trim()
-    if (realIp) return realIp
+  const hops = proxy === 'true' ? 1 : Number(proxy)
+  if (Number.isSafeInteger(hops) && hops > 0) {
+    const clientIp = getHeader(event, 'x-forwarded-for')?.split(',').at(-hops)?.trim()
+    if (clientIp && isIP(clientIp)) return clientIp
   }
 
   return socketIp || 'unknown'

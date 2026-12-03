@@ -70,7 +70,10 @@
       >
         <EntriesEntryDetailCard :display-entry="entryToDisplay(entry)">
           <template #actions>
-            <div class="flex gap-2 flex-shrink-0">
+            <div
+              v-if="entry.status === 'pending_review' && (user?.role === 'admin' || entry.createdBy !== user?.id)"
+              class="flex gap-2 flex-shrink-0"
+            >
               <UButton
                 color="success"
                 size="md"
@@ -384,7 +387,7 @@ watch([agentActions, () => route.path], () => {
   applyPendingAgentActions()
 }, { deep: true, immediate: true })
 
-let hasMountedOnce = false
+let wasDeactivated = false
 const lastUserId = ref(user.value?.id)
 
 watch(() => user.value?.id, (newId, oldId) => {
@@ -398,7 +401,6 @@ watch(() => user.value?.id, (newId, oldId) => {
 })
 
 onMounted(() => {
-  hasMountedOnce = true
   lastUserId.value = user.value?.id
   fetchContributors()
 })
@@ -406,7 +408,8 @@ onMounted(() => {
 onActivated(() => {
   setPageContext(agentPageContext.value)
   applyPendingAgentActions()
-  if (!hasMountedOnce) return
+  if (!wasDeactivated) return
+  wasDeactivated = false
   if (lastUserId.value !== user.value?.id) {
     lastUserId.value = user.value?.id
     resetStateForUser()
@@ -418,6 +421,7 @@ onActivated(() => {
 })
 
 onDeactivated(() => {
+  wasDeactivated = true
   if (pageContext.value?.route === '/review') {
     clearPageContext()
   }

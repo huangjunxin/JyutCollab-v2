@@ -1,5 +1,5 @@
 import mongoose from 'mongoose'
-import type { Region, EntryStatus, EntryType, Register, MorphemeRef } from './types'
+import type { Region, EntryStatus, EntryType, Register, MorphemeRef } from '../../shared/types/entries'
 
 // Interfaces
 export interface IExample {
@@ -256,6 +256,7 @@ EntrySchema.index({ createdBy: 1, status: 1 })
 EntrySchema.index({ reviewedBy: 1, reviewedAt: -1 })
 EntrySchema.index({ sourceBook: 1, status: 1, createdAt: -1 })
 EntrySchema.index({ 'morphemeRefs.targetEntryId': 1 })
+EntrySchema.index({ 'senses.images': 1 }, { sparse: true })
 EntrySchema.index({ 'theme.level1Id': 1, 'theme.level2Id': 1, 'theme.level3Id': 1 })
 EntrySchema.index({ 'dialect.name': 1 })
 EntrySchema.index({ entryType: 1 })

@@ -106,6 +106,8 @@ export default defineNuxtConfig({
 
   // Nitro configuration
   nitro: {
+    experimental: { tasks: true },
+    scheduledTasks: { '*/15 * * * *': ['sense-images:cleanup'] },
     routeRules: {
       '/**': {
         headers: {

@@ -905,7 +905,7 @@ watch(() => route.query.entryId, (val) => {
   syncEntryIdQuery(val)
 })
 
-let hasMountedOnce = false
+let wasDeactivated = false
 const lastUserId = ref(user.value?.id)
 
 watch(() => user.value?.id, (newId, oldId) => {
@@ -920,7 +920,6 @@ watch(() => user.value?.id, (newId, oldId) => {
 })
 
 onMounted(() => {
-  hasMountedOnce = true
   lastUserId.value = user.value?.id
   fetchContributors()
 })
@@ -928,7 +927,8 @@ onMounted(() => {
 onActivated(() => {
   setPageContext(agentPageContext.value)
   applyPendingAgentActions()
-  if (!hasMountedOnce) return
+  if (!wasDeactivated) return
+  wasDeactivated = false
   if (lastUserId.value !== user.value?.id) {
     lastUserId.value = user.value?.id
     resetStateForUser()
@@ -941,6 +941,7 @@ onActivated(() => {
 })
 
 onDeactivated(() => {
+  wasDeactivated = true
   if (pageContext.value?.route === '/histories') {
     clearPageContext()
   }

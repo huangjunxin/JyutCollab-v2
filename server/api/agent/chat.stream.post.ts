@@ -32,9 +32,6 @@ function toSafeStreamErrorMessage(error: any): string {
   if (statusCode === 401) return '請先登錄後再試。'
   if (statusCode === 403) return '你沒有權限執行此操作。'
   if (statusCode === 429) return '請求過於頻繁，請稍後再試。'
-  if (statusCode >= 400 && statusCode < 500 && typeof error?.message === 'string' && error.message.length <= 120) {
-    return error.message
-  }
   return 'AI 助手暫時無法回應，請稍後再試。'
 }
 
@@ -126,8 +123,11 @@ export default defineEventHandler(async (event) => {
 
       async function run() {
         try {
-          await withConversationLock(conversationId, async () => {
-            if (abortController.signal.aborted) return
+          send('STATUS_UPDATE', { label: '正在等待對話中其他請求完成' })
+          statusTimer = setInterval(() => send('STATUS_UPDATE', { label: '正在等待對話中其他請求完成' }), 3000)
+          await withConversationLock(conversationId, async (signal) => {
+            clearStatusTimer()
+            if (signal.aborted) return
 
             const history = await loadAgentHistory(conversationId, actor.id)
             const userMessage = await saveAgentMessage({
@@ -175,7 +175,7 @@ export default defineEventHandler(async (event) => {
               registry: createDefaultAgentToolRegistry(),
               history,
               pageContext: requestData.pageContext as Record<string, unknown> | undefined,
-              signal: abortController.signal,
+              signal,
               async onTextStart() {
                 clearStatusTimer()
                 if (!textStarted) {
@@ -236,7 +236,7 @@ export default defineEventHandler(async (event) => {
             })
 
             clearAllTimers()
-            if (abortController.signal.aborted) return
+            if (signal.aborted) return
 
             if (!pendingConfirmation && result.confirmation) {
               pendingConfirmation = result.confirmation
@@ -283,7 +283,7 @@ export default defineEventHandler(async (event) => {
               outputSummary: finalContent
             })
             send('DONE', { toolCallCount })
-          })
+          }, abortController.signal)
         } catch (error: any) {
           if (abortController.signal.aborted && !abortedByTimeout) {
             return

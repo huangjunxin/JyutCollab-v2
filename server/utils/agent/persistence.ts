@@ -1,4 +1,5 @@
 import { nanoid } from 'nanoid'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import mongoose from 'mongoose'
 import type { AgentChatMessage } from '../../../shared/agent'
 import { AgentAuditEvent, type AgentAuditEventType } from '../AgentAuditEvent'
@@ -32,25 +33,68 @@ export interface AgentAuditInput {
 }
 
 const DEFAULT_CONVERSATION_TITLE = '新對話'
-const conversationLocks = new Map<string, Promise<unknown>>()
+const CONVERSATION_LEASE_MS = 5 * 60_000
+const conversationLease = new AsyncLocalStorage<{ id: mongoose.Types.ObjectId, token: string }>()
 
-export async function withConversationLock<T>(conversationId: string, task: () => Promise<T>): Promise<T> {
-  const previous = conversationLocks.get(conversationId) || Promise.resolve()
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => {
-    release = resolve
+export async function withAgentLeaseTransaction<T>(task: (session: mongoose.ClientSession) => Promise<T>): Promise<T> {
+  return mongoose.connection.transaction(async session => {
+    const lease = conversationLease.getStore()
+    if (lease) {
+      const result = await AgentConversation.collection.updateOne(
+        { _id: lease.id, archivedAt: { $exists: false }, 'agentLease.token': lease.token, $expr: { $gt: ['$agentLease.expiresAt', '$$NOW'] } } as any,
+        { $set: { 'agentLease.fence': crypto.randomUUID() } } as any,
+        { session }
+      )
+      if (!result.matchedCount) throw new Error('Agent conversation lease lost')
+    }
+    return task(session)
   })
-  const tail = previous.then(() => gate, () => gate)
-  conversationLocks.set(conversationId, tail)
+}
+
+export async function withConversationLock<T>(conversationId: string, task: (signal: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<T> {
+  await connectDB()
+  const id = new mongoose.Types.ObjectId(conversationId)
+  const token = crypto.randomUUID()
+  const collection = AgentConversation.collection
+  const controller = new AbortController()
+  const runSignal = signal ? AbortSignal.any([signal, controller.signal]) : controller.signal
+  let acquired = false
+  let renewal: Promise<void> = Promise.resolve()
 
   try {
-    await previous.catch(() => undefined)
-    return await task()
-  } finally {
-    release()
-    if (conversationLocks.get(conversationId) === tail) {
-      conversationLocks.delete(conversationId)
+    while (!acquired) {
+      runSignal.throwIfAborted()
+      const result = await collection.updateOne(
+        { _id: id, archivedAt: { $exists: false }, $expr: { $lte: [{ $ifNull: ['$agentLease.expiresAt', new Date(0)] }, '$$NOW'] } } as any,
+        [{ $set: { agentLease: { token, expiresAt: { $add: ['$$NOW', CONVERSATION_LEASE_MS] } } } }]
+      )
+      acquired = result.matchedCount === 1
+      if (!acquired) {
+        const exists = await collection.findOne({ _id: id, archivedAt: { $exists: false } } as any, { projection: { _id: 1 } })
+        if (!exists) throw createError({ statusCode: 404, message: '對話不存在或已封存' })
+        await new Promise(resolve => setTimeout(resolve, 300))
+      }
     }
+    const timer = setInterval(() => {
+      renewal = renewal.then(async () => {
+        const result = await collection.updateOne(
+          { _id: id, archivedAt: { $exists: false }, 'agentLease.token': token, $expr: { $gt: ['$agentLease.expiresAt', '$$NOW'] } } as any,
+          [{ $set: { 'agentLease.expiresAt': { $add: ['$$NOW', CONVERSATION_LEASE_MS] } } }]
+        )
+        if (!result.matchedCount) throw new Error('Agent conversation lease lost')
+      }).catch(error => controller.abort(error))
+    }, 30_000)
+    try {
+      runSignal.throwIfAborted()
+      const result = await conversationLease.run({ id, token }, () => task(runSignal))
+      runSignal.throwIfAborted()
+      return result
+    } finally {
+      clearInterval(timer)
+      await renewal
+    }
+  } finally {
+    if (acquired) await collection.updateOne({ _id: id, 'agentLease.token': token } as any, { $unset: { agentLease: '' } } as any)
   }
 }
 
@@ -161,43 +205,45 @@ export async function saveAgentMessage(input: {
   metadata?: unknown
 }) {
   await connectDB()
-  const message = await AgentMessage.create({
-    conversationId: input.conversationId,
-    ownerId: input.ownerId,
-    requestId: input.requestId,
-    role: input.role,
-    content: input.content,
-    toolCall: redactAgentPayload(input.toolCall),
-    toolCalls: input.toolCalls?.length ? redactAgentPayload(input.toolCalls) as unknown[] : undefined,
-    confirmation: redactAgentPayload(input.confirmation),
-    localAction: redactAgentPayload(input.localAction),
-    localActions: input.localActions?.length ? redactAgentPayload(input.localActions) as unknown[] : undefined,
-    metadata: redactAgentPayload(input.metadata)
-  })
+  return withAgentLeaseTransaction(async session => {
+    const message = await new AgentMessage({
+      conversationId: input.conversationId,
+      ownerId: input.ownerId,
+      requestId: input.requestId,
+      role: input.role,
+      content: input.content,
+      toolCall: redactAgentPayload(input.toolCall),
+      toolCalls: input.toolCalls?.length ? redactAgentPayload(input.toolCalls) as unknown[] : undefined,
+      confirmation: redactAgentPayload(input.confirmation),
+      localAction: redactAgentPayload(input.localAction),
+      localActions: input.localActions?.length ? redactAgentPayload(input.localActions) as unknown[] : undefined,
+      metadata: redactAgentPayload(input.metadata)
+    }).save({ session })
 
-  await AgentConversation.updateOne(
-    { _id: input.conversationId, ownerId: input.ownerId },
-    {
-      $inc: { messageCount: 1 },
-      $set: {
-        lastMessageAt: message.createdAt,
-        lastSummary: input.content.slice(0, 160)
-      }
-    }
-  )
-
-  if (input.role === 'user') {
     await AgentConversation.updateOne(
+      { _id: input.conversationId, ownerId: input.ownerId },
       {
-        _id: input.conversationId,
-        ownerId: input.ownerId,
-        $or: [{ title: DEFAULT_CONVERSATION_TITLE }, { messageCount: { $lte: 1 } }]
-      },
-      { $set: { title: makeTitle(input.content) } }
+        $inc: { messageCount: 1 },
+        $set: {
+          lastMessageAt: message.createdAt,
+          lastSummary: input.content.slice(0, 160)
+        }
+      }, { session }
     )
-  }
 
-  return message
+    if (input.role === 'user') {
+      await AgentConversation.updateOne(
+        {
+          _id: input.conversationId,
+          ownerId: input.ownerId,
+          $or: [{ title: DEFAULT_CONVERSATION_TITLE }, { messageCount: { $lte: 1 } }]
+        },
+        { $set: { title: makeTitle(input.content) } }, { session }
+      )
+    }
+
+    return message
+  })
 }
 
 export async function updateAgentMessageConfirmationStatus(input: {

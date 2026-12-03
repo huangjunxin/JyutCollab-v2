@@ -1,4 +1,5 @@
 import { canReviewDialect, getActiveAuthUserById } from '../../utils/auth'
+import { loadEntryCreators } from '../../utils/entry-creators'
 import { getClientIp, isValidObjectId } from '../../utils/validation'
 
 const VIEW_DEDUP_TTL_MS = 5 * 60_000
@@ -70,26 +71,13 @@ export default defineEventHandler(async (event) => {
     const viewerKey = viewer?.id || getClientIp(event)
     const counted = shouldCountView(entry._id.toString(), viewerKey)
     if (counted) {
-      Entry.updateOne({ _id: entry._id }, { $inc: { viewCount: 1 } })
+      Entry.updateOne({ _id: entry._id }, { $inc: { viewCount: 1 } }, { timestamps: false })
         .exec()
         .catch(err => console.error('[Entry ViewCount] update failed:', err))
     }
     const currentViewCount = (entry.viewCount ?? 0) + (counted ? 1 : 0)
 
-    // 解析提交者顯示名稱（優先顯示名稱，其次用戶名）
-    let createdByDisplay: string | undefined
-    if (entry.createdBy) {
-      const creator = await User.findOne(
-        isValidObjectId(entry.createdBy) ? { _id: entry.createdBy } : { username: entry.createdBy }
-      )
-        .select('username displayName')
-        .lean()
-      if (creator) {
-        createdByDisplay = (creator as any).displayName || (creator as any).username
-      } else if (canSeeInternal) {
-        createdByDisplay = entry.createdBy
-      }
-    }
+    const creators = await loadEntryCreators([entry.createdBy])
 
     return {
       success: true,
@@ -126,9 +114,10 @@ export default defineEventHandler(async (event) => {
         phoneticNotation: entry.phonetic?.jyutping?.join('; '),
         notationSystem: 'jyutping' as const,
         status: entry.status,
-        createdBy: createdByDisplay,
+        createdByDisplay: creators.get(entry.createdBy),
         ...(canSeeInternal
           ? {
+              createdBy: entry.createdBy,
               contributorId: entry.createdBy,
               updatedBy: entry.updatedBy,
               reviewedBy: entry.reviewedBy,

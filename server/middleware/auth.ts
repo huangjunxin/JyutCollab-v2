@@ -1,3 +1,4 @@
+import type { AuthUser } from '../../shared/types/auth'
 import { getActiveAuthUserById } from '../utils/auth'
 
 const RESERVED_ENTRY_SUBPATHS = new Set([
@@ -77,13 +78,6 @@ export default defineEventHandler(async (event) => {
 // Extend event context types（session.user 與 toAuthUser 一致，含 dialectPermissions）
 declare module 'h3' {
   interface H3EventContext {
-    auth?: {
-      id: string
-      email: string
-      username: string
-      displayName?: string
-      role: 'contributor' | 'reviewer' | 'admin'
-      dialectPermissions?: Array<{ dialectName: string; role: 'contributor' | 'reviewer' }>
-    }
+    auth?: AuthUser
   }
 }

@@ -63,6 +63,10 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    if (user.role !== 'admin' && entry.createdBy === user.id) {
+      throw createError({ statusCode: 403, message: '審核員不可審核自己建立的詞條' })
+    }
+
     if (entry.status !== 'pending_review') {
       throw createError({
         statusCode: 400,

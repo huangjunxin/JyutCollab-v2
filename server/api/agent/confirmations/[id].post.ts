@@ -1,4 +1,6 @@
 import { z } from 'zod'
+import { AgentConfirmation } from '../../../utils/AgentConfirmation'
+import { connectDB } from '../../../utils/db'
 import {
   createAgentRequestId,
   ensureAgentConversation,
@@ -93,8 +95,13 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  if (parsed.data.conversationId) {
-    return withConversationLock(parsed.data.conversationId, () => runResolution(parsed.data.conversationId))
+  await connectDB()
+  const confirmation = await AgentConfirmation.findOne({ confirmationId, actorId: actor.id }).select('conversationId').lean()
+  const targetConversationId = confirmation?.conversationId || parsed.data.conversationId
+  if (targetConversationId) {
+    const conversation = await ensureAgentConversation({ actorId: actor.id, conversationId: targetConversationId })
+    const id = conversation._id.toString()
+    return withConversationLock(id, () => runResolution(id))
   }
   return runResolution(undefined)
 })

@@ -161,7 +161,7 @@ describe('CLI 集成（需真實 MongoDB；默認跳過）', () => {
     const write = runCli(seedScript, ['--input', input, '--mode', 'initial', '--environment', 'staging', '--confirm-write', 'faanjyut_integration', '--report-dir', reportDir], env, 900_000)
     expect(write.stderr).not.toContain('ReferenceError')
     expect(write.code).toBe(0)
-    const batchId = write.stdout.match(/batchId=(fjb_\w+)/)?.[1]
+    const batchId = write.stdout.match(/batchId=(fjb_[A-Za-z0-9_-]+)/)?.[1]
     expect(batchId, `stdout 無 batchId：\n${write.stdout}\n${write.stderr}`).toBeTruthy()
     const rollback = runCli(rollbackScript, ['--batch-id', batchId!, '--confirm-write', 'faanjyut_integration'], env, 900_000)
     expect(rollback.code).toBe(0)
@@ -177,7 +177,7 @@ describe('CLI 集成（需真實 MongoDB；默認跳過）', () => {
     const write = runCli(seedScript, ['--input', input, '--mode', 'final_cutover', '--environment', 'staging', '--confirm-write', 'faanjyut_integration', '--report-dir', reportDir], env, 900_000)
     expect(write.stderr).not.toContain('ReferenceError')
     expect(write.code).toBe(0)
-    const batchId = write.stdout.match(/batchId=(fjb_\w+)/)?.[1]
+    const batchId = write.stdout.match(/batchId=(fjb_[A-Za-z0-9_-]+)/)?.[1]
     expect(batchId, `stdout 無 batchId：\n${write.stdout}\n${write.stderr}`).toBeTruthy()
     const rollback = runCli(rollbackScript, ['--batch-id', batchId!, '--confirm-write', 'faanjyut_integration'], env, 900_000)
     expect(rollback.code).toBe(0)

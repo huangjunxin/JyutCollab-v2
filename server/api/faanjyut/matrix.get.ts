@@ -12,6 +12,7 @@ import {
   type MatrixSelectedColumn
 } from '../../utils/faanjyut/matrix'
 import { buildSearchRegex } from '../../utils/faanjyut/search'
+import { boundedDistinctIds } from '../../utils/faanjyut/distinct-search'
 
 /**
  * 審計 M25：cellFilter 的 DB 層選擇器（與 pivotMatrix 的內存 filter 同語義，後者保留作兜底）。
@@ -21,20 +22,8 @@ import { buildSearchRegex } from '../../utils/faanjyut/search'
  */
 const MAX_DISTINCT_RESULTS = 20000
 
-async function aggregateDistinctIds(
-  model: { aggregate: (pipeline: any[]) => Promise<Array<{ _id: unknown }>> },
-  match: Record<string, unknown>,
-  field: string
-): Promise<string[]> {
-  const rows = await model.aggregate([
-    { $match: match },
-    { $group: { _id: `$${field}` } },
-    { $limit: MAX_DISTINCT_RESULTS }
-  ])
-  return rows
-    .map((row) => row._id)
-    .filter((id): id is string => typeof id === 'string' && id.length > 0)
-}
+const aggregateDistinctIds = (model: Parameters<typeof boundedDistinctIds>[0], match: Record<string, unknown>, field: string) =>
+  boundedDistinctIds(model, match, field, MAX_DISTINCT_RESULTS)
 
 export async function cellFilterLexemeSelector(
   cellFilter: MatrixCellStateName,

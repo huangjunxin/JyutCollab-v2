@@ -53,9 +53,6 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: msg })
   }
 
-  // 確保 Lexeme 記錄存在（即使暫時不使用，也能保證 lexemeId 有對應實體）
-  await Lexeme.updateOne({ id: lexemeId }, { $setOnInsert: { id: lexemeId } }, { upsert: true })
-
   const d = parsedBody.data
   const createdBy = event.context.auth.id
 
@@ -72,6 +69,8 @@ export default defineEventHandler(async (event) => {
     note: d.note ? convertToHongKongTraditional(d.note.trim()) : undefined,
     createdBy
   })
+
+  await Lexeme.updateOne({ id: lexemeId }, { $setOnInsert: { id: lexemeId } }, { upsert: true })
 
   return {
     success: true,

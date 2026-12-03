@@ -1,24 +1,17 @@
 import { z } from 'zod'
 import { THEME_ID_MAP } from '../../themeMapping'
 import { normalizeDialectName } from './readOnlyJyutCollab'
+import { ADVANCED_FILTER_FIELDS } from '../../../../shared/entriesTableConstants'
+import { ADVANCED_REGEX_MAX_PATTERN_LENGTH } from '../../../../shared/entriesAdvancedFilter'
 import type { AgentToolDefinition } from '../core/contracts'
 
-const MAX_REGEX_PATTERN_LENGTH = 200
+const MAX_REGEX_PATTERN_LENGTH = ADVANCED_REGEX_MAX_PATTERN_LENGTH
 
 const PlanAdvancedFilterInput = z.object({
   userGoal: z.string().trim().min(1).max(500)
 })
 
-const ALLOWED_FILTER_FIELDS = [
-  'headword',
-  'dialect',
-  'phonetic',
-  'entryType',
-  'theme',
-  'definition',
-  'register',
-  'status'
-] as const
+const ALLOWED_FILTER_FIELDS = ADVANCED_FILTER_FIELDS
 
 const FilterRow = z.object({
   field: z.enum(ALLOWED_FILTER_FIELDS),
@@ -26,7 +19,6 @@ const FilterRow = z.object({
   flags: z.string().regex(/^[imu]*$/).optional()
 })
 
-// Aligned strictly with app/utils/entriesTableConstants.ts ADVANCED_FILTER_FIELDS
 const FILTERABLE_FIELDS: Record<(typeof ALLOWED_FILTER_FIELDS)[number], string> = {
   headword: '詞頭（顯示文字）',
   dialect: '方言（中文顯示名）',

@@ -12,7 +12,7 @@ import { createNotificationSafely, getEntryNotificationRecipients } from '../../
 import { convertToHongKongTraditional } from '../../textConversion'
 import { User } from '../../User'
 import type { AgentActor, AgentChannel, ConfirmationRequest, ConfirmationTarget, ToolRisk } from '../core/contracts'
-import { recordAgentAuditEvent, updateAgentMessageConfirmationStatus } from '../persistence'
+import { recordAgentAuditEvent, updateAgentMessageConfirmationStatus, withAgentLeaseTransaction } from '../persistence'
 import { buildConfirmationRequest, confirmationMatches, isConfirmationExpired } from '../policies/confirmation'
 
 export const DraftPayloadSchema = z.object({
@@ -89,36 +89,38 @@ export async function createPendingConfirmation(input: CreatePendingConfirmation
     ttlMs: input.ttlMs
   })
 
-  await AgentConfirmation.create({
-    confirmationId: request.id,
-    conversationId: input.conversationId,
-    requestId: input.requestId,
-    actorId: input.actorId,
-    channel: input.channel,
-    action: input.action,
-    risk: input.risk,
-    target: input.target,
-    requiredEcho: input.requiredEcho,
-    summary: input.summary,
-    consequences: input.consequences,
-    payload: input.payload,
-    status: 'pending',
-    expiresAt: new Date(request.expiresAt)
-  })
+  await withAgentLeaseTransaction(async session => {
+    await new AgentConfirmation({
+      confirmationId: request.id,
+      conversationId: input.conversationId,
+      requestId: input.requestId,
+      actorId: input.actorId,
+      channel: input.channel,
+      action: input.action,
+      risk: input.risk,
+      target: input.target,
+      requiredEcho: input.requiredEcho,
+      summary: input.summary,
+      consequences: input.consequences,
+      payload: input.payload,
+      status: 'pending',
+      expiresAt: new Date(request.expiresAt)
+    }).save({ session })
 
-  await recordAgentAuditEvent({
-    conversationId: input.conversationId,
-    requestId: input.requestId,
-    actorId: input.actorId,
-    eventType: 'confirmation_requested',
-    risk: request.risk,
-    input: {
-      id: request.id,
-      action: request.action,
-      target: request.target,
-      summary: request.summary
-    },
-    metadata: { action: request.action }
+    await recordAgentAuditEvent({
+      conversationId: input.conversationId,
+      requestId: input.requestId,
+      actorId: input.actorId,
+      eventType: 'confirmation_requested',
+      risk: request.risk,
+      input: {
+        id: request.id,
+        action: request.action,
+        target: request.target,
+        summary: request.summary
+      },
+      metadata: { action: request.action }
+    }, session)
   })
 
   return request
@@ -270,8 +272,8 @@ async function executeReviewEntry(entryId: string, actor: AgentActor, session: C
   }
 
   // 雙人複核控制：非管理員審核員不可審批本人建立的詞條（與 SEC-28 保持一致）
-  if (approved && freshUser.role !== 'admin' && entry.createdBy === actor.id) {
-    throw createError({ statusCode: 403, message: '審核員不可審批自己建立的詞條' })
+  if (freshUser.role !== 'admin' && entry.createdBy === actor.id) {
+    throw createError({ statusCode: 403, message: '審核員不可審核自己建立的詞條' })
   }
 
   if (entry.status !== 'pending_review') {
@@ -356,6 +358,9 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
   }
 
   const targetConversationId = pending.conversationId || input.conversationId
+  if (pending.conversationId && input.conversationId && pending.conversationId !== input.conversationId) {
+    throw createError({ statusCode: 400, message: '確認請求與對話不符' })
+  }
 
   // Enforce actor ownership on BOTH confirm and cancel branches before mutating state
   if (pending.actorId !== input.actor.id) {
@@ -389,17 +394,21 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
   if (pending.status !== 'pending') return storedResolution(pending)
 
   if (isConfirmationExpired(pending.expiresAt)) {
-    const expired = await AgentConfirmation.updateOne(
-      pendingFilter,
-      { $set: { status: 'expired', resolvedAt: new Date() } }
-    )
-    if (!expired.matchedCount) return readResolution()
-    await updateAgentMessageConfirmationStatus({
-      conversationId: targetConversationId,
-      ownerId: input.actor.id,
-      confirmationId: input.confirmationId,
-      status: 'expired'
+    const expired = await withAgentLeaseTransaction(async session => {
+      const result = await AgentConfirmation.updateOne(
+        pendingFilter,
+        { $set: { status: 'expired', resolvedAt: new Date() } }, { session }
+      )
+      if (!result.matchedCount) return result
+      await updateAgentMessageConfirmationStatus({
+        conversationId: targetConversationId,
+        ownerId: input.actor.id,
+        confirmationId: input.confirmationId,
+        status: 'expired'
+      }, session)
+      return result
     })
+    if (!expired.matchedCount) return readResolution()
     await recordAgentAuditEvent({
       conversationId: targetConversationId,
       requestId: input.requestId,
@@ -416,18 +425,22 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
   }
 
   if (!input.confirmed) {
-    const cancelled = await AgentConfirmation.findOneAndUpdate(
-      pendingFilter,
-      { $set: { status: 'rejected', resolvedAt: new Date(), resolutionMessage: '已取消操作。' } },
-      { returnDocument: 'after' }
-    ).lean()
-    if (!cancelled) return readResolution()
-    await updateAgentMessageConfirmationStatus({
-      conversationId: targetConversationId,
-      ownerId: input.actor.id,
-      confirmationId: input.confirmationId,
-      status: 'rejected'
+    const cancelled = await withAgentLeaseTransaction(async session => {
+      const result = await AgentConfirmation.findOneAndUpdate(
+        pendingFilter,
+        { $set: { status: 'rejected', resolvedAt: new Date(), resolutionMessage: '已取消操作。' } },
+        { returnDocument: 'after', session }
+      ).lean()
+      if (!result) return result
+      await updateAgentMessageConfirmationStatus({
+        conversationId: targetConversationId,
+        ownerId: input.actor.id,
+        confirmationId: input.confirmationId,
+        status: 'rejected'
+      }, session)
+      return result
     })
+    if (!cancelled) return readResolution()
     await recordAgentAuditEvent({
       conversationId: targetConversationId,
       requestId: input.requestId,
@@ -494,7 +507,7 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
 
   let outcome: ConfirmationOutcome | null
   try {
-    outcome = await mongoose.connection.transaction(async (session) => {
+    outcome = await withAgentLeaseTransaction(async (session) => {
       const claimed = await AgentConfirmation.updateOne(
         pendingFilter,
         { $set: { status: 'processing' } },
@@ -537,21 +550,26 @@ export async function resolveConfirmationAction(input: ResolveConfirmationInput)
       return execution
     })
   } catch (err: any) {
+    if (err?.message === 'Agent conversation lease lost') throw err
     const safeErrorMessage = (err?.statusCode && err.statusCode < 500 && typeof err.message === 'string')
       ? err.message
       : '執行確認操作時發生錯誤，請稍後重試。'
 
-    const failed = await AgentConfirmation.updateOne(
-      pendingFilter,
-      { $set: { status: 'failed', resolvedAt: new Date(), resolutionMessage: safeErrorMessage } }
-    )
-    if (!failed.matchedCount) return readResolution()
-    await updateAgentMessageConfirmationStatus({
-      conversationId: targetConversationId,
-      ownerId: input.actor.id,
-      confirmationId: input.confirmationId,
-      status: 'failed'
+    const failed = await withAgentLeaseTransaction(async session => {
+      const result = await AgentConfirmation.updateOne(
+        pendingFilter,
+        { $set: { status: 'failed', resolvedAt: new Date(), resolutionMessage: safeErrorMessage } }, { session }
+      )
+      if (!result.matchedCount) return result
+      await updateAgentMessageConfirmationStatus({
+        conversationId: targetConversationId,
+        ownerId: input.actor.id,
+        confirmationId: input.confirmationId,
+        status: 'failed'
+      }, session)
+      return result
     })
+    if (!failed.matchedCount) return readResolution()
     await recordAgentAuditEvent({
       conversationId: targetConversationId,
       requestId: input.requestId,

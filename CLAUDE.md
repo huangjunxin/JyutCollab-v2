@@ -58,7 +58,7 @@ NUXT_SESSION_PASSWORD=your-session-password-at-least-32-chars-long
 
 # OpenRouter API Key and model (for AI features)
 OPENROUTER_API_KEY=sk-or-your-api-key
-OPENROUTER_MODEL=deepseek-v4-flash
+OPENROUTER_MODEL=deepseek/deepseek-chat-v3-0324
 
 # Cloudinary (sense images)
 NUXT_CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -78,7 +78,7 @@ NUXT_PUBLIC_SITE_NAME=JyutCollab v2
 - **UI**: @nuxt/ui (Tailwind CSS + Radix Vue components)
 - **Database**: MongoDB with Mongoose ODM
 - **Auth**: nuxt-auth-utils with HttpOnly cookie sessions
-- **AI**: OpenRouter API (`deepseek-v4-flash` by default, configurable via `OPENROUTER_MODEL`)
+- **AI**: OpenRouter API (`deepseek/deepseek-chat-v3-0324` by default, configurable via `OPENROUTER_MODEL`)
 - **State**: Pinia stores
 - **Validation**: Zod schemas
 - **Image**: Cloudinary for upload and optimization
@@ -213,7 +213,7 @@ The server APIs for review (`/api/reviews`) and histories (`/api/histories`) als
 
 ### AI Integration (`server/utils/ai.ts`)
 
-Uses OpenRouter with `deepseek-v4-flash` by default:
+Uses OpenRouter with `deepseek/deepseek-chat-v3-0324` by default:
 - **Categorization** (temp 0.2): Returns themeId (60-498), confidence, explanation
 - **Definitions** (temp 0.4): Returns definition, usageNotes, formalityLevel, frequency
 - **Examples** (temp 0.6): Returns 3 examples with sentence, explanation, scenario

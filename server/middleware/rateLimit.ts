@@ -1,4 +1,5 @@
 import { setResponseHeader, type H3Event } from 'h3'
+import { consumeRateLimit } from '../utils/rate-limit-store'
 import { getClientIp } from '../utils/validation'
 
 interface RateLimitConfig {
@@ -7,58 +8,15 @@ interface RateLimitConfig {
   keyPrefix: string
 }
 
-interface RateEntry {
-  count: number
-  resetAt: number
-}
-
-const MAX_STORE_SIZE = 10_000
-const store = new Map<string, RateEntry>()
-
-function cleanup() {
-  const now = Date.now()
-  for (const [key, entry] of store) {
-    if (now >= entry.resetAt) store.delete(key)
-  }
-}
-
-function checkRateLimit(key: string, config: RateLimitConfig): { allowed: boolean; retryAfterSec: number } {
-  const now = Date.now()
-  const entry = store.get(key)
-
-  if (!entry || now >= entry.resetAt) {
-    if (!entry && store.size >= MAX_STORE_SIZE) {
-      cleanup()
-      while (store.size >= MAX_STORE_SIZE) {
-        const oldestKey = store.keys().next().value
-        if (oldestKey === undefined) break
-        store.delete(oldestKey)
-      }
-    }
-    store.set(key, { count: 1, resetAt: now + config.windowMs })
-    return { allowed: true, retryAfterSec: 0 }
-  }
-
-  if (entry.count >= config.maxRequests) {
-    return {
-      allowed: false,
-      retryAfterSec: Math.max(1, Math.ceil((entry.resetAt - now) / 1000))
-    }
-  }
-
-  entry.count++
-  return { allowed: true, retryAfterSec: 0 }
-}
-
-setInterval(cleanup, 60_000).unref()
-
 interface RateRule {
   match: (pathname: string, method: string) => boolean
   config: RateLimitConfig
   keyFn: (event: H3Event) => string
 }
 
-const userOrIpKey = (event: H3Event) => `${getClientIp(event)}:${event.context?.auth?.id ?? 'anon'}`
+const userOrIpKey = (event: H3Event) => event.context.auth?.id
+  ? 'user:' + event.context.auth.id
+  : 'ip:' + getClientIp(event)
 const ipKey = (event: H3Event) => getClientIp(event)
 
 const RULES: RateRule[] = [
@@ -114,14 +72,14 @@ const RULES: RateRule[] = [
   }
 ]
 
-export default defineEventHandler((event) => {
+export default defineEventHandler(async (event) => {
   const pathname = getRequestURL(event).pathname
   const method = event.method
   const rule = RULES.find(r => r.match(pathname, method))
   if (!rule) return
 
   const key = `${rule.config.keyPrefix}:${rule.keyFn(event)}`
-  const result = checkRateLimit(key, rule.config)
+  const result = await consumeRateLimit(key, rule.config.windowMs, rule.config.maxRequests)
 
   if (!result.allowed) {
     setResponseHeader(event, 'Retry-After', result.retryAfterSec)

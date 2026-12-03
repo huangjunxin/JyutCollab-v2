@@ -79,7 +79,8 @@ export default defineEventHandler(async (event) => {
   const conversationId = conversation._id.toString()
   const requestId = createAgentRequestId()
 
-  return withConversationLock(conversationId, async () => {
+  return withConversationLock(conversationId, async (signal) => {
+    const history = confirmation ? undefined : await loadAgentHistory(conversationId, actor.id)
     const persistResponse = async (messages: ReturnType<typeof buildMessage>[], extra: Record<string, unknown> = {}) => {
       await saveAgentMessages({ conversationId, ownerId: actor.id, requestId, messages: messages as any })
       return { conversationId, messages, ...extra }
@@ -122,7 +123,6 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    const history = await loadAgentHistory(conversationId, actor.id)
     const agentResult = await runAgent({
       message: userMessage.trim(),
       route: parsed.data.route,
@@ -130,6 +130,7 @@ export default defineEventHandler(async (event) => {
       channel: 'web',
       conversationId,
       requestId,
+      signal,
       history,
       pageContext: parsed.data.pageContext as Record<string, unknown> | undefined,
       registry: createDefaultAgentToolRegistry()

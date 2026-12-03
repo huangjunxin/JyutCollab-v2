@@ -31,7 +31,7 @@ export interface DisplayEntry {
   senses: DisplaySense[]
   usage?: string
   notes?: string
-  createdBy?: string
+  createdByDisplay?: string
   createdAt?: string
 }
 
@@ -67,12 +67,12 @@ export function entryToDisplay(e: Entry): DisplayEntry {
       e.meta?.category ||
       [e.theme?.level1, e.theme?.level2, e.theme?.level3].filter(Boolean).join(' → ') ||
       '',
-    sourceBook: (e as any).sourceBook,
-    lexemeId: (e as any).lexemeId,
+    sourceBook: e.sourceBook,
+    lexemeId: e.lexemeId,
     senses,
     usage: e.meta?.usage || e.usageNotes,
     notes: e.meta?.notes,
-    createdBy: e.createdBy,
+    createdByDisplay: e.createdByDisplay,
     createdAt: e.createdAt
   }
 }

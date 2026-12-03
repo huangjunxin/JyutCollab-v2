@@ -10,6 +10,7 @@ import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { workspaceColumns } from '../../utils/faanjyut/workspace'
 import { buildSearchRegex } from '../../utils/faanjyut/search'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
+import { boundedDistinctIds } from '../../utils/faanjyut/distinct-search'
 
 const MAX_SEARCH_LEXEMES = 20000
 const FILLED_COUNTS_TTL_MS = 60_000
@@ -54,20 +55,8 @@ function compileSafeRegex(pattern: string, isRegex: boolean): RegExp {
   }
 }
 
-async function boundedDistinct(
-  model: { aggregate: (pipeline: any[]) => Promise<Array<{ _id: unknown }>> },
-  match: Record<string, unknown>,
-  field: string,
-): Promise<string[]> {
-  const rows = await model.aggregate([
-    { $match: match },
-    { $group: { _id: `$${field}` } },
-    { $limit: MAX_SEARCH_LEXEMES },
-  ])
-  return rows
-    .map((r) => r._id)
-    .filter((id): id is string => typeof id === 'string' && id.length > 0)
-}
+const boundedDistinct = (model: Parameters<typeof boundedDistinctIds>[0], match: Record<string, unknown>, field: string) =>
+  boundedDistinctIds(model, match, field, MAX_SEARCH_LEXEMES)
 
 async function searchIdsWithRegex(regex: RegExp): Promise<string[]> {
   const [lexemeIds, entryLexemeIds, cellLexemeIds] = await Promise.all([

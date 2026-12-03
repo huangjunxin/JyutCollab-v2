@@ -378,11 +378,10 @@ export function useAgentChat() {
         }
         lastEventAt = Date.now()
         buffer += decoder.decode(value, { stream: true })
-        buffer = buffer.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-        const chunks = buffer.split('\n\n')
+        const chunks = buffer.split(/\r\n\r\n|\r\n\n|\n\r\n|\n\n|\r\r/)
         buffer = chunks.pop() || ''
         for (const chunk of chunks) {
-          if (chunk.trim()) applyStreamEvent(chunk, assistantMessageId, runId)
+          if (chunk.trim()) applyStreamEvent(chunk.replace(/\r\n|\r/g, '\n'), assistantMessageId, runId)
         }
       }
 

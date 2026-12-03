@@ -337,10 +337,8 @@ async function findExistingIds(db: DryRunDb, collection: string, ids: string[]):
   return hits
 }
 
-function chunked<T>(items: T[], size: number): T[][] {
-  const result: T[][] = []
+function* chunked<T>(items: T[], size: number): Generator<T[]> {
   for (let i = 0; i < items.length; i += size) {
-    result.push(items.slice(i, i + size))
+    yield items.slice(i, i + size)
   }
-  return result
 }

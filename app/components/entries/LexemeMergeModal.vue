@@ -94,6 +94,13 @@
               </p>
             </div>
           </div>
+          <UPagination
+            v-if="total > perPage"
+            v-model:page="page"
+            :total="total"
+            :items-per-page="perPage"
+            size="sm"
+          />
         </div>
 
         <template #footer>
@@ -149,6 +156,9 @@ const errorMessage = ref('')
 const availableGroups = ref<LexemeGroup[]>([])
 const selectedLexemeId = ref<string | null>(null)
 const searchQuery = ref('')
+const perPage = 100
+const page = ref(1)
+const total = ref(0)
 let activeRequestId = 0
 let searchTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -159,8 +169,8 @@ async function fetchAvailableGroups() {
   errorMessage.value = ''
   try {
     const queryParams: Record<string, string | number> = {
-      page: 1,
-      perPage: 100,
+      page: page.value,
+      perPage,
       groupBy: 'lexeme'
     }
     const q = searchQuery.value.trim()
@@ -169,6 +179,7 @@ async function fetchAvailableGroups() {
       query: queryParams
     })
     if (reqId !== activeRequestId) return
+    total.value = response.total
     if (response.grouped && Array.isArray(response.data)) {
       availableGroups.value = response.data
         .filter((g: any) => {
@@ -219,6 +230,8 @@ watch(
       loading.value = false
       selectedLexemeId.value = null
       searchQuery.value = ''
+      page.value = 1
+      total.value = 0
       errorMessage.value = ''
       return
     }
@@ -229,9 +242,17 @@ watch(
 watch(searchQuery, () => {
   if (!props.open) return
   if (searchTimer) clearTimeout(searchTimer)
+  activeRequestId++
+  selectedLexemeId.value = null
+  page.value = 1
   searchTimer = setTimeout(() => {
+    searchTimer = null
     fetchAvailableGroups()
   }, 250)
+})
+
+watch(page, () => {
+  if (props.open && !searchTimer) fetchAvailableGroups()
 })
 
 onUnmounted(() => {

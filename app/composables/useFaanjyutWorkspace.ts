@@ -21,6 +21,7 @@ import {
   useFaanjyutDrafts,
 } from './useFaanjyutDrafts'
 import { useFaanjyutCollaboration } from './useFaanjyutCollaboration'
+import { useFaanjyutWindow } from './useFaanjyutWindow'
 
 type Envelope<T> = { success: boolean; data: T }
 type WindowData = { rows: WorkspaceRow[]; leases?: CellLease[] }
@@ -41,10 +42,6 @@ type UndoEntry =
       }>
     }
 
-const WINDOW_SIZE = 120
-const WINDOW_MARGIN = 30
-const WINDOW_STEP = 45
-const ROW_CACHE_LIMIT = 360
 const UNDO_LIMIT = 50
 
 export function useFaanjyutWorkspace() {
@@ -111,19 +108,8 @@ export function useFaanjyutWorkspace() {
   const redoStack = ref<UndoEntry[]>([])
   const saving = new Map<string, Promise<boolean>>()
   const currentCells = new Map<string, Map<string, WorkspaceCell>>()
-  const rowCache = new Map<string, WorkspaceRow>()
 
   let preferenceTimer: ReturnType<typeof setTimeout> | undefined
-  let queuedViewportIndex: number | undefined
-  let loadedWindow: { revision: number; ordering: string[]; columnIds: string[] } | undefined
-  let windowRequest: {
-    start: number
-    scope: string
-    ordering: string[]
-    force: boolean
-    controller: AbortController
-    promise: Promise<void>
-  } | null = null
   let queryGeneration = 0
   let rowRevision = 0
   let editGeneration = 0
@@ -212,7 +198,7 @@ export function useFaanjyutWorkspace() {
       error.value = '連線中斷或編輯權已失效，文字已保留為草稿。'
     },
     onReconnect: () => {
-      if (loadedWindow || windowRequest) {
+      if (hasWindow()) {
         ++rowRevision
         void reloadWindow()
       }
@@ -245,15 +231,6 @@ export function useFaanjyutWorkspace() {
     disconnect,
     resetCollaboration,
   } = collaboration
-
-  function cacheRow(row: WorkspaceRow) {
-    if (rowCache.has(row.id)) rowCache.delete(row.id)
-    rowCache.set(row.id, row)
-    if (rowCache.size > ROW_CACHE_LIMIT) {
-      const oldestKey = rowCache.keys().next().value
-      if (oldestKey) rowCache.delete(oldestKey)
-    }
-  }
 
   function syncSelectionSnapshots(address: CellAddress | null) {
     if (!address) {
@@ -332,10 +309,16 @@ export function useFaanjyutWorkspace() {
     }
   }
 
+  const { rowCache, cacheRow, hasWindow, waitWindow, resetWindow, cancelWindowRequest, currentWindowTarget, reloadWindow, loadWindow, loadViewport } = useFaanjyutWindow({
+    orderedIds, rows, windowStart, loading, loadingWindow, error, preferences, drafts, pending, selected, currentCells,
+    getRevision: () => rowRevision, getLeaseRevision: () => collaboration.getLeaseRevision(),
+    applyLeaseSnapshot, patchCell, syncSelectionSnapshots,
+  })
+
   async function syncRowCommentCount(lexemeId: string, columnId?: string) {
     if (!columnId || !preferences.value.matrixColumns.includes(columnId)) return
     const generation = queryGeneration
-    if (windowRequest) await windowRequest.promise
+    await waitWindow()
     if (generation !== queryGeneration || !rows.value.some((row) => row.id === lexemeId)) {
       return
     }
@@ -378,167 +361,6 @@ export function useFaanjyutWorkspace() {
     if (!res.data.rows.length) throw new Error('詞條已移除')
     const cell = res.data.rows[0]?.cells[address.columnId]
     patchCell(address, cellValue(cell), cell?.version ?? 0, cell?.state)
-  }
-
-  function cancelWindowRequest() {
-    queuedViewportIndex = undefined
-    windowRequest?.controller.abort()
-    windowRequest = null
-    loadingWindow.value = false
-  }
-
-  function loadViewport(index: number) {
-    if (loading.value) return
-    if (windowRequest) queuedViewportIndex = index
-    else void loadWindow(index)
-  }
-
-  function currentWindowTarget() {
-    const start = windowRequest?.start ?? windowStart.value
-    return queuedViewportIndex ?? start + WINDOW_SIZE / 2
-  }
-
-  function reloadWindow() {
-    return loadWindow(currentWindowTarget(), true)
-  }
-
-  async function loadWindow(index: number, force = false): Promise<void> {
-    const ordering = orderedIds.value
-    const total = ordering.length
-    if (!total) {
-      cancelWindowRequest()
-      loadedWindow = undefined
-      rows.value = []
-      windowStart.value = 0
-      return
-    }
-
-    const revision = rowRevision
-    const columnIds = [...preferences.value.matrixColumns]
-    const scope = JSON.stringify([revision, columnIds])
-    const previousWindow = loadedWindow
-    const reuseRows =
-      !force && previousWindow?.revision === revision && previousWindow.ordering === ordering
-    const addedColumns = reuseRows
-      ? columnIds.filter((id) => !previousWindow.columnIds.includes(id))
-      : columnIds
-    const target = Math.max(0, Math.min(total - 1, index))
-    const center = target - WINDOW_SIZE / 2
-    const maxStart = Math.max(0, total - WINDOW_SIZE)
-    let start = windowStart.value
-    const offset = target - start
-    if (!reuseRows || offset < 0 || offset >= WINDOW_SIZE) start = center
-    else if (offset < WINDOW_MARGIN && start > 0) start -= WINDOW_STEP
-    else if (offset >= WINDOW_SIZE - WINDOW_MARGIN && start < maxStart) {
-      start += WINDOW_STEP
-    }
-
-    const clampStart = (value: number) => Math.max(0, Math.min(maxStart, value))
-    start = clampStart(start)
-    if (
-      (start > 0 && target - start < WINDOW_MARGIN) ||
-      (start < maxStart && target - start >= WINDOW_SIZE - WINDOW_MARGIN)
-    ) {
-      start = clampStart(center)
-    }
-
-    if (
-      windowRequest?.start === start &&
-      windowRequest.scope === scope &&
-      windowRequest.ordering === ordering &&
-      (!force || windowRequest.force)
-    ) {
-      return windowRequest.promise
-    }
-    const sameRange = reuseRows && start === windowStart.value
-    if (sameRange && !addedColumns.length) {
-      loadedWindow = { revision, ordering, columnIds }
-      return
-    }
-
-    cancelWindowRequest()
-    const ids = ordering.slice(start, start + WINDOW_SIZE)
-    const retainedIds = new Set(
-      reuseRows && !addedColumns.length ? rows.value.map((row) => row.id) : [],
-    )
-    const requestedIds = ids.filter((id) => !retainedIds.has(id))
-    const requestedColumns = sameRange ? addedColumns : columnIds
-    const controller = new AbortController()
-    loadingWindow.value = true
-
-    if (!sameRange && !force) {
-      const warmRows = ids
-        .map((id) => rowCache.get(id))
-        .filter((r): r is WorkspaceRow => !!r)
-      if (warmRows.length > 0 && rows.value.length === 0) {
-        rows.value = warmRows
-      }
-    }
-
-    async function requestRows() {
-      try {
-        if (editing.value && !ids.includes(editing.value.lexemeId)) await finish()
-        if (controller.signal.aborted || orderedIds.value !== ordering) return
-        const leaseRevision = collaboration.getLeaseRevision()
-        const { data } = await $fetch<Envelope<WindowData>>('/api/faanjyut/window', {
-          method: 'POST',
-          body: { ids: requestedIds, columnIds: requestedColumns },
-          signal: controller.signal,
-        })
-        if (controller.signal.aborted || orderedIds.value !== ordering) return
-        if (data.leases) {
-          applyLeaseSnapshot(requestedIds, requestedColumns, data.leases, leaseRevision)
-        }
-
-        const previousRows = new Map(rows.value.map((row) => [row.id, row]))
-        const rowById = new Map<string, WorkspaceRow>()
-        for (const row of data.rows) {
-          const cached = currentCells.get(row.id)
-          if (cached) {
-            for (const columnId of requestedColumns) {
-              const cell = cached.get(columnId)
-              if (cell && (cell.version ?? 0) > (row.cells[columnId]?.version ?? 0)) {
-                row.cells[columnId] = { ...row.cells[columnId], ...cell }
-              }
-            }
-          }
-          const previous = sameRange ? previousRows.get(row.id) : undefined
-          if (previous) {
-            const cells = { ...previous.cells }
-            for (const columnId of requestedColumns) delete cells[columnId]
-            row.cells = { ...cells, ...row.cells }
-          }
-          cacheRow(row)
-          rowById.set(row.id, row)
-        }
-        rows.value = ids.flatMap((id) => {
-          const row = rowById.get(id) ?? (retainedIds.has(id) ? previousRows.get(id) : undefined)
-          return row ? [row] : []
-        })
-        windowStart.value = start
-        loadedWindow = { revision, ordering, columnIds }
-        for (const draft of Object.values(drafts.value)) {
-          if (pending.value[addressKey(draft)]) patchCell(draft, draft.value)
-        }
-        syncSelectionSnapshots(selected.value)
-      } catch (cause) {
-        if (!controller.signal.aborted && orderedIds.value === ordering) {
-          error.value = extractFaanJyutError(cause, '載入行失敗')
-        }
-      } finally {
-        if (windowRequest?.controller === controller) {
-          windowRequest = null
-          loadingWindow.value = false
-          const nextIndex = queuedViewportIndex
-          queuedViewportIndex = undefined
-          if (nextIndex !== undefined) loadViewport(nextIndex)
-        }
-      }
-    }
-
-    const promise = requestRows()
-    windowRequest = { start, scope, ordering, force, controller, promise }
-    return promise
   }
 
   async function refresh(anchorId?: string, includeColumns = false) {
@@ -729,8 +551,15 @@ export function useFaanjyutWorkspace() {
       return
     }
 
-    await finish()
-    await saving.get(addressKey(address))
+    const pendingSave = saving.get(addressKey(address))
+    const pendingDraft = drafts.value[addressKey(address)]
+    if (pendingSave && pendingDraft && replacement !== undefined) {
+      persistEnrichedDraft({ ...pendingDraft, value: pendingDraft.value + replacement, mutationId: undefined })
+    }
+    const generation = ++editGeneration
+    if (editing.value) await finish()
+    if (pendingSave) await pendingSave
+    if (generation !== editGeneration) return
 
     if (warnings.value) return
     if (!navigator.onLine) {
@@ -751,14 +580,13 @@ export function useFaanjyutWorkspace() {
       return
     }
 
-    const generation = ++editGeneration
     const current = getCell(address)
     const initialBaseValue = cellValue(current)
     const initialBaseVersion = current?.version ?? 0
     const previousDraft = drafts.value[addressKey(address)]
     const initialVal =
       previousDraft && !(replacement === previousDraft.value && !restore)
-        ? previousDraft.value + (restore ? '' : (replacement ?? ''))
+        ? previousDraft.value + (restore || pendingSave ? '' : (replacement ?? ''))
         : (replacement ?? initialBaseValue)
 
     const session: EditSession & { _acquirePromise?: Promise<boolean> } = {
@@ -1419,7 +1247,6 @@ export function useFaanjyutWorkspace() {
 
   function resetWorkspace() {
     cancelWindowRequest()
-    loadedWindow = undefined
     clearTimeout(preferenceTimer)
     preferenceTimer = undefined
     ++queryGeneration
@@ -1468,7 +1295,7 @@ export function useFaanjyutWorkspace() {
     redoStack.value = []
     saving.clear()
     currentCells.clear()
-    rowCache.clear()
+    resetWindow()
     resetDrafts()
     resetCollaboration()
   }

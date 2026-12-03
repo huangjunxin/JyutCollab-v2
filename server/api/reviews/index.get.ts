@@ -1,7 +1,8 @@
+import { loadEntryCreators } from '../../utils/entry-creators'
 import { DIALECT_IDS, DIALECT_LABELS } from '../../../shared/dialects'
 import { z } from 'zod'
 import { getReviewableDialects } from '../../utils/auth'
-import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation'
+import { formatZodErrorToMessage } from '../../utils/validation'
 
 function escapeRegex(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -129,28 +130,8 @@ export default defineEventHandler(async (event) => {
       Entry.countDocuments(filter)
     ])
 
-    const creatorIds = [...new Set(entries.map(e => e.createdBy).filter(Boolean))]
-    const validObjectIds = creatorIds.filter(isValidObjectId)
-
-    const users = creatorIds.length > 0
-      ? await User.find({
-          $or: [
-            ...(validObjectIds.length > 0 ? [{ _id: { $in: validObjectIds } }] : []),
-            { username: { $in: creatorIds } }
-          ]
-        })
-          .select('username displayName')
-          .lean()
-      : []
-
-    const userMap = new Map<string, { username: string; displayName?: string }>()
-    users.forEach(u => {
-      userMap.set(u._id.toString(), { username: u.username, displayName: u.displayName })
-      userMap.set(u.username, { username: u.username, displayName: u.displayName })
-    })
-
+    const creators = await loadEntryCreators(entries.map(entry => entry.createdBy))
     const data = entries.map(entry => {
-      const creator = userMap.get(entry.createdBy)
       return {
         id: entry.id || entry._id.toString(),
         version: (entry as any).__v ?? 0,
@@ -162,7 +143,8 @@ export default defineEventHandler(async (event) => {
         theme: entry.theme,
         meta: entry.meta,
         status: entry.status,
-        createdBy: creator?.displayName || creator?.username || entry.createdBy,
+        createdBy: entry.createdBy,
+        createdByDisplay: creators.get(entry.createdBy),
         createdAt: entry.createdAt?.toISOString?.() || entry.createdAt,
         updatedAt: entry.updatedAt?.toISOString?.() || entry.updatedAt
       }

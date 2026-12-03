@@ -21,7 +21,7 @@
           刷新
         </UButton>
         <UButton
-          to="/entries"
+          to="/entries?create=1"
           color="primary"
           size="lg"
           icon="i-heroicons-plus"
@@ -1029,7 +1029,7 @@ function formatTime(dateStr: string): string {
   })
 }
 
-let hasMountedOnce = false
+let wasDeactivated = false
 const lastUserId = ref(user.value?.id)
 
 watch(() => user.value?.id, (newId, oldId) => {
@@ -1041,18 +1041,22 @@ watch(() => user.value?.id, (newId, oldId) => {
 })
 
 onMounted(() => {
-  hasMountedOnce = true
   lastUserId.value = user.value?.id
   loadDashboardData()
 })
 
 onActivated(() => {
-  if (!hasMountedOnce) return
+  if (!wasDeactivated) return
+  wasDeactivated = false
   if (lastUserId.value !== user.value?.id) {
     lastUserId.value = user.value?.id
   }
   if (user.value?.id) {
-    loadDashboardData()
+    refreshAll()
   }
+})
+
+onDeactivated(() => {
+  wasDeactivated = true
 })
 </script>

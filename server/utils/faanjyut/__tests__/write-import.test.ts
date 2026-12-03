@@ -4,6 +4,9 @@
  * 批次狀態流轉（running → completed / failed）、失敗即中止。
  */
 import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import { validateExportPackage } from '../import-contract'
 import {
   COLLECTION_BATCH_ID_PATH,
@@ -52,6 +55,23 @@ function getPath(doc: Record<string, unknown>, path: string): unknown {
 }
 
 describe('faanjyut/write-import 寫入階段', () => {
+  it('寫入預檢時暫存的資料', async () => {
+    const dir = buildFixtureDir()
+    const stagedDir = mkdtempSync(join(tmpdir(), 'faanjyut-stage-test-'))
+    try {
+      const validated = await validateExportPackage(dir, 'local', stagedDir)
+      expect(validated.blockers).toEqual([])
+      writeFileSync(join(dir, 'lexemes.ndjson'), '')
+      const db = fakeWriteDb()
+      await runWriteImport(db, dir, validated, {
+        batchId: 'fjb_staged', mode: 'initial', environment: 'local', precheckRunId: 'fjdr_test', stagedDir, skipRevalidation: true,
+      })
+      expect(db.inserted.lexemes).toHaveLength(2)
+    } finally {
+      rmSync(stagedDir, { recursive: true, force: true })
+    }
+  })
+
   it('按契約 §9 順序寫入：columns → lexemes → entries/external → cell_states → links/comments', async () => {
     const dir = buildFixtureDir()
     const validated = await validateExportPackage(dir, 'local')

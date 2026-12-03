@@ -245,10 +245,10 @@
               :show-lexeme-actions="viewMode === 'lexeme' && canEditExternalEtymons"
               :is-morpheme-refs-expanded="expandedMorphemeRefsEntryId === getEntryIdString(row.entry)"
               :is-saving="isEntrySaving(row.entry)"
-              @save="$emit('save-row', row.entry)"
-              @duplicate="$emit('duplicate', row.entry)"
-              @delete="$emit('delete', row.entry)"
-              @cancel="$emit('cancel', row.entry)"
+              @save="workbench.save(row.entry)"
+              @duplicate="workbench.duplicate(row.entry)"
+              @delete="workbench.remove(row.entry)"
+              @cancel="workbench.cancel(row.entry)"
               @make-new-lexeme="$emit('make-new-lexeme', row.entry)"
               @join-lexeme="$emit('join-lexeme', row.entry)"
               @toggle-morpheme-refs="$emit('toggle-morpheme-refs', row.entry)"
@@ -613,7 +613,6 @@ type ColumnIndices = { themeColIndex: number; phoneticColIndex: number; headword
 const props = withDefaults(defineProps<{
   // Data
   tableRows: TableRow[]
-  editableColumns: EditableColumnDef[]
   columnWidths: Record<string, number>
   viewMode: 'flat' | 'aggregated' | 'lexeme'
   pagination: { page: number; perPage: number; total: number; totalPages: number }
@@ -680,10 +679,8 @@ const props = withDefaults(defineProps<{
   columnIndices: ColumnIndices
 
   // Saving
-  isEntrySaving: (entry: Entry) => boolean
 
   // Auth
-  canEditEntry: (entry: Entry) => boolean
   canEditExternalEtymons: boolean
 
   // Sort
@@ -700,9 +697,14 @@ const props = withDefaults(defineProps<{
   jyutjyuRefResult: () => new Map()
 })
 
+const workbench = useEntriesWorkbenchContext()
+const editableColumns = workbench.columns
+const canEditEntry = workbench.canEdit
+const isEntrySaving = workbench.isSaving
+
 const columnOptionsByKey = computed<Record<string, Array<{ value: string; label: string }>>>(() => {
   const result: Record<string, Array<{ value: string; label: string }>> = {}
-  for (const col of props.editableColumns) {
+  for (const col of editableColumns.value) {
     result[col.key] = props.getColumnOptions(col)
   }
   return result
@@ -735,10 +737,6 @@ const emit = defineEmits<{
   'dismiss-theme-ai': [entry: Entry]
 
   // Row actions
-  'save-row': [entry: Entry]
-  'duplicate': [entry: Entry]
-  'delete': [entry: Entry]
-  'cancel': [entry: Entry]
   'make-new-lexeme': [entry: Entry]
   'join-lexeme': [entry: Entry]
   'toggle-morpheme-refs': [entry: Entry]
@@ -866,7 +864,7 @@ function getGroupFaanjyutLexemeId(group: { entries: Entry[] }): string | undefin
 }
 
 function isRowEditable(entry: Entry): boolean {
-  return props.canEditEntry(entry) && !isFaanJyutEntry(entry)
+  return workbench.canEdit(entry) && !isFaanJyutEntry(entry)
 }
 
 function isEditing(entryId: string | number, field: string) {

@@ -13,6 +13,7 @@ const paths = {
   savedViews: 'app/composables/useEntriesSavedViews.ts',
   page: 'app/pages/entries/index.vue',
   sharedView: 'app/utils/entriesSharedView.ts',
+  controller: 'app/composables/useEntriesSharedViewsController.ts',
   viewUpdateApi: 'server/api/views/[id].put.ts',
   viewDeleteApi: 'server/api/views/[id].delete.ts'
 } as const
@@ -32,7 +33,7 @@ function stripComments(source: string) {
 
 describe('VIEW-05 saved views source safety boundary', () => {
   it('VIEW-05 applies saved views through read-only filter and rule overlay APIs only', () => {
-    const pageWithoutComments = stripComments(sources.page)
+    const pageWithoutComments = stripComments(sources.page + '\n' + sources.controller)
 
     expect(pageWithoutComments).toContain('advancedFilters.exportAdvancedFilterState')
     expect(pageWithoutComments).toContain('ruleOverlays.exportRuleOverlayState')
@@ -56,8 +57,9 @@ describe('VIEW-05 saved views source safety boundary', () => {
     ]
 
     for (const functionName of savedViewWorkflowFunctions) {
-      const match = pageWithoutComments.match(new RegExp(`function ${functionName}\\([\\s\\S]*?(?=\\nfunction |\\nconst |\\nasync function |\\n/\\*|\\n\\})`))
-      expect(match?.[0] ?? '').not.toMatch(/saveEntryChanges|deleteEntry|batchDeleteSelected|bulkDelete|\$fetch\(['"`]\/api\/entries|_isDirty\s*=/)
+      const match = pageWithoutComments.match(new RegExp(`function ${functionName}\\([\\s\\S]*?(?=\\n(?:  )?(?:async )?function |\\n(?:  )?return \\{|\\nconst |\\n/\\*|\\n\\})`))
+      expect(match).not.toBeNull()
+      expect(match![0]).not.toMatch(/saveEntryChanges|deleteEntry|batchDeleteSelected|bulkDelete|\$fetch\(['"`]\/api\/entries|_isDirty\s*=/)
     }
   })
 
@@ -143,8 +145,9 @@ describe('VIEW-07 saved views localization, compatibility, and scope gates', () 
   it('VIEW-07 preserves shared-view v1 compatibility and blocks deferred saved-view scope creep', () => {
     expect(sources.sharedView).toMatch(/export const ENTRIES_SHARED_VIEW_VERSION\s*=\s*1/)
     expect(stripComments(phaseFiveCombinedSource)).not.toMatch(/ENTRIES_SHARED_VIEW_VERSION\s*=\s*2|version\s*:\s*2/)
-    expect(sources.page).toContain("sharedViewParam.startsWith('eyJ')")
-    expect(sources.page).toContain('savedViews.getViewById(sharedViewParam)')
+    expect(sources.controller).toContain("sharedViewParam.startsWith('eyJ')")
+    expect(sources.page).toContain('getViewById: savedViews.getViewById')
+    expect(sources.controller).toContain('getViewById(sharedViewParam)')
     expect(sources.sharedView).toContain('viewMode: viewModeSchema.optional()')
 
     const withoutComments = stripComments(phaseFiveCombinedSource)

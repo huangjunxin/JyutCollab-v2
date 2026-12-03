@@ -12,7 +12,7 @@
  */
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, readFileSync } from 'node:fs'
-import { readFile } from 'node:fs/promises'
+import { open, readFile } from 'node:fs/promises'
 import { createInterface } from 'node:readline'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -1224,7 +1224,7 @@ function runIntegrityChecks(ctx: IntegrityContext): void {
 // 主入口
 // ---------------------------------------------------------------------------
 
-export async function validateExportPackage(inputDir: string, environment: Environment): Promise<ValidatedExport> {
+export async function validateExportPackage(inputDir: string, environment: Environment, stagingDir?: string): Promise<ValidatedExport> {
   const blockers: Finding[] = []
   const warnings: Finding[] = []
   const counts: Record<string, FileCounts> = {}
@@ -1290,15 +1290,19 @@ export async function validateExportPackage(inputDir: string, environment: Envir
     counts[fileName] = fileCounts
 
     let chunk: Array<{ raw: Record<string, unknown>; line: number }> = []
+    const staged = stagingDir ? await open(join(stagingDir, fileName), 'w') : undefined
     const flushChunk = async () => {
       if (chunk.length > 0) {
         await mongooseCheckChunk(objectType, chunk, blockers, warnings)
+        if (staged) await staged.writeFile(chunk.map(({ raw }) => JSON.stringify(raw)).join('\n') + '\n')
         chunk = []
       }
     }
 
     // 單遍流式完成 SHA-256、行計數、JSON/Zod 校驗與 Mongoose 分塊驗證
-    const { sha256, lineCount } = await processNdjsonWithHash(filePath, async (line, lineNumber) => {
+    let scan: { sha256: string; lineCount: number }
+    try {
+      scan = await processNdjsonWithHash(filePath, async (line, lineNumber) => {
       let raw: unknown
       try {
         raw = JSON.parse(line)
@@ -1328,8 +1332,12 @@ export async function validateExportPackage(inputDir: string, environment: Envir
       if (chunk.length >= CHUNK_SIZE) {
         await flushChunk()
       }
-    })
-    await flushChunk()
+      })
+      await flushChunk()
+    } finally {
+      await staged?.close()
+    }
+    const { sha256, lineCount } = scan
 
     // 行數 / SHA-256 與 manifest 對賬（契約 §3：Node 必須復算）
     const fileMeta = manifest.files[fileName]

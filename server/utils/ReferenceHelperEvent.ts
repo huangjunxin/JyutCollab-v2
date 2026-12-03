@@ -82,6 +82,7 @@ const ReferenceHelperEventSchema = new mongoose.Schema<IReferenceHelperEvent>({
 
 ReferenceHelperEventSchema.index({ shownTo: 1, createdAt: -1 })
 ReferenceHelperEventSchema.index({ entryId: 1, createdAt: -1 })
+ReferenceHelperEventSchema.index({ sourceEntryId: 1 }, { sparse: true })
 ReferenceHelperEventSchema.index({ clientEntryKey: 1 })
 ReferenceHelperEventSchema.index({ lexemeId: 1, createdAt: -1 })
 ReferenceHelperEventSchema.index({ helperType: 1, userAction: 1 })

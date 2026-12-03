@@ -33,7 +33,7 @@ export async function uploadImageBuffer(
       {
         folder: options.folder || 'jyutcollab/sense-images',
         resource_type: 'image',
-        ...(options.publicId ? { public_id: options.publicId } : {})
+        ...(options.publicId ? { public_id: options.publicId, overwrite: false } : {})
       },
       (err, result) => {
         if (err) return reject(err)
@@ -122,19 +122,4 @@ export function detectImageMime(buffer: Buffer): string | null {
   }
 
   return null
-}
-
-/**
- * 刪除 Cloudinary 上的孤兒圖片資源（忽略未配置或遠端刪除錯誤，不阻斷主流程）。
- */
-export async function deleteImage(publicId: string): Promise<void> {
-  if (!publicId) return
-  const { cloudName, apiKey, apiSecret } = getCloudinaryConfig()
-  if (!cloudName || !apiKey || !apiSecret) return
-  try {
-    const cld = configureCloudinary()
-    await cld.uploader.destroy(publicId, { resource_type: 'image' })
-  } catch (err) {
-    console.error('[Cloudinary] 刪除圖片失敗:', publicId, err)
-  }
 }

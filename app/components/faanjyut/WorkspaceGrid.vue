@@ -99,7 +99,6 @@
               :class="{ active: item.frozen }"
               :aria-label="item.frozen ? '取消凍結' : '凍結此列'"
               :title="item.frozen ? '取消凍結' : '凍結此列'"
-              tabindex="-1"
               @click.stop="emit('toggleFreeze', item.column.id)"
             >
               {{ item.frozen ? '◆' : '◇' }}
@@ -107,9 +106,14 @@
             <span
               class="fj-column-resizer"
               role="separator"
-              tabindex="-1"
+              tabindex="0"
               aria-orientation="vertical"
               :aria-label="`調整${item.column.label}列寬`"
+              :aria-valuenow="item.width"
+              aria-valuemin="56"
+              aria-valuemax="640"
+              @keydown.left.prevent.stop="emit('resize', item.column.id, Math.max(56, item.width - 10))"
+              @keydown.right.prevent.stop="emit('resize', item.column.id, Math.min(640, item.width + 10))"
               @pointerdown.prevent.stop="startResize($event, item)"
               @dblclick.stop="
                 emit('resize', item.column.id, defaultWidth(item.column))
@@ -138,9 +142,10 @@
           class="fj-grid-number"
           :aria-label="`第 ${item.index + 1} 行`"
           :title="item.row?.sourceKey || item.id"
-          tabindex="-1"
           @click="selectEntireRow(item.id, $event)"
           @contextmenu.prevent.stop="emit('rowMenu', item.id, $event)"
+          @keydown.shift.f10.prevent.stop="openRowMenu(item.id, $event)"
+          @keydown.context-menu.prevent.stop="openRowMenu(item.id, $event)"
         >
           <span>{{ item.index + 1 }}</span>
           <span
@@ -224,7 +229,6 @@
               v-if="item.row?.cells[column.column.id]?.commentCount"
               type="button"
               class="fj-comment-mark"
-              tabindex="-1"
               :aria-label="`${item.row.cells[column.column.id]?.commentCount} 則批註`"
               :title="`${item.row.cells[column.column.id]?.commentCount} 則批註`"
               @click.stop="
@@ -811,6 +815,7 @@ function onCellPointerDown(event: PointerEvent, lexemeId: string, columnId: stri
   if (event.button !== 0) return
   if (isEditing(lexemeId, columnId)) return
   if (composing.value && props.editing) {
+    event.preventDefault()
     pendingSelect = { lexemeId, columnId }
     return
   }
@@ -825,6 +830,11 @@ function onCellPointerDown(event: PointerEvent, lexemeId: string, columnId: stri
     window.addEventListener('pointerup', stopDrag, { once: true })
   }
   focusGrid()
+}
+
+function openRowMenu(id: string, event: KeyboardEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  emit('rowMenu', id, new MouseEvent('contextmenu', { clientX: rect.left, clientY: rect.bottom }))
 }
 
 function onCellPointerEnter(lexemeId: string, columnId: string) {
@@ -1346,11 +1356,12 @@ function editorCompositionEnd(
   composing.value = false
   onScroll()
   if (
-    compositionBlur &&
     matchesEditor(event, lexemeId, columnId) &&
-    compositionBlur.lexemeId === lexemeId &&
-    compositionBlur.columnId === columnId &&
-    compositionBlur.token === props.editing?.token
+    (pendingSelect ||
+      (compositionBlur &&
+        compositionBlur.lexemeId === lexemeId &&
+        compositionBlur.columnId === columnId &&
+        compositionBlur.token === props.editing?.token))
   ) {
     const next = pendingSelect
     pendingSelect = null

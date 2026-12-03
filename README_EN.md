@@ -49,7 +49,7 @@ Collecting and organizing Cantonese dialect vocabulary has long faced challenges
 
 ```bash
 git clone https://github.com/huangjunxin/JyutCollab-v2.git && cd JyutCollab-v2
-cp .env.example .env   # Edit .env — at minimum set MONGODB_URI and OPENROUTER_API_KEY
+cp .env.example .env   # Edit .env — at minimum set MONGODB_URI, NUXT_SESSION_PASSWORD, and OPENROUTER_API_KEY
 npm install && npm run dev
 ```
 
@@ -66,15 +66,17 @@ Edit the `.env` file:
 # MongoDB connection
 MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/jyutcollab
 
+# Trusted reverse proxy hops. Use cloudflare for a Cloudflare-only origin; leave blank for direct connections
+NUXT_TRUSTED_PROXY=
+
 # Session secret (at least 32 characters)
 NUXT_SESSION_PASSWORD=your-session-password-at-least-32-chars-long
 
 # JWT secret (required in production, at least 32 characters)
-JWT_SECRET=your-jwt-secret-at-least-32-chars-long
 
 # OpenRouter API key and model
 OPENROUTER_API_KEY=sk-or-your-api-key
-OPENROUTER_MODEL=deepseek-v4-flash
+OPENROUTER_MODEL=deepseek/deepseek-chat-v3-0324
 
 # Cloudinary settings
 NUXT_CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -176,7 +178,7 @@ Once the dev server is running, access the main workspaces at:
 | UI | @nuxt/ui, Tailwind CSS, Iconify icons |
 | Database | MongoDB, Mongoose ODM |
 | Auth | nuxt-auth-utils, HttpOnly cookies, Google OAuth, Cloudflare Turnstile |
-| AI | OpenRouter API (deepseek-v4-flash, configurable via `OPENROUTER_MODEL`) |
+| AI | OpenRouter API (deepseek/deepseek-chat-v3-0324, configurable via `OPENROUTER_MODEL`) |
 | State management | Pinia |
 | Validation | Zod |
 | Image storage | Cloudinary |
@@ -187,7 +189,7 @@ Once the dev server is running, access the main workspaces at:
 ## Prerequisites
 
 - Node.js 20.19+ (or 22.12+)
-- MongoDB replica set or Atlas
+- MongoDB 5.2+ replica set or MongoDB Atlas
 - OpenRouter API key (for AI features)
 - Cloudinary account (for image uploads)
 

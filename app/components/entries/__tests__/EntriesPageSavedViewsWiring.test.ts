@@ -29,6 +29,7 @@ describe('EntriesViewsDropdown contract', () => {
 
 describe('entries page saved views integration contract', () => {
   const source = readSource('app/pages/entries/index.vue')
+  const controller = readSource('app/composables/useEntriesSharedViewsController.ts')
 
   it('uses unified views dropdown and no longer renders the standalone share popover', () => {
     expect(source).toContain('EntriesViewsDropdown')
@@ -58,19 +59,19 @@ describe('entries page saved views integration contract', () => {
   })
 
   it('supports view-ID query links and embedded payload compatibility', () => {
-    expect(source).toContain("sharedViewParam.startsWith('eyJ')")
-    expect(source).toContain('decodeEntriesSharedView(sharedViewParam)')
-    expect(source).toMatch(/savedViews\.getViewById\(sharedViewParam\)/)
-    expect(source).toContain('lastAppliedSharedView.value === sharedViewParam')
-    expect(source).toContain("sharedViewBanner.value = { kind: 'not-found' }")
+    expect(controller).toContain("sharedViewParam.startsWith('eyJ')")
+    expect(controller).toContain('decodeEntriesSharedView(sharedViewParam)')
+    expect(controller).toMatch(/getViewById\(sharedViewParam\)/)
+    expect(controller).toContain('lastAppliedSharedView === sharedViewParam')
+    expect(controller).toContain("sharedViewBanner.value = { kind: 'not-found' }")
     expect(readSource('app/components/entries/EntriesSharedViewBanner.vue')).toContain('視圖不存在或已被刪除')
   })
 
   it('clears only the shared view query parameter with replace navigation', () => {
-    expect(source).toContain('function clearSharedViewQuery')
-    expect(source).toMatch(/const query = \{ \.\.\.route\.query \}/)
-    expect(source).toMatch(/delete query\[ENTRIES_SHARED_VIEW_QUERY_PARAM\]/)
-    expect(source).toMatch(/navigateTo\(\{ path: route\.path, query \}, \{ replace: true \}\)/)
+    expect(controller).toContain('function clearSharedViewQuery')
+    expect(controller).toMatch(/const query = \{ \.\.\.route\.query \}/)
+    expect(controller).toMatch(/delete query\[ENTRIES_SHARED_VIEW_QUERY_PARAM\]/)
+    expect(controller).toMatch(/navigateTo\(\{ path: route\.path, query \}, \{ replace: true \}\)/)
   })
 
   it('does not assign saved view IDs into viewMode', () => {

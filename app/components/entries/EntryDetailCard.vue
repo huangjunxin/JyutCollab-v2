@@ -168,10 +168,10 @@
       </div>
 
       <div
-        v-if="displayEntry.createdBy || displayEntry.createdAt"
+        v-if="displayEntry.createdByDisplay || displayEntry.createdAt"
         class="mt-4 flex items-center gap-4 text-xs text-gray-500 dark:text-gray-400"
       >
-        <span v-if="displayEntry.createdBy">提交者：{{ displayEntry.createdBy }}</span>
+        <span v-if="displayEntry.createdByDisplay">提交者：{{ displayEntry.createdByDisplay }}</span>
         <span v-if="displayEntry.createdAt">
           提交時間：{{ formatEntryDate(displayEntry.createdAt) }}
         </span>

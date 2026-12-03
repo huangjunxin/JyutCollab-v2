@@ -18,8 +18,9 @@
  * 退出碼（契約 §8）：0 通過 / 1 運行錯誤（含寫入失敗）/ 2 blocker > 0。
  */
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import mongoose from 'mongoose'
 import { nanoid } from 'nanoid'
@@ -306,6 +307,7 @@ async function runWrite(
     dbName: process.env.FAANJYUT_DB_NAME || undefined
   })
   const dbName = mongoose.connection.name
+  const stagedDir = mkdtempSync(join(tmpdir(), 'faanjyut-import-'))
   console.log(`已連接 MongoDB（db: ${dbName}，autoIndex:false autoCreate:false）`)
 
   try {
@@ -316,7 +318,7 @@ async function runWrite(
 
     // 1) 預檢 = dry-run 全套（契約校驗 + DB 只讀階段）
     console.log(`預檢導出目錄：${input}（environment=${environment}，precheckRunId=${runId}）`)
-    const validated = await validateExportPackage(input, environment)
+    const validated = await validateExportPackage(input, environment, stagedDir)
     const dbResult = await runDryRunDbPhase(adaptMongooseDb(mongoose.connection), validated, environment)
     const precheck = buildSchemaDryRunReport({
       runId,
@@ -346,6 +348,7 @@ async function runWrite(
       precheckRunId: runId,
       reportDir,
       skipRevalidation: true,
+      stagedDir,
       onProgress: (collection, written) => console.log(`  寫入 ${collection}: ${written}`)
     })
 
@@ -367,6 +370,7 @@ async function runWrite(
     console.log(`結果：batchId=${batchId} matched=${report.matched} → 退出碼 ${report.matched ? 0 : 1}`)
     return report.matched ? 0 : 1
   } finally {
+    rmSync(stagedDir, { recursive: true, force: true })
     await mongoose.disconnect()
   }
 }
