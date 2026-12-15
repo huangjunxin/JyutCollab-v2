@@ -21,29 +21,11 @@ import {
   useFaanjyutDrafts,
 } from './useFaanjyutDrafts'
 import { useFaanjyutCollaboration } from './useFaanjyutCollaboration'
+import { useFaanjyutBatch } from './useFaanjyutBatch'
 import { useFaanjyutWindow } from './useFaanjyutWindow'
 
 type Envelope<T> = { success: boolean; data: T }
 type WindowData = { rows: WorkspaceRow[]; leases?: CellLease[] }
-type UndoEntry =
-  | {
-      kind: 'single'
-      address: CellAddress
-      previousValue: string
-      nextValue: string
-      version: number
-    }
-  | {
-      kind: 'batch'
-      items: Array<{
-        address: CellAddress
-        previousValue: string
-        nextValue: string
-      }>
-    }
-
-const UNDO_LIMIT = 50
-
 export function useFaanjyutWorkspace() {
   const { user } = useAuth()
   const toast = useToast()
@@ -60,11 +42,11 @@ export function useFaanjyutWorkspace() {
   const selectionRange = ref<CellRange | null>(null)
   const selectedRowMeta = ref<Pick<WorkspaceRow, 'id' | 'sourceKey' | 'representativeChar' | 'definitionRaw'> | null>(null)
   const selectedCellSnapshot = ref<WorkspaceCell | undefined>(undefined)
-  const editing = ref<(EditSession & { _acquirePromise?: Promise<boolean> }) | null>(null)
+  const editing = ref<EditSession | null>(null)
   const acquiring = ref<string | null>(null)
   const pending = ref<Record<string, boolean>>({})
   const conflicts = ref<EditSession | null>(null)
-  const warnings = ref<{ draft: EditSession; messages: unknown[] } | null>(null)
+  const warnings = ref<{ draft: EditSession; messages: string[] } | null>(null)
   const preferences = ref<WorkspacePreferences>({
     matrixColumns: [],
     widths: {},
@@ -104,8 +86,8 @@ export function useFaanjyutWorkspace() {
     sortDir: 'asc',
   })
 
-  const undoStack = ref<UndoEntry[]>([])
-  const redoStack = ref<UndoEntry[]>([])
+  const rowIndex = computed(() => new Map(rows.value.map(row => [row.id, row])))
+  const columnIndex = computed(() => new Map(columns.value.map(col => [col.id, col])))
   const saving = new Map<string, Promise<boolean>>()
   const currentCells = new Map<string, Map<string, WorkspaceCell>>()
 
@@ -121,14 +103,12 @@ export function useFaanjyutWorkspace() {
       .filter((c): c is WorkspaceColumn => !!c),
   )
 
-  const canUndo = computed(() => undoStack.value.length > 0)
-  const canRedo = computed(() => redoStack.value.length > 0)
   const pendingCount = computed(
     () => Object.values(pending.value).filter(Boolean).length,
   )
 
   function getCell(address: CellAddress) {
-    const row = rows.value.find((item) => item.id === address.lexemeId)
+    const row = rowIndex.value.get(address.lexemeId)
     if (row) return row.cells[address.columnId]
     const cachedRow = rowCache.get(address.lexemeId)
     if (cachedRow?.cells[address.columnId]) return cachedRow.cells[address.columnId]
@@ -144,7 +124,7 @@ export function useFaanjyutWorkspace() {
       error.value = message
     },
   })
-  const { drafts, draftList, persistDraft, forgetDraft, loadDrafts, resetDrafts } = draftStore
+  const { drafts, draftList, storageError, persistDraft, forgetDraft, loadDrafts, resetDrafts } = draftStore
 
   function enrichDraftContext(draft: CellDraft): CellDraft {
     const row =
@@ -182,8 +162,8 @@ export function useFaanjyutWorkspace() {
     getWarningDraft: () => warnings.value?.draft ?? null,
     getCellVersion: (address) => getCell(address)?.version ?? -1,
     isPendingCell: (key) => !!pending.value[key],
-    onCellPatch: (address, value, version) => {
-      patchCell(address, value, version, value === '' ? 'cleared' : undefined)
+    onCellPatch: (address, value, version, state) => {
+      patchCell(address, value, version, state ?? (value === '' ? 'cleared' : undefined))
     },
     onLeaseExpired: (session) => {
       if (
@@ -239,7 +219,7 @@ export function useFaanjyutWorkspace() {
       return
     }
     const row =
-      rows.value.find((item) => item.id === address.lexemeId) ??
+      rowIndex.value.get(address.lexemeId) ??
       rowCache.get(address.lexemeId)
     if (row) {
       selectedRowMeta.value = {
@@ -254,51 +234,38 @@ export function useFaanjyutWorkspace() {
     selectedCellSnapshot.value = getCell(address)
   }
 
-  function patchCell(
-    address: CellAddress,
-    value: string,
-    version?: number,
-    explicitState?: string,
-  ) {
-    const nextState =
-      explicitState ?? (value === '_' ? 'absent' : value ? 'normal' : 'null')
-    if (version !== undefined) {
-      let cells = currentCells.get(address.lexemeId)
-      if (!cells) {
-        cells = new Map()
-        currentCells.set(address.lexemeId, cells)
+  function patchCells(changes: Array<CellAddress & { value: string; version?: number; state?: string }>) {
+    const changed = new Map<string, WorkspaceRow>()
+    for (const change of changes) {
+      const { lexemeId, columnId, value, version } = change
+      const state = change.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
+      const delta = { raw: value, state, ...(version === undefined ? {} : { version }) }
+      if (version !== undefined) {
+        const cells = currentCells.get(lexemeId) ?? new Map<string, WorkspaceCell>()
+        cells.set(columnId, delta)
+        currentCells.set(lexemeId, cells)
       }
-      cells.set(address.columnId, {
-        raw: value,
-        state: nextState,
-        version,
-      })
+      const old = rowIndex.value.get(lexemeId) ?? rowCache.get(lexemeId)
+      if (!old) continue
+      const row = changed.get(lexemeId) ?? { ...old, cells: { ...old.cells } }
+      row.cells[columnId] = { ...row.cells[columnId], ...delta }
+      const letter = columnIndex.value.get(columnId)?.sourceColumnLetter
+      const raw = state === 'normal' ? value : ''
+      if (letter === 'CZ') row.definitionRaw = raw
+      if (letter === 'K') row.representativeChar = { raw, display: raw }
+      if (letter === 'A') row.compositePronunciation = { raw, display: raw }
+      const level = { DI: 'level1', DJ: 'level2', DK: 'level3' }[letter ?? '']
+      if (level) row.theme = { ...row.theme, [level]: raw }
+      changed.set(lexemeId, row)
     }
-    rows.value = rows.value.map((row) => {
-      if (row.id !== address.lexemeId) return row
-      const nextRow: WorkspaceRow = {
-        ...row,
-        cells: {
-          ...row.cells,
-          [address.columnId]: {
-            ...row.cells[address.columnId],
-            raw: value,
-            state: nextState,
-            ...(version === undefined ? {} : { version }),
-          },
-        },
-      }
-      cacheRow(nextRow)
-      return nextRow
-    })
-    if (sameCell(selected.value, address)) {
-      selectedCellSnapshot.value = {
-        ...getCell(address),
-        raw: value,
-        state: nextState,
-        ...(version === undefined ? {} : { version }),
-      }
-    }
+    if (!changed.size) return
+    changed.forEach(cacheRow)
+    rows.value = rows.value.map(row => changed.get(row.id) ?? row)
+    if (selected.value && changed.has(selected.value.lexemeId)) syncSelectionSnapshots(selected.value)
+  }
+
+  function patchCell(address: CellAddress, value: string, version?: number, state?: string) {
+    patchCells([{ ...address, value, version, state }])
   }
 
   function applyConfirmedChanges(changes: WorkspaceCellChange[]) {
@@ -408,6 +375,7 @@ export function useFaanjyutWorkspace() {
       })
       if (generation !== queryGeneration) return
       if (res.data.columns) columns.value = res.data.columns
+      selectionRange.value = null
       orderedIds.value = res.data.orderedIds
       writeEnabled.value = res.data.writeEnabled
       if (!preferencesLoaded && res.data.preferences) {
@@ -488,6 +456,7 @@ export function useFaanjyutWorkspace() {
     loading.value = false
     await finish()
     if (generation !== queryGeneration) return
+    selectionRange.value = null
     const previousIds = preferences.value.matrixColumns
     const filterChanged =
       query.cellFilter &&
@@ -521,222 +490,129 @@ export function useFaanjyutWorkspace() {
     } catch {}
   }
 
+  async function acquire(session: EditSession) {
+    const { lexemeId, columnId } = session
+    const key = addressKey(session)
+    acquiring.value = key
+    try {
+      const { data } = await $fetch<Envelope<{
+        token: string; expiresAt: string; value: string; version: number; state?: string
+      }>>('/api/faanjyut/lease', {
+        method: 'POST',
+        body: { lexemeId, columnId, sessionId: sessionId.value, action: 'acquire' },
+      })
+      session.token = data.token
+      session.expiresAt = data.expiresAt
+      if (session.cancelled) return false
+      const changed = data.version !== session.baseVersion || data.value !== session.baseValue
+      const dirty = session.value !== session.baseValue || session.restoreNull
+      const state = data.state ?? (data.value ? undefined : session.baseState ?? 'null')
+      patchCell(session, data.value, data.version, state)
+      if (changed && dirty && data.value !== session.value) {
+        conflicts.value = { ...session }
+        persistEnrichedDraft({ ...session, error: '此格已有後續修改，請比較兩個版本。' })
+        if (editing.value === session) editing.value = null
+        await release(session)
+        return false
+      }
+      if (!dirty) session.value = data.value
+      session.baseValue = data.value
+      session.baseState = state
+      session.baseVersion = data.version
+      return true
+    } catch (cause: any) {
+      if (session.cancelled) return false
+      const owner = cause?.data?.data?.owner
+      if (owner?.sessionId && owner?.expiresAt) updateLease({ lexemeId, columnId, ...owner }, 'acquire')
+      const message = owner?.name ? owner.name + ' 正在編輯此格' : extractFaanJyutError(cause)
+      if (editing.value === session) editing.value = null
+      if (session.value !== session.baseValue) persistEnrichedDraft({ ...session, error: message })
+      toast.add({ title: message, color: 'warning' })
+      return false
+    } finally {
+      if (acquiring.value === key) acquiring.value = null
+    }
+  }
+
   async function begin(
     address: CellAddress,
     replacement?: string,
     restore = false,
+    expected?: { version: number; value: string; restoreNull?: boolean },
   ) {
-    selected.value = address
-    syncSelectionSnapshots(address)
-    publishSelection()
-    if (
-      !writeEnabled.value ||
-      !columns.value.find((c) => c.id === address.columnId)?.canEdit
-    ) {
+    const key = addressKey(address)
+    const peer = locks.value[key]
+    const col = columnIndex.value.get(address.columnId)
+    if (!writeEnabled.value || !col?.canEdit || (peer && peer.sessionId !== sessionId.value)) {
+      toast.add({ title: peer ? (peer.name || '協作者') + ' 正在編輯此格' : '此格只讀', color: 'warning' })
       return
     }
-    if (sameCell(editing.value, address)) {
-      if (replacement !== undefined) {
-        updateValue(editing.value!.value + replacement)
-      }
+    if (editing.value && sameCell(editing.value, address)) {
+      if (replacement !== undefined) updateValue(editing.value.value + replacement)
       return
-    }
-
-    const peer = locks.value[addressKey(address)]
-    if (peer && peer.sessionId !== sessionId.value) {
-      toast.add({
-        title: `${peer.name || '協作者'}正在編輯此格`,
-        color: 'warning',
-      })
-      return
-    }
-
-    const pendingSave = saving.get(addressKey(address))
-    const pendingDraft = drafts.value[addressKey(address)]
-    if (pendingSave && pendingDraft && replacement !== undefined) {
-      persistEnrichedDraft({ ...pendingDraft, value: pendingDraft.value + replacement, mutationId: undefined })
     }
     const generation = ++editGeneration
-    if (editing.value) await finish()
-    if (pendingSave) await pendingSave
-    if (generation !== editGeneration) return
-
-    if (warnings.value) return
-    if (!navigator.onLine) {
-      const current = getCell(address)
-      const baseValue = cellValue(current)
-      persistEnrichedDraft({
-        ...address,
-        value: replacement ?? baseValue,
-        baseValue,
-        baseVersion: current?.version ?? 0,
-        updatedAt: Date.now(),
-        error: '離線狀態，草稿已本地保存。',
-      })
-      toast.add({
-        title: '離線期間已保存為草稿，連線後可一鍵重試。',
-        color: 'warning',
-      })
-      return
-    }
-
-    const current = getCell(address)
-    const initialBaseValue = cellValue(current)
-    const initialBaseVersion = current?.version ?? 0
-    const previousDraft = drafts.value[addressKey(address)]
-    const initialVal =
-      previousDraft && !(replacement === previousDraft.value && !restore)
-        ? previousDraft.value + (restore || pendingSave ? '' : (replacement ?? ''))
-        : (replacement ?? initialBaseValue)
-
-    const session: EditSession & { _acquirePromise?: Promise<boolean> } = {
-      ...address,
-      token: '',
-      expiresAt: new Date(Date.now() + 25000).toISOString(),
-      baseValue: initialBaseValue,
-      baseVersion: initialBaseVersion,
-      value: initialVal,
-      updatedAt: Date.now(),
-    }
-
-    editing.value = session
-    if (session.value !== session.baseValue) {
-      persistEnrichedDraft(session)
-    }
-
-    const acquireTask = (async () => {
-      acquiring.value = addressKey(address)
-      try {
-        const result = await $fetch<
-          Envelope<{
-            token: string
-            expiresAt: string
-            value?: string
-            version?: number
-          }>
-        >('/api/faanjyut/lease', {
-          method: 'POST',
-          body: { ...address, sessionId: sessionId.value, action: 'acquire' },
-        })
-        const srvBaseValue = result.data.value ?? initialBaseValue
-        const srvBaseVersion = result.data.version ?? initialBaseVersion
-
-        if (
-          generation !== editGeneration ||
-          !sameCell(editing.value, address) ||
-          !collaboration.isActive()
-        ) {
-          if (editing.value && sameCell(editing.value, address)) {
-            editing.value.token = result.data.token
-            editing.value.expiresAt = result.data.expiresAt
-          } else {
-            await release({ ...session, ...result.data })
-          }
-          return false
-        }
-
-        patchCell(
-          address,
-          srvBaseValue,
-          srvBaseVersion,
-          srvBaseValue === '' && current?.state === 'cleared' ? 'cleared' : undefined,
-        )
-
-        session.token = result.data.token
-        session.expiresAt = result.data.expiresAt
-        session.baseValue = srvBaseValue
-        session.baseVersion = srvBaseVersion
-
-        if (
-          previousDraft &&
-          previousDraft.baseVersion !== srvBaseVersion &&
-          previousDraft.baseValue !== srvBaseValue &&
-          previousDraft.value !== srvBaseValue
-        ) {
-          const conflicted: EditSession = {
-            ...session,
-            baseValue: previousDraft.baseValue,
-            baseVersion: previousDraft.baseVersion,
-            value: session.value,
-          }
-          persistEnrichedDraft(conflicted)
-          conflicts.value = conflicted
-          editing.value = null
-          await release(session)
-          applyRemote(session)
-          return false
-        }
-
-        if (session.value === initialBaseValue && srvBaseValue !== initialBaseValue) {
-          session.value = srvBaseValue
-        }
-        return true
-      } catch (cause) {
-        const owner = (cause as any)?.data?.data?.owner
-        if (owner?.userId && owner?.sessionId && owner?.expiresAt) {
-          updateLease({ ...address, ...owner }, 'acquire')
-        }
-        if (sameCell(editing.value, address) && generation === editGeneration) {
-          const typed = editing.value!.value
-          editing.value = null
-          if (typed !== initialBaseValue) {
-            persistEnrichedDraft({
-              ...session,
-              value: typed,
-              error: owner?.name
-                ? `${owner.name} 正在編輯此格`
-                : extractFaanJyutError(cause),
-            })
-          }
-          toast.add({
-            title: '未能鎖定此格',
-            description: owner?.name
-              ? `${owner.name} 正在編輯，你的輸入已保留為草稿`
-              : extractFaanJyutError(cause),
-            color: 'warning',
-          })
-        }
-        return false
-      } finally {
-        if (acquiring.value === addressKey(address)) acquiring.value = null
+    if (editing.value) void finish()
+    const pendingSave = saving.get(key)
+    if (pendingSave) {
+      const draft = drafts.value[key]
+      if (draft && replacement !== undefined) {
+        persistEnrichedDraft({ ...draft, value: draft.value + replacement, mutationId: undefined })
       }
-    })()
-
-    session._acquirePromise = acquireTask
+      await pendingSave
+      replacement = undefined
+    }
+    if (generation !== editGeneration || warnings.value || pending.value[key]) return
+    const { lexemeId, columnId } = address
+    selected.value = { lexemeId, columnId }
+    syncSelectionSnapshots(selected.value)
+    publishSelection()
+    const current = getCell(address)
+    const previous = drafts.value[key]
+    const baseValue = expected?.value ?? previous?.baseValue ?? cellValue(current)
+    const baseVersion = expected?.version ?? previous?.baseVersion ?? current?.version ?? 0
+    const value = replacement ?? previous?.value ?? baseValue
+    editing.value = {
+      lexemeId, columnId, token: '', expiresAt: '', baseValue, baseVersion, value,
+      baseState: current?.state ?? previous?.baseState ?? 'null',
+      originalDraft: previous, updatedAt: Date.now(), restoreNull: expected?.restoreNull,
+      mutationId: restore && !expected ? previous?.mutationId : undefined,
+    }
+    const session = editing.value
+    if (value !== baseValue) persistEnrichedDraft(session)
+    if (navigator.onLine) session.ready = acquire(session)
+    else toast.add({ title: '離線編輯，文字會儲存在本機', color: 'warning' })
   }
 
   function updateValue(value: string) {
-    if (!editing.value) return
-    editing.value.value = value
-    editing.value.updatedAt = Date.now()
-    persistEnrichedDraft(editing.value)
+    const session = editing.value
+    if (!session) return
+    session.value = value
+    session.mutationId = undefined
+    session.updatedAt = Date.now()
+    persistEnrichedDraft(session)
   }
 
-  function pushUndo(entry: UndoEntry) {
-    undoStack.value.push(entry)
-    if (undoStack.value.length > UNDO_LIMIT) undoStack.value.shift()
-    redoStack.value = []
-  }
-
-  async function submit(
-    session: EditSession & { _acquirePromise?: Promise<boolean> },
-    acknowledge = false,
-    recordUndo = true,
-  ): Promise<boolean> {
-    if (!session.token && session._acquirePromise) {
-      const ok = await session._acquirePromise
-      if (!ok || !session.token) return false
-    }
+  async function submit(session: EditSession, acknowledge?: string[]) {
     const key = addressKey(session)
+    if (!session.ready) {
+      persistEnrichedDraft({ ...session, error: '離線草稿，連線後可重試。' })
+      return false
+    }
+    if (!(await session.ready)) return false
+    if (session.value === session.baseValue && !session.restoreNull) {
+      forgetDraft(session)
+      await release(session)
+      return true
+    }
     const mutationId = session.mutationId ?? crypto.randomUUID()
     const draft = { ...session, mutationId }
     if (!drafts.value[key] || drafts.value[key]?.value === draft.value) {
       persistEnrichedDraft(draft)
     }
-    pending.value[key] = true
     patchCell(session, session.value)
     try {
-      const res = await $fetch<Envelope<{ value: string; version: number }>>(
+      const res = await $fetch<Envelope<SavedCell>>(
         '/api/faanjyut/edit',
         {
           method: 'POST',
@@ -749,25 +625,21 @@ export function useFaanjyutWorkspace() {
             sessionId: sessionId.value,
             mutationId,
             ackWarnings: acknowledge,
+            restoreNull: session.restoreNull,
           },
         },
       )
-      const clearedState =
-        res.data.value === '' && session.baseValue !== '' ? 'cleared' : undefined
-      patchCell(session, res.data.value, res.data.version, clearedState)
-      if (drafts.value[key]?.mutationId === mutationId) forgetDraft(session)
-      if (
-        recordUndo &&
-        res.data.value !== session.baseValue &&
-        res.data.version !== session.baseVersion
-      ) {
-        pushUndo({
-          kind: 'single',
-          address: { lexemeId: session.lexemeId, columnId: session.columnId },
-          previousValue: session.baseValue,
-          nextValue: res.data.value,
-          version: res.data.version,
-        })
+      const { value, version } = res.data
+      const state = res.data.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
+      patchCell(session, value, version, state)
+      const latest = drafts.value[key]
+      if (latest?.mutationId === mutationId) forgetDraft(session)
+      else if (latest) persistEnrichedDraft({ ...latest, baseValue: value, baseVersion: version, baseState: state })
+      if (version !== session.baseVersion) {
+        batch.record([{
+          lexemeId: session.lexemeId, columnId: session.columnId, value, version, state,
+          previousValue: session.baseValue, previousState: res.data.previousState ?? session.baseState ?? 'null',
+        }])
       }
       return true
     } catch (cause: any) {
@@ -794,7 +666,7 @@ export function useFaanjyutWorkspace() {
             error.value = '未能載入目前值，草稿已保留。'
           }
         } else {
-          patchCell(session, session.baseValue, session.baseVersion)
+          patchCell(session, session.baseValue, session.baseVersion, session.baseState)
         }
         toast.add({
           title: '文字已保留為草稿',
@@ -804,46 +676,43 @@ export function useFaanjyutWorkspace() {
         await release(session)
       }
       if (details?.warnings?.length) {
-        patchCell(session, session.baseValue, session.baseVersion)
+        patchCell(session, session.baseValue, session.baseVersion, session.baseState)
       }
       return false
-    } finally {
-      pending.value[key] = false
-      applyRemote(session)
     }
   }
 
-  async function finish(cancel = false, recordUndo = true) {
+  async function finish(cancel = false) {
     const session = editing.value
     if (!session) return true
     editing.value = null
-    if (cancel || session.value === session.baseValue) {
-      forgetDraft(session)
-      if (session._acquirePromise) await session._acquirePromise.catch(() => false)
+    if (cancel || (!session.restoreNull && session.value === session.baseValue)) {
+      session.cancelled = true
+      if (cancel && session.originalDraft) persistEnrichedDraft(session.originalDraft)
+      else forgetDraft(session)
+      await session.ready
       await release(session)
       applyRemote(session)
       return true
     }
-    return saveSession(session, false, recordUndo)
+    return saveSession(session)
   }
 
   async function awaitPendingSaves() {
-    if (!saving.size) return
-    await Promise.allSettled([...saving.values()])
+    if (saving.size) await Promise.allSettled([...saving.values()])
   }
 
-  async function saveSession(
-    session: EditSession & { _acquirePromise?: Promise<boolean> },
-    acknowledge: boolean,
-    recordUndo = true,
-  ) {
+  async function saveSession(session: EditSession, acknowledge?: string[]) {
     const key = addressKey(session)
-    const task = submit(session, acknowledge, recordUndo)
+    pending.value[key] = true
+    const task = submit(session, acknowledge)
     saving.set(key, task)
     try {
       return await task
     } finally {
       if (saving.get(key) === task) saving.delete(key)
+      delete pending.value[key]
+      applyRemote(session)
     }
   }
 
@@ -851,107 +720,32 @@ export function useFaanjyutWorkspace() {
     const dialog = warnings.value
     if (!dialog) return
     warnings.value = null
-    if (accept) {
-      await saveSession(dialog.draft, true)
-    } else {
-      persistEnrichedDraft({
-        ...(drafts.value[addressKey(dialog.draft)] ?? dialog.draft),
-        error: '請檢查義項引用。',
-      })
-      await release(dialog.draft)
-      applyRemote(dialog.draft)
-    }
+    if (accept) return saveSession(dialog.draft, dialog.messages)
+    await release(dialog.draft)
+    applyRemote(dialog.draft)
+    await begin(dialog.draft, undefined, true)
   }
 
-  async function batchEdit(
-    items: Array<{ lexemeId: string; columnId: string; value: string }>,
-    recordUndo = true,
-  ): Promise<boolean> {
-    if (!items.length || !writeEnabled.value) return false
-    await finish()
-    const keys = items.map((i) => addressKey(i))
-    for (const k of keys) pending.value[k] = true
-    try {
-      const res = await $fetch<
-        Envelope<{
-          updated: Array<{
-            lexemeId: string
-            columnId: string
-            value: string
-            previousValue: string
-            version: number
-          }>
-          skipped: Array<{ lexemeId: string; columnId: string; reason: string }>
-        }>
-      >('/api/faanjyut/batch-edit', {
-        method: 'POST',
-        body: { sessionId: sessionId.value, items },
-      })
-      for (const item of res.data.updated) {
-        const clearedState =
-          item.value === '' && item.previousValue !== '' ? 'cleared' : undefined
-        patchCell(
-          { lexemeId: item.lexemeId, columnId: item.columnId },
-          item.value,
-          item.version,
-          clearedState,
-        )
-        forgetDraft({ lexemeId: item.lexemeId, columnId: item.columnId })
-      }
-      if (recordUndo && res.data.updated.length) {
-        pushUndo({
-          kind: 'batch',
-          items: res.data.updated.map((u) => ({
-            address: { lexemeId: u.lexemeId, columnId: u.columnId },
-            previousValue: u.previousValue,
-            nextValue: u.value,
-          })),
-        })
-      }
-      if (res.data.skipped.length) {
-        toast.add({
-          title: `已更新 ${res.data.updated.length} 格，略過 ${res.data.skipped.length} 格`,
-          description: res.data.skipped[0]?.reason,
-          color: 'warning',
-        })
-      } else if (res.data.updated.length > 1) {
-        toast.add({
-          title: `已更新 ${res.data.updated.length} 格`,
-          color: 'success',
-        })
-      }
-      return res.data.updated.length > 0
-    } catch (cause) {
-      toast.add({
-        title: '批量更新失敗',
-        description: extractFaanJyutError(cause),
-        color: 'error',
-      })
-      return false
-    } finally {
-      for (const k of keys) pending.value[k] = false
-    }
-  }
+  const batch = useFaanjyutBatch({
+    rows, orderedIds, columnIndex, drafts, pending, sessionId, writeEnabled, error,
+    finish, awaitPendingSaves, applyRemote, patchCells,
+  })
 
   async function retryDraft(draft: CellDraft) {
+    if (!navigator.onLine || pending.value[addressKey(draft)] || editing.value) return false
     await begin(draft, undefined, true)
-    if (editing.value && sameCell(editing.value, draft)) {
-      updateValue(draft.value)
-      return await finish()
-    }
-    return false
+    return sameCell(editing.value, draft) && await finish()
   }
 
   async function retryAllDrafts() {
-    const list = [...draftList.value]
-    let okCount = 0
+    let saved = 0
+    const list = draftList.value
     for (const draft of list) {
-      const ok = await retryDraft(draft)
-      if (ok) okCount++
+      if (warnings.value || conflicts.value || !navigator.onLine) break
+      if (await retryDraft(draft)) saved++
     }
-    if (okCount > 0) {
-      toast.add({ title: `已儲存 ${okCount} 條草稿`, color: 'success' })
-    }
+    toast.add({ title: '已儲存 ' + saved + ' 條，待處理 ' + (list.length - saved) + ' 條',
+      color: saved === list.length ? 'success' : 'warning' })
   }
 
   function setSelectionRange(range: CellRange | null) {
@@ -986,21 +780,39 @@ export function useFaanjyutWorkspace() {
   }
 
   const selectionStats = computed(() => {
-    const cells = getSelectedRangeCells()
-    let filled = 0
-    let empty = 0
-    for (const addr of cells) {
-      const val = cellValue(getCell(addr))
-      if (val && val !== '_') filled++
-      else empty++
+    const stats = { total: 0, normal: 0, absent: 0, cleared: 0, empty: 0, missing: 0 }
+    const range = selectionRange.value
+    if (!range) return { ...stats, total: selected.value ? 1 : 0 }
+    const ids = orderedIds.value
+    const cols = visibleColumns.value
+    const r1 = ids.indexOf(range.anchor.lexemeId)
+    const r2 = ids.indexOf(range.focus.lexemeId)
+    const c1 = cols.findIndex(c => c.id === range.anchor.columnId)
+    const c2 = cols.findIndex(c => c.id === range.focus.columnId)
+    if (Math.min(r1, r2, c1, c2) < 0) return stats
+    const selectedCols = cols.slice(Math.min(c1, c2), Math.max(c1, c2) + 1)
+    stats.total = (Math.abs(r2 - r1) + 1) * selectedCols.length
+    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
+      const row = rowIndex.value.get(ids[r]!)
+      if (!row) {
+        stats.missing += selectedCols.length
+        continue
+      }
+      for (const col of selectedCols) {
+        const cell = row.cells[col.id]
+        if (cell?.state === 'absent') stats.absent++
+        else if (cell?.state === 'cleared') stats.cleared++
+        else if (cellValue(cell)) stats.normal++
+        else stats.empty++
+      }
     }
-    return { total: cells.length, filled, empty }
+    return stats
   })
 
   async function select(address: CellAddress, extendRange = false) {
     ++editGeneration
     acquiring.value = null
-    if (!sameCell(editing.value, address)) await finish()
+    if (!sameCell(editing.value, address)) void finish()
     const prev = selected.value
     selected.value = address
     if (extendRange && prev) {
@@ -1051,107 +863,6 @@ export function useFaanjyutWorkspace() {
     await select(address, extendRange)
     await loadWindow(row)
     if (enterEdit && sameCell(selected.value, address)) await begin(address)
-  }
-
-  async function undo() {
-    const entry = undoStack.value.pop()
-    if (!entry) return
-    if (entry.kind === 'batch') {
-      const ok = await batchEdit(
-        entry.items.map((item) => ({
-          lexemeId: item.address.lexemeId,
-          columnId: item.address.columnId,
-          value: item.previousValue,
-        })),
-        false,
-      )
-      if (ok) {
-        redoStack.value.push(entry)
-      } else {
-        undoStack.value.push(entry)
-      }
-      return
-    }
-    await loadWindow(
-      Math.max(0, orderedIds.value.indexOf(entry.address.lexemeId)),
-      true,
-    )
-    await begin(entry.address)
-    if (!editing.value) {
-      undoStack.value.push(entry)
-      return
-    }
-    if (editing.value._acquirePromise) await editing.value._acquirePromise
-    if (!editing.value) {
-      undoStack.value.push(entry)
-      return
-    }
-    if (editing.value.baseVersion !== entry.version) {
-      await finish(true)
-      undoStack.value.push(entry)
-      toast.add({
-        title: '此格已有後續修改，請在編輯歷史比較後還原。',
-        color: 'warning',
-      })
-      return
-    }
-    updateValue(entry.previousValue)
-    const ok = await finish(false, false)
-    if (ok) {
-      const nextVersion = getCell(entry.address)?.version ?? entry.version + 1
-      redoStack.value.push({ ...entry, version: nextVersion })
-    } else {
-      undoStack.value.push(entry)
-    }
-  }
-
-  async function redo() {
-    const entry = redoStack.value.pop()
-    if (!entry) return
-    if (entry.kind === 'batch') {
-      const ok = await batchEdit(
-        entry.items.map((item) => ({
-          lexemeId: item.address.lexemeId,
-          columnId: item.address.columnId,
-          value: item.nextValue,
-        })),
-        false,
-      )
-      if (ok) undoStack.value.push(entry)
-      else redoStack.value.push(entry)
-      return
-    }
-    await loadWindow(
-      Math.max(0, orderedIds.value.indexOf(entry.address.lexemeId)),
-      true,
-    )
-    await begin(entry.address)
-    if (!editing.value) {
-      redoStack.value.push(entry)
-      return
-    }
-    if (editing.value._acquirePromise) await editing.value._acquirePromise
-    if (!editing.value) {
-      redoStack.value.push(entry)
-      return
-    }
-    if (editing.value.baseVersion !== entry.version) {
-      await finish(true)
-      redoStack.value.push(entry)
-      toast.add({
-        title: '此格已有後續修改，無法重做。',
-        color: 'warning',
-      })
-      return
-    }
-    updateValue(entry.nextValue)
-    const ok = await finish(false, false)
-    if (ok) {
-      const nextVersion = getCell(entry.address)?.version ?? entry.version + 1
-      undoStack.value.push({ ...entry, version: nextVersion })
-    } else {
-      redoStack.value.push(entry)
-    }
   }
 
   const searchMatcher = computed<((text: string) => boolean) | null>(() => {
@@ -1291,8 +1002,7 @@ export function useFaanjyutWorkspace() {
     query.source = ''
     query.sortBy = 'matrixOrder'
     query.sortDir = 'asc'
-    undoStack.value = []
-    redoStack.value = []
+    batch.reset()
     saving.clear()
     currentCells.clear()
     resetWindow()
@@ -1336,8 +1046,8 @@ export function useFaanjyutWorkspace() {
     visibleColumns,
     query,
     sessionId,
-    canUndo,
-    canRedo,
+    storageError,
+    ...batch,
     sameCell,
     addressKey,
     cellValue,
@@ -1358,14 +1068,12 @@ export function useFaanjyutWorkspace() {
     finish,
     awaitPendingSaves,
     updateValue,
-    batchEdit,
     retryDraft,
     retryAllDrafts,
     navigateCell,
-    undo,
-    redo,
     confirmWarnings,
     forgetDraft,
+    recoverDraft: persistEnrichedDraft,
     isCellSearchHit,
     findNextHit,
     activate,

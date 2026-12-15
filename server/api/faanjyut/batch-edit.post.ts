@@ -6,16 +6,21 @@ import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
 import { workspaceCanEdit } from '../../utils/faanjyut/workspace'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
+import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
+import { checkSenseEdits } from '../../utils/faanjyut/sense-check'
 import { writeWorkspaceCell } from '../../utils/faanjyut/cell-service'
 
 const Body = z.object({
   sessionId: z.string().min(1).max(128),
+  ackWarnings: z.array(z.string()).optional(),
   items: z
     .array(
       z.object({
         lexemeId: z.string().min(1),
         columnId: z.string().min(1),
         value: z.string().max(5000),
+        baseVersion: z.number().int().nonnegative(),
+        restoreNull: z.boolean().optional(),
       }),
     )
     .min(1)
@@ -34,98 +39,61 @@ export default defineEventHandler(async (event) => {
 
   const columnIds = [...new Set(body.items.map((item) => item.columnId))]
   const lexemeIds = [...new Set(body.items.map((item) => item.lexemeId))]
-  const now = new Date()
-
-  const [columns, lexemes, activeLeases] = await Promise.all([
-    FaanJyutColumn.find({
-      id: { $in: columnIds },
-      sourceBook: FAANJYUT_SOURCE_BOOK,
-    }).lean(),
-    Lexeme.find({
-      id: { $in: lexemeIds },
-      'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
-      'status.publicationStatus': { $ne: 'archived' },
-    }).lean(),
-    db
-      .collection('faanjyut_leases')
-      .find({
-        lexemeId: { $in: lexemeIds },
-        columnId: { $in: columnIds },
-        expiresAt: { $gt: now },
-      })
-      .toArray(),
-  ])
-
-  const colMap = new Map(columns.map((c) => [c.id, c]))
-  const lexMap = new Map(lexemes.map((l) => [l.id, l]))
-  const lockedByPeer = new Map<string, string>()
-  for (const lease of activeLeases) {
-    if (lease.userId !== user.id || lease.sessionId !== body.sessionId) {
-      lockedByPeer.set(
-        `${lease.lexemeId}:${lease.columnId}`,
-        lease.name || '協作者',
-      )
-    }
-  }
-
-  const updated: Array<{
-    lexemeId: string
-    columnId: string
-    value: string
-    previousValue: string
-    version: number
-  }> = []
-  const skipped: Array<{ lexemeId: string; columnId: string; reason: string }> = []
-
+  const columns = await FaanJyutColumn.find({
+    id: { $in: columnIds }, sourceBook: FAANJYUT_SOURCE_BOOK,
+  }).lean()
+  const byColumn = new Map(columns.map(c => [c.id, c]))
   const session = await mongoose.connection.startSession()
   try {
-    await session.withTransaction(async () => {
+    const data = await session.withTransaction(async () => {
+      const now = new Date()
+      await db.collection<any>('faanjyut_row_gates').bulkWrite(
+        lexemeIds.sort().map(_id => ({
+          updateOne: { filter: { _id }, update: { $inc: { revision: 1 } }, upsert: true },
+        })), { session },
+      )
+      const lexemes = await Lexeme.find({
+        id: { $in: lexemeIds }, 'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+        'status.publicationStatus': { $ne: 'archived' },
+      }).session(session).lean()
+      const byLexeme = new Map(lexemes.map(l => [l.id, l]))
+      const scope = { lexemeId: { $in: lexemeIds }, columnId: { $in: columnIds } }
+      const leases = await db.collection('faanjyut_leases')
+        .find({ ...scope, expiresAt: { $gt: now } }, { session }).toArray()
+      const versions = await FaanJyutCellState.find(scope).select('lexemeId columnId version').session(session).lean()
+      const locks = new Map(leases.map(l => [l.lexemeId + ':' + l.columnId, l.name || '協作者']))
+      const current = new Map(versions.map(c => [c.lexemeId + ':' + c.columnId, c.version]))
+      const skipped = []
+      const accepted = []
       for (const item of body.items) {
-        const col = colMap.get(item.columnId)
-        const lex = lexMap.get(item.lexemeId)
-        if (!col || !lex || !workspaceCanEdit(col, user)) {
-          skipped.push({ lexemeId: item.lexemeId, columnId: item.columnId, reason: '無權編輯' })
-          continue
-        }
-        const field = FAANJYUT_METADATA_FIELDS[col.sourceColumnLetter ?? '']
-        if (field?.startsWith('theme.')) {
-          skipped.push({ lexemeId: item.lexemeId, columnId: item.columnId, reason: '詞場列請用詞場編輯器' })
-          continue
-        }
-        if (!field && col.sourceRole !== 'domestic' && col.sourceRole !== 'external') {
-          skipped.push({ lexemeId: item.lexemeId, columnId: item.columnId, reason: '此格不可編輯' })
-          continue
-        }
-        const peer = lockedByPeer.get(`${item.lexemeId}:${item.columnId}`)
-        if (peer) {
-          skipped.push({ lexemeId: item.lexemeId, columnId: item.columnId, reason: `${peer} 正在編輯` })
-          continue
-        }
-
-        const res = await writeWorkspaceCell({
-          session,
-          db,
-          lexeme: lex as any,
-          column: col as any,
-          rawValue: item.value,
-          user,
-          now,
-          emitEvent: true,
-        })
-        if (res.changed) {
-          updated.push({
-            lexemeId: item.lexemeId,
-            columnId: item.columnId,
-            value: res.value,
-            previousValue: res.previousValue,
-            version: res.version,
-          })
-        }
+        const key = item.lexemeId + ':' + item.columnId
+        const column = byColumn.get(item.columnId)
+        const field = FAANJYUT_METADATA_FIELDS[column?.sourceColumnLetter ?? '']
+        let reason = ''
+        if (!column || !workspaceCanEdit(column, user)) reason = '此列只讀'
+        else if (!byLexeme.has(item.lexemeId)) reason = '詞條已移除'
+        else if (field?.startsWith('theme.')) reason = '請使用詞場編輯器'
+        else if (field && item.value.trim() === '_') reason = '此列不適用「無此詞」'
+        else if (!field && item.value.length > 500) reason = '方音過長'
+        else if (locks.has(key)) reason = locks.get(key) + ' 正在編輯'
+        else if ((current.get(key) ?? 0) !== item.baseVersion) reason = '此格已有後續修改'
+        if (reason) skipped.push({ ...item, reason })
+        else accepted.push(item)
       }
+      if (accepted.length) await checkSenseEdits(session, accepted, body.ackWarnings)
+      const updated = []
+      for (const item of accepted) {
+        const { lexemeId, columnId, value, baseVersion, restoreNull } = item
+        const result = await writeWorkspaceCell({
+          session, db, lexeme: byLexeme.get(lexemeId)!, column: byColumn.get(columnId)!,
+          rawValue: value, baseVersion, restoreNull, user, now, emitEvent: true,
+        })
+        if (result.changed) updated.push({ lexemeId, columnId, ...result })
+      }
+      return { updated, skipped }
     })
+    return { success: true, data }
   } finally {
     await session.endSession()
   }
-
-  return { success: true, data: { updated, skipped } }
 })

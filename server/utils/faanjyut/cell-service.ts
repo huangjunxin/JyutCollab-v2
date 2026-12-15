@@ -10,7 +10,7 @@ import { Entry } from '../Entry'
 import { Lexeme } from '../Lexeme'
 import { FaanJyutCellState } from '../FaanJyutCellState'
 import { computeCellState, entryCellView, type MatrixCellDoc, type MatrixCellStateName } from './matrix'
-import { normalizeDefinition } from './workspace'
+import { normalizeDefinition } from '../../../shared/faanjyut-senses'
 import { buildCompositePronunciation } from './composite'
 import {
   applySet,
@@ -97,6 +97,7 @@ export interface WriteWorkspaceCellArgs {
   lexeme: CellsLexemeDoc
   column: CellsColumnDoc & { sourceColumnLetter?: string }
   rawValue: string
+  restoreNull?: boolean
   user: CellsUser
   /** 若提供則校驗樂觀鎖版本（不匹配拋 409） */
   baseVersion?: number
@@ -109,6 +110,8 @@ export interface WriteWorkspaceCellArgs {
 
 export interface WriteWorkspaceCellResult {
   changed: boolean
+  state: MatrixCellStateName
+  previousState: MatrixCellStateName
   value: string
   previousValue: string
   version: number
@@ -142,9 +145,13 @@ export async function writeWorkspaceCell(
     })
   }
 
-  if (current.value === value) {
+  const restoreNull = !!args.restoreNull && !value
+  const state = restoreNull ? 'null' : !value ? 'cleared' : value === '_' ? 'absent' : 'normal'
+  if (current.value === value && (!restoreNull || current.state === 'null')) {
     return {
       changed: false,
+      previousState: current.state,
+      state: current.state,
       value,
       previousValue: current.value,
       version: current.version
@@ -242,6 +249,13 @@ export async function writeWorkspaceCell(
     throw error
   }
 
+  if (restoreNull) {
+    await FaanJyutCellState.updateOne(
+      { lexemeId: lexeme.id, columnId: column.id },
+      { $set: { 'status.flags.restoredNull': true, 'status.flags.explicitlyCleared': false } },
+      { session },
+    )
+  }
   const nextVersion = current.version + 1
   await db.collection('faanjyut_cell_history').insertOne(
     {
@@ -250,6 +264,8 @@ export async function writeWorkspaceCell(
       userId: user.id,
       value,
       previousValue: current.value,
+      previousState: current.state,
+      state,
       version: nextVersion,
       createdAt: now
     },
@@ -264,6 +280,7 @@ export async function writeWorkspaceCell(
           lexemeId: lexeme.id,
           columnId: column.id,
           value,
+          state,
           version: nextVersion,
           userId: user.id
         },
@@ -276,6 +293,8 @@ export async function writeWorkspaceCell(
 
   return {
     changed: true,
+    previousState: current.state,
+    state,
     value,
     previousValue: current.value,
     version: nextVersion

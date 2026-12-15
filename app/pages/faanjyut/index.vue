@@ -399,7 +399,7 @@
               }}
             </span>
             <span v-if="selectionStats.total > 1">
-              · 已選 {{ selectionStats.total }} 格（已填 {{ selectionStats.filled }} / 空白 {{ selectionStats.empty }}）
+              · 已選 {{ selectionStats.total }} 格（有值 {{ selectionStats.normal }} · 未填 {{ selectionStats.empty }} · 無此詞 {{ selectionStats.absent }} · 已清空 {{ selectionStats.cleared }} · 待載入 {{ selectionStats.missing }}）
             </span>
             <span v-else-if="selectedRow?.sourceKey">
               · {{ selectedRow.sourceKey }}
@@ -461,6 +461,7 @@
       :lexeme-id="rowTarget"
       :columns="columns"
       @committed="rowsChanged"
+      @history="showHistory"
     />
     <FaanjyutCreateLexemeModal
       v-model:open="createOpen"
@@ -475,10 +476,23 @@
       :lexeme-id="themeRow"
       :columns="columns"
       :session-id="sessionId"
-      :load-options="loadThemeOptions"
       @saved="applyConfirmedChanges"
     />
 
+    <div v-if="batchProgress || copying" class="fj-notice-banner" role="status">
+      {{ copying ? '正在載入選區…' : batchProgress }}
+      <button v-if="batchProgress" class="fj-link" @click="stopBatch">完成這批後停止</button>
+    </div>
+    <UModal :open="!!batchPrompt" :title="batchPrompt?.title" @update:open="v => { if (!v) answerBatch(false) }">
+      <template #body>
+        <pre class="max-h-[55vh] overflow-auto whitespace-pre-wrap text-xs">{{ batchPrompt?.lines.join('\n') }}</pre>
+      </template>
+      <template #footer>
+        <button class="fj-button" @click="copyText(batchPrompt?.lines.join('\n') || '')">複製清單</button>
+        <button class="fj-button" @click="answerBatch(false)">{{ batchPrompt?.action ? '取消' : '關閉' }}</button>
+        <button v-if="batchPrompt?.action" class="fj-button fj-primary" @click="answerBatch(true)">{{ batchPrompt.action }}</button>
+      </template>
+    </UModal>
     <UModal v-model:open="draftsOpen" title="尚未儲存的草稿" :ui="{ content: 'rounded-none' }">
       <template #content>
         <div class="fj-dialog">
@@ -488,11 +502,13 @@
               v-if="draftList.length"
               type="button"
               class="fj-button fj-primary"
-              @click="retryAllDrafts"
+              :disabled="!!editing || !!pendingCount || retrying"
+              @click="retryAll"
             >
               全部重試儲存
             </button>
           </div>
+          <button v-if="draftList.length" class="fj-link" @click="copyText(draftList.map(d => [draftLabel(d),d.value].join('\t')).join('\n'))">複製全部草稿</button>
           <p v-if="!draftList.length" class="fj-count">沒有未儲存的草稿</p>
           <article
             v-for="draft in draftList"
@@ -514,11 +530,12 @@
             <p v-if="draft.definitionSnippet" class="fj-count truncate mt-1">
               {{ draft.definitionSnippet }}
             </p>
+            <span class="fj-count">{{ new Date(draft.updatedAt).toLocaleString('zh-HK') }} · {{ pending[addressKey(draft)] ? '儲存中' : workspace.sameCell(editing, draft) ? '編輯中' : draft.error ? '需處理' : '本機草稿' }}</span>
             <pre>{{ draft.value || '（清空）' }}</pre>
             <p v-if="draft.error" class="text-red-600 dark:text-red-400 text-xs mb-2">
               {{ draft.error }}
             </p>
-            <div class="flex gap-2">
+            <div v-if="!pending[addressKey(draft)] && !workspace.sameCell(editing, draft) && !retrying" class="flex gap-2">
               <button type="button" class="fj-button fj-primary" @click="retrySingleDraft(draft)">
                 重試儲存
               </button>
@@ -528,7 +545,7 @@
               <button type="button" class="fj-button" @click="copyText(draft.value)">
                 複製
               </button>
-              <button type="button" class="fj-button" @click="forgetDraft(draft)">
+              <button type="button" class="fj-button" @click="discardDraft(draft)">
                 捨棄
               </button>
             </div>
@@ -545,7 +562,7 @@
     >
       <template #content>
         <div v-if="conflicts" class="fj-dialog">
-          <h2>此格已有衝突修改</h2>
+          <h2>{{ draftLabel(conflicts) }} · 修改有衝突</h2>
           <div class="fj-diff-block">
             <div class="fj-count">他人目前值（對比原值）</div>
             <div class="fj-diff-box">
@@ -574,6 +591,8 @@
           </div>
           <div class="fj-diff-block">
             <div class="fj-count">最終合併結果（可直接編輯後儲存）</div>
+            <button class="fj-link mr-2" @click="mergedConflictValue = cellValue(getCell(conflicts))">取目前值</button>
+            <button class="fj-link" @click="mergedConflictValue = conflicts.value">取我的草稿</button>
             <textarea v-model="mergedConflictValue" class="fj-merge-textarea" rows="3" />
           </div>
           <div class="flex gap-2 mt-3 justify-end">
@@ -583,7 +602,7 @@
             <button type="button" class="fj-button" @click="conflicts = null">
               保留草稿稍後處理
             </button>
-            <button type="button" class="fj-button fj-primary" @click="saveMergedConflict">
+            <button type="button" class="fj-button fj-primary"  :disabled="merging" @click="saveMergedConflict">
               儲存合併結果
             </button>
           </div>
@@ -606,7 +625,7 @@
             </li>
           </ul>
           <div class="flex gap-2 mt-4 justify-end">
-            <button type="button" class="fj-button" @click="confirmWarnings(false)">
+            <button type="button" class="fj-button" @click="returnToWarning">
               保留草稿，返回檢查
             </button>
             <button type="button" class="fj-button fj-primary" @click="confirmWarnings(true)">
@@ -636,6 +655,7 @@ import { useAgentPageContext } from '~/composables/useAgentPageContext'
 import { useMobileBreakpoint } from '~/composables/useMobileBreakpoint'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
+import { copyGridText, isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
 import { diffStrings } from '~/utils/faanjyutDiff'
 
 defineOptions({ name: 'faanjyut-matrix' })
@@ -702,7 +722,7 @@ const {
   finish,
   awaitPendingSaves,
   updateValue,
-  batchEdit,
+  batchEdit, batchPrompt, batchBusy, batchProgress, answerBatch, stopBatch, storageError,
   retryDraft,
   retryAllDrafts,
   navigateCell,
@@ -758,6 +778,10 @@ const themeOptions = shallowRef<WorkspaceThemeOption[]>([])
 let themeOptionsRequest: Promise<WorkspaceThemeOption[]> | undefined
 const lastCreatedLexemeId = ref<string | null>(null)
 const mergedConflictValue = ref('')
+const conflictBase = ref({ version: 0, value: '' })
+const merging = ref(false)
+const copying = ref(false)
+const retrying = ref(false)
 
 const ctxOpen = ref(false)
 const ctxPos = ref({ x: 0, y: 0 })
@@ -808,7 +832,8 @@ const presetDirty = computed(
 )
 
 const syncStatus = computed(() => {
-  if (draftList.value.some((d) => d.error) || !connected.value) {
+  if (storageError.value) return { tone: 'warn', label: '本機儲存失敗', title: storageError.value }
+  if ((draftList.value.length && !pendingCount.value) || draftList.value.some(d => d.error) || !connected.value) {
     return {
       tone: 'warn',
       label: !connected.value
@@ -963,7 +988,9 @@ const previousView = ref<{
 } | null>(null)
 
 watch(conflicts, (c) => {
-  if (c) mergedConflictValue.value = c.value
+  if (!c) return
+  mergedConflictValue.value = c.value
+  conflictBase.value = { version: getCell(c)?.version ?? 0, value: cellValue(getCell(c)) }
 })
 
 function personColor(id: string) {
@@ -1212,6 +1239,11 @@ async function beginCell(address: CellAddress, replacement?: string) {
     return
   }
   const column = columns.value.find((c) => c.id === address.columnId)
+  if (batchBusy.value) return
+  if (!rows.value.some(r => r.id === address.lexemeId) || loading.value || (loadingWindow.value && !getCell(address))) {
+    toast.add({ title: '請等候資料載入後再編輯', color: 'warning' })
+    return
+  }
   if (
     column &&
     ['DI', 'DJ', 'DK'].includes(column.sourceColumnLetter || '') &&
@@ -1247,43 +1279,24 @@ async function saveMobileCell(address: CellAddress, val: string) {
 async function pasteMatrix(start: CellAddress, matrix: string[][]) {
   const cols = grid.value?.orderedColumns ?? visibleColumns.value
   const ids = orderedIds.value
-  const rangeCells = getSelectedRangeCells(cols)
-
-  if (matrix.length === 1 && matrix[0]?.length === 1 && rangeCells.length > 1) {
-    const val = matrix[0]![0]!
-    const items = rangeCells
-      .filter((addr) => {
-        const col = cols.find((c) => c.id === addr.columnId)
-        return col?.canEdit && !['DI', 'DJ', 'DK'].includes(col.sourceColumnLetter || '')
-      })
-      .map((addr) => ({ ...addr, value: val }))
-    if (items.length) await batchEdit(items)
+  const cells = getSelectedRangeCells(cols)
+  if (matrix.length === 1 && matrix[0]?.length === 1) {
+    await batchEdit(cells.map(addr => ({ ...addr, value: matrix[0]![0]! })))
     return
   }
-
-  const startRow = ids.indexOf(start.lexemeId)
-  const startCol = cols.findIndex((c) => c.id === start.columnId)
-  if (startRow < 0 || startCol < 0) return
-
-  const items: Array<{ lexemeId: string; columnId: string; value: string }> = []
-  for (let dr = 0; dr < matrix.length; dr++) {
-    const r = startRow + dr
-    if (r >= ids.length) break
-    const rowVals = matrix[dr]!
-    for (let dc = 0; dc < rowVals.length; dc++) {
-      const c = startCol + dc
-      if (c >= cols.length) break
-      const col = cols[c]!
-      if (col.canEdit && !['DI', 'DJ', 'DK'].includes(col.sourceColumnLetter || '')) {
-        items.push({
-          lexemeId: ids[r]!,
-          columnId: col.id,
-          value: rowVals[dc] ?? '',
-        })
-      }
-    }
-  }
-  if (items.length) await batchEdit(items)
+  const first = cells[0] ?? start
+  const top = ids.indexOf(first.lexemeId)
+  const left = cols.findIndex(c => c.id === first.columnId)
+  if (top < 0 || left < 0) return
+  const items: Array<CellAddress & { value: string }> = []
+  const skipped: string[] = []
+  matrix.forEach((line, r) => line.forEach((value, c) => {
+    const lexemeId = ids[top + r]
+    const columnId = cols[left + c]?.id
+    if (!lexemeId || !columnId) skipped.push('來源 ' + (r + 1) + ' 行 ' + (c + 1) + ' 列 · 超出範圍 · ' + value)
+    else items.push({ lexemeId, columnId, value })
+  }))
+  await batchEdit(items, skipped)
 }
 
 async function navigate(dx: number, dy: number, edit = false, extendRange = false) {
@@ -1377,6 +1390,7 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
     const c = columns.value.find((item) => item.id === addr.columnId)
     return c?.canEdit && !['DI', 'DJ', 'DK'].includes(c.sourceColumnLetter || '')
   })
+  const absentCount = editableRange.filter(a => isLanguageColumn(columns.value.find(c => c.id === a.columnId))).length
   const multi = rangeCells.length > 1
   const canEditSingle = writeEnabled.value && !!col?.canEdit
 
@@ -1384,18 +1398,18 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
   ctxItems.value = [
     {
       key: 'edit',
-      label: multi ? `編輯首格 (${col?.label})` : '編輯此格',
+      label: multi ? `編輯此格 (${col?.label})` : '編輯此格',
       shortcut: 'Enter',
       disabled: !canEditSingle,
       action: () => void beginCell(address),
     },
     {
       key: 'absent',
-      label: multi ? `批量標為無此詞 (${editableRange.length})` : '標為無此詞 (_)',
+      label: multi ? `批量標為無此詞 (${absentCount})` : '標為無此詞 (_)',
       shortcut: 'Ctrl+Shift+X',
-      disabled: !editableRange.length || !writeEnabled.value,
+      disabled: !absentCount || !writeEnabled.value,
       action: () =>
-        void batchEdit(editableRange.map((a) => ({ ...a, value: '_' }))),
+        void batchEdit(rangeCells.map((a) => ({ ...a, value: '_' }))),
     },
     {
       key: 'clear',
@@ -1403,7 +1417,7 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
       shortcut: 'Del',
       disabled: !editableRange.length || !writeEnabled.value,
       action: () =>
-        void batchEdit(editableRange.map((a) => ({ ...a, value: '' }))),
+        void batchEdit(rangeCells.map((a) => ({ ...a, value: '' }))),
     },
     { key: 'd1', divider: true },
     {
@@ -1723,32 +1737,19 @@ async function copyText(value: string) {
 }
 
 async function copyCell(address: CellAddress) {
-  const cols = grid.value?.orderedColumns ?? visibleColumns.value
-  const rangeCells = getSelectedRangeCells(cols)
-  if (rangeCells.length > 1 && selectionRange.value) {
-    const r1 = orderedIds.value.indexOf(selectionRange.value.anchor.lexemeId)
-    const r2 = orderedIds.value.indexOf(selectionRange.value.focus.lexemeId)
-    const c1 = cols.findIndex((c) => c.id === selectionRange.value!.anchor.columnId)
-    const c2 = cols.findIndex((c) => c.id === selectionRange.value!.focus.columnId)
-    const rMin = Math.min(r1, r2)
-    const rMax = Math.max(r1, r2)
-    const cMin = Math.min(c1, c2)
-    const cMax = Math.max(c1, c2)
-    const lines: string[] = []
-    for (let r = rMin; r <= rMax; r++) {
-      const vals: string[] = []
-      for (let c = cMin; c <= cMax; c++) {
-        vals.push(cellValue(getCell({ lexemeId: orderedIds.value[r]!, columnId: cols[c]!.id })))
-      }
-      lines.push(vals.join('\t'))
-    }
-    await copyText(lines.join('\n'))
-    return
+  if (copying.value) return
+  const cells = selectionRange.value ? getSelectedRangeCells() : [address]
+  const ids = [...new Set(cells.map(c => c.lexemeId))]
+  const cols = [...new Set(cells.map(c => c.columnId))]
+  copying.value = true
+  try {
+    const snapshot = await readGridRows(ids, cols, rows.value)
+    await copyText(copyGridText(snapshot, cells))
+  } catch (e) {
+    toast.add({ title: extractFaanJyutError(e, '未能複製整個選區'), color: 'error' })
+  } finally {
+    copying.value = false
   }
-  const index = orderedIds.value.indexOf(address.lexemeId)
-  if (index < 0) return
-  await loadWindow(index)
-  await copyText(cellValue(getCell(address)))
 }
 
 function shareAddress(address: CellAddress) {
@@ -1756,6 +1757,29 @@ function shareAddress(address: CellAddress) {
   url.searchParams.set('lexeme', address.lexemeId)
   url.searchParams.set('column', address.columnId)
   void copyText(url.href)
+}
+
+function draftLabel(draft: CellDraft) {
+  const row = rows.value.find(r => r.id === draft.lexemeId)
+  const col = columns.value.find(c => c.id === draft.columnId)
+  return [draft.representativeChar || row?.representativeChar?.display, draft.sourceKey || row?.sourceKey || draft.lexemeId, col?.label].filter(Boolean).join(' · ')
+}
+
+function discardDraft(draft: CellDraft) {
+  forgetDraft(draft)
+  toast.add({ title: '已捨棄草稿', actions: [{ label: '撤回', onClick: () => workspace.recoverDraft(draft) }] })
+}
+
+async function retryAll() {
+  retrying.value = true
+  try { await retryAllDrafts() } finally { retrying.value = false }
+}
+
+async function returnToWarning() {
+  const draft = warnings.value?.draft
+  if (!draft) return
+  await locate(draft)
+  await confirmWarnings(false)
 }
 
 async function restoreDraft(draft: CellDraft) {
@@ -1766,18 +1790,19 @@ async function restoreDraft(draft: CellDraft) {
 
 async function retrySingleDraft(draft: CellDraft) {
   const ok = await retryDraft(draft)
-  if (ok) toast.add({ title: '已儲存草稿', color: 'success' })
+  toast.add({ title: ok ? '已儲存草稿' : '仍有草稿待處理', color: ok ? 'success' : 'warning' })
 }
 
 async function saveMergedConflict() {
   const draft = conflicts.value
-  if (!draft) return
-  conflicts.value = null
-  await locate(draft)
-  await begin(draft, mergedConflictValue.value)
-  if (editing.value) {
-    updateValue(mergedConflictValue.value)
-    await finish()
+  if (!draft || merging.value) return
+  merging.value = true
+  try {
+    await locate(draft)
+    await begin(draft, mergedConflictValue.value, false, conflictBase.value)
+    if (workspace.sameCell(editing.value, draft) && await finish()) conflicts.value = null
+  } finally {
+    merging.value = false
   }
 }
 
@@ -1790,6 +1815,7 @@ async function restoreHistory(payload: {
   target: CellAddress
   value: string
   expectedVersion: number
+  restoreNull?: boolean
 }) {
   await locate(payload.target)
   const column = columns.value.find(
@@ -1806,18 +1832,15 @@ async function restoreHistory(payload: {
     themeOpen.value = true
     return
   }
-  await begin(payload.target)
-  if (!editing.value) return
-  if (
-    payload.expectedVersion !== undefined &&
-    editing.value.baseVersion !== payload.expectedVersion
-  ) {
-    await finish(true)
-    toast.add({ title: '此格已有後續修改，請重新比較記錄。', color: 'warning' })
+  const current = getCell(payload.target)
+  if ((current?.version ?? 0) !== payload.expectedVersion || drafts.value[addressKey(payload.target)]) {
+    toast.add({ title: '此格已有後續修改或草稿，請先比較內容。', color: 'warning' })
     return
   }
-  updateValue(payload.value)
-  await finish()
+  await begin(payload.target, payload.value, false, {
+    version: payload.expectedVersion, value: cellValue(current), restoreNull: payload.restoreNull,
+  })
+  if (workspace.sameCell(editing.value, payload.target) && await finish()) await panels.value?.reload()
 }
 
 function warningText(value: unknown) {
@@ -1994,7 +2017,7 @@ onBeforeUnmount(() => {
 onBeforeRouteLeave(async () => {
   await finish()
   await awaitPendingSaves()
-  if (warnings.value || conflicts.value) return false
+  if (warnings.value || conflicts.value || batchBusy.value) return false
   return true
 })
 

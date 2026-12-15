@@ -16,7 +16,7 @@ export function useFaanjyutCollaboration(options: {
   getWarningDraft: () => EditSession | null
   getCellVersion: (address: CellAddress) => number
   isPendingCell: (key: string) => boolean
-  onCellPatch: (address: CellAddress, value: string, version: number) => void
+  onCellPatch: (address: CellAddress, value: string, version: number, state?: string) => void
   onLeaseExpired: (session: EditSession) => void
   onReconnect: () => void
   onOrderChanged: () => void
@@ -35,7 +35,7 @@ export function useFaanjyutCollaboration(options: {
   )
 
   const leaseEvents = new Map<string, number>()
-  const remoteChanges = new Map<string, { value: string; version: number }>()
+  const remoteChanges = new Map<string, { value: string; version: number; state?: string }>()
   let leaseRevision = 0
   let events: EventSource | null = null
   let heartbeat: ReturnType<typeof setInterval> | undefined
@@ -110,7 +110,7 @@ export function useFaanjyutCollaboration(options: {
     if (!remote) return
     remoteChanges.delete(key)
     if (remote.version > options.getCellVersion(address)) {
-      options.onCellPatch(address, remote.value, remote.version)
+      options.onCellPatch(address, remote.value, remote.version, remote.state)
     }
   }
 
@@ -207,7 +207,7 @@ export function useFaanjyutCollaboration(options: {
       if (!isHidden) {
         tasks.push(publishPresence(!connected.value || Date.now() >= nextPresenceSnapshot))
       }
-      if (session) tasks.push(renewLease(session))
+      if (session?.token) tasks.push(renewLease(session))
       if (tasks.length) await Promise.all(tasks)
     } finally {
       ticking = false
@@ -297,10 +297,10 @@ export function useFaanjyutCollaboration(options: {
           sameCell(options.getWarningDraft(), payload)
         ) {
           if (payload.version > (remoteChanges.get(key)?.version ?? -1)) {
-            remoteChanges.set(key, { value: payload.value, version: payload.version })
+            remoteChanges.set(key, { value: payload.value, version: payload.version, state: payload.state })
           }
         } else if (payload.version > options.getCellVersion(payload)) {
-          options.onCellPatch(payload, payload.value, payload.version)
+          options.onCellPatch(payload, payload.value, payload.version, payload.state)
         }
       } else if (
         message.type === 'comment.changed' &&
@@ -346,7 +346,7 @@ export function useFaanjyutCollaboration(options: {
   function onPageHide() {
     if (!active) return
     const activeLease = options.getEditing() ?? options.getWarningDraft()
-    if (activeLease && sessionId.value) {
+    if (activeLease?.token && sessionId.value) {
       sendKeepalivePost('/api/faanjyut/lease', {
         lexemeId: activeLease.lexemeId,
         columnId: activeLease.columnId,

@@ -18,7 +18,7 @@ let eventStream: {
 
 async function workspace() {
   const store = new Map<string, string>()
-  vi.stubGlobal('localStorage', { getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) })
+  vi.stubGlobal('localStorage', { get length() { return store.size }, key: (i: number) => [...store.keys()][i], removeItem: (key: string) => store.delete(key), getItem: (key: string) => store.get(key) ?? null, setItem: (key: string, value: string) => store.set(key, value) })
   vi.stubGlobal('navigator', { onLine: true })
   vi.stubGlobal('EventSource', class { onopen = null; onerror = null; onmessage = null; constructor() { eventStream = this } close() {} })
   const state = useFaanjyutWorkspace()
@@ -39,6 +39,24 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks() })
 
 describe('泛粵工作區編輯', () => {
+  it('提前離格仍在取得編輯權後提交原格，保留新選格', async () => {
+    const state = await workspace()
+    const lease = deferred<any>()
+    fetcher.mockImplementation(async (url: string, options: any) => {
+      if (url.endsWith('/lease')) return lease.promise
+      if (url.endsWith('/edit')) return envelope({ ...options.body, version: 2, state: 'normal' })
+      return envelope({})
+    })
+    await state.begin(address, '快')
+    await state.select({ ...address, lexemeId: 'next' })
+    lease.resolve(envelope({ token: 't', expiresAt: 'later', value: '舊', version: 1 }))
+    await state.awaitPendingSaves()
+    expect(state.selected.value?.lexemeId).toBe('next')
+    expect(state.getCell(address)?.raw).toBe('快')
+    expect(state.draftList.value).toHaveLength(0)
+    await state.deactivate()
+  })
+
   it('等待租約時保留連續輸入', async () => {
     const state = await workspace()
     const lease = deferred<any>()
@@ -178,7 +196,7 @@ describe('泛粵工作區編輯', () => {
     expect(state.warnings.value?.messages).toEqual(['請檢查'])
     await state.confirmWarnings(true)
     expect(edits[1].mutationId).toBe(edits[0].mutationId)
-    expect(edits[1].ackWarnings).toBe(true)
+    expect(edits[1].ackWarnings).toEqual(['請檢查'])
     expect(state.drafts.value['row:col']).toBeUndefined()
     await state.deactivate()
   })
@@ -187,8 +205,10 @@ describe('泛粵工作區編輯', () => {
     const state = await workspace()
     vi.stubGlobal('navigator', { onLine: false })
     await state.begin(address, '字')
-    expect(state.editing.value).toBeNull()
-    expect(state.drafts.value['row:col']?.value).toBe('字')
+    await state.begin(address, '音')
+    expect(state.editing.value?.value).toBe('字音')
+    await state.finish()
+    expect(state.drafts.value['row:col']?.value).toBe('字音')
     expect(fetcher.mock.calls.filter(([url]) => url.endsWith('/lease'))).toHaveLength(0)
     await state.deactivate()
   })

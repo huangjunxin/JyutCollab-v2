@@ -250,7 +250,7 @@
             <span
               v-if="isFillHandleCell(item.id, column.column.id)"
               class="fj-fill-handle"
-              title="向下拖曳批量填充"
+              title="拖曳延續最接近的邊界行"
               @pointerdown.stop.prevent="startFillDrag(item.id, column.column.id)"
             />
           </template>
@@ -331,6 +331,7 @@ import type {
   WorkspacePresence,
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
+import { parseGridText, isThemeColumn } from '~/utils/faanjyutGrid'
 import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
 import { faanJyutCellInputValue } from '~/utils/faanjyutFormat'
@@ -622,12 +623,12 @@ function isFillHandleCell(lexemeId: string, columnId: string): boolean {
     return (
       rowIndexMap.value.get(lexemeId) === b.rMax &&
       colIndexMap.value.get(columnId) === b.cMax &&
-      !!orderedColumns.value[b.cMax]?.canEdit
+      !isThemeColumn(orderedColumns.value[b.cMax]) && !!orderedColumns.value[b.cMax]?.canEdit
     )
   }
   return (
     isSelected(lexemeId, columnId) &&
-    !!props.columns.find((c) => c.id === columnId)?.canEdit
+    !!props.columns.find((c) => c.id === columnId && !isThemeColumn(c))?.canEdit
   )
 }
 
@@ -801,13 +802,6 @@ function focusGrid() {
 }
 
 function beginCell(address: CellAddress, replacement?: string) {
-  if (
-    !props.writeEnabled ||
-    !props.columns.find((column) => column.id === address.columnId)?.canEdit ||
-    peerLock(address.lexemeId, address.columnId)
-  ) {
-    return
-  }
   emit('begin', address, replacement)
 }
 
@@ -852,30 +846,29 @@ function onCellPointerEnter(lexemeId: string, columnId: string) {
 function startFillDrag(lexemeId: string, columnId: string) {
   fillDragColumnId.value = columnId
   fillTargetLexemeId.value = lexemeId
-  const onEnd = () => {
-    const startId = props.selected?.lexemeId
-    const endId = fillTargetLexemeId.value
+  const b = rangeBounds.value
+  const from = b?.rMin ?? props.ids.indexOf(lexemeId)
+  const to = b?.rMax ?? from
+  const cols = b ? orderedColumns.value.slice(b.cMin, b.cMax + 1) : props.columns.filter(c => c.id === columnId)
+  const cancel = () => {
     fillDragColumnId.value = null
     fillTargetLexemeId.value = null
     window.removeEventListener('pointerup', onEnd)
-    if (!startId || !endId || startId === endId) return
-    const r1 = props.ids.indexOf(startId)
-    const r2 = props.ids.indexOf(endId)
-    if (r1 < 0 || r2 < 0) return
-    const srcCell = rowMap.value.get(startId)?.cells[columnId]
-    const fillVal = valueOf(srcCell)
-    const minR = Math.min(r1, r2)
-    const maxR = Math.max(r1, r2)
-    const items: Array<{ lexemeId: string; columnId: string; value: string }> = []
-    for (let r = minR; r <= maxR; r++) {
-      const targetId = props.ids[r]!
-      if (targetId !== startId) {
-        items.push({ lexemeId: targetId, columnId, value: fillVal })
-      }
-    }
-    if (items.length) emit('batchEdit', items)
+    window.removeEventListener('pointercancel', cancel)
   }
-  window.addEventListener('pointerup', onEnd, { once: true })
+  const onEnd = () => {
+    const end = props.ids.indexOf(fillTargetLexemeId.value ?? '')
+    cancel()
+    if (end < 0 || from < 0 || (end >= from && end <= to)) return
+    const source = rowMap.value.get(props.ids[end < from ? from : to]!)
+    if (!source) return
+    const ids = end < from ? props.ids.slice(end, from) : props.ids.slice(to + 1, end + 1)
+    emit('batchEdit', ids.flatMap(id => cols.map(col => ({
+      lexemeId: id, columnId: col.id, value: valueOf(source.cells[col.id]),
+    }))))
+  }
+  window.addEventListener('pointerup', onEnd)
+  window.addEventListener('pointercancel', cancel)
 }
 
 function onCellContextMenu(lexemeId: string, columnId: string, event: MouseEvent) {
@@ -1152,7 +1145,7 @@ function onGridKey(event: KeyboardEvent) {
   }
   if ((event.key === 'Delete' || event.key === 'Backspace') && props.selected && props.writeEnabled) {
     event.preventDefault()
-    const targets = getRangeOrSelectedTargets(event.shiftKey ? '_' : '')
+    const targets = getRangeOrSelectedTargets('')
     if (targets.length) emit('batchEdit', targets)
     return
   }
@@ -1212,24 +1205,11 @@ function onGridKey(event: KeyboardEvent) {
 
 function getRangeOrSelectedTargets(value: string) {
   const b = rangeBounds.value
-  const cols = orderedColumns.value
-  const targets: Array<{ lexemeId: string; columnId: string; value: string }> = []
-  if (b) {
-    for (let r = b.rMin; r <= b.rMax; r++) {
-      for (let c = b.cMin; c <= b.cMax; c++) {
-        const col = cols[c]!
-        if (col.canEdit && !['DI', 'DJ', 'DK'].includes(col.sourceColumnLetter || '')) {
-          targets.push({ lexemeId: props.ids[r]!, columnId: col.id, value })
-        }
-      }
-    }
-  } else if (props.selected) {
-    const col = cols.find((c) => c.id === props.selected?.columnId)
-    if (col?.canEdit && !['DI', 'DJ', 'DK'].includes(col.sourceColumnLetter || '')) {
-      targets.push({ lexemeId: props.selected.lexemeId, columnId: col.id, value })
-    }
-  }
-  return targets
+  if (!b) return props.selected ? [{ ...props.selected, value }] : []
+  const cols = orderedColumns.value.slice(b.cMin, b.cMax + 1)
+  return props.ids.slice(b.rMin, b.rMax + 1).flatMap(lexemeId =>
+    cols.map(c => ({ lexemeId, columnId: c.id, value })),
+  )
 }
 
 function proxyInput(event: Event) {
@@ -1249,21 +1229,15 @@ function onProxyBlur() {
   composing.value = false
 }
 
-function parseTsvMatrix(raw: string): string[][] {
-  const normalized = raw.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
-  const trimmed = normalized.endsWith('\n') ? normalized.slice(0, -1) : normalized
-  return trimmed.split('\n').map((line) => line.split('\t'))
-}
-
 function proxyPaste(event: ClipboardEvent) {
   const text = event.clipboardData?.getData('text/plain') ?? ''
   if (!props.selected || !text) return
   event.preventDefault()
-  const matrix = parseTsvMatrix(text)
+  const matrix = parseGridText(text)
   if (matrix.length > 1 || (matrix[0]?.length ?? 0) > 1 || rangeBounds.value) {
     emit('pasteMatrix', props.selected, matrix)
   } else {
-    beginCell(props.selected, text)
+    beginCell(props.selected, matrix[0]?.[0] ?? '')
   }
 }
 
@@ -1290,7 +1264,6 @@ function onEditorKey(event: KeyboardEvent, lexemeId: string, columnId: string) {
   if (event.key === 'Enter') {
     event.preventDefault()
     emit('finish', false)
-    emit('navigate', 0, 1, false, false)
     void nextTick(focusGrid)
   } else if (event.key === 'Escape') {
     event.preventDefault()

@@ -173,6 +173,7 @@ export default defineEventHandler(async (event) => {
       token,
       expiresAt: expiresAt.toISOString(),
       value: current.value,
+      state: current.state,
       version: current.version,
     },
   }

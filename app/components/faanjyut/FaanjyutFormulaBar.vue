@@ -104,7 +104,7 @@
           {{ expanded ? '收合' : '展開' }}
         </button>
         <button
-          v-if="canEditSelected && !isTheme"
+          v-if="canEditSelected && isLanguageColumn(selectedColumn)"
           type="button"
           class="fj-fb-btn"
           title="標記為確認無此詞 (_)"
@@ -181,6 +181,7 @@ import {
   getFaanjyutSenseReferenceWarnings,
   parseFaanjyutSenses,
 } from '~shared/faanjyut-senses'
+import { isLanguageColumn } from '~/utils/faanjyutGrid'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 const props = defineProps<{

@@ -19,81 +19,69 @@ export function useFaanjyutDrafts(options: {
     Object.values(drafts.value).sort((a, b) => b.updatedAt - a.updatedAt),
   )
 
-  function draftStorageKey(): string | null {
-    const uid = options.getUserId()
-    return uid ? `faanjyut:drafts:${uid}` : null
+  const storageError = ref('')
+  const prefix = () => 'faanjyut:drafts:' + options.getUserId() + ':'
+
+  function storageFailed() {
+    storageError.value = '本機草稿未能寫入，離開前請複製文字。'
+    options.onStorageError(storageError.value)
   }
 
   function loadDrafts() {
-    const key = draftStorageKey()
-    if (!key || typeof localStorage === 'undefined') {
-      drafts.value = {}
-      return
-    }
+    if (!options.getUserId() || typeof localStorage === 'undefined') return
+    const loaded: Record<string, CellDraft> = {}
     try {
-      const raw = localStorage.getItem(key)
-      const parsed = raw ? JSON.parse(raw) : {}
-      drafts.value =
-        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-          ? (parsed as Record<string, CellDraft>)
-          : {}
+      const key = prefix()
+      for (let i = 0; i < localStorage.length; i++) {
+        const name = localStorage.key(i)!
+        if (name.startsWith(key)) loaded[name.slice(key.length)] = JSON.parse(localStorage.getItem(name)!)
+      }
+      const previous = localStorage.getItem(key.slice(0, -1))
+      if (previous) {
+        for (const draft of Object.values(JSON.parse(previous) as Record<string, CellDraft>)) {
+          const id = addressKey(draft)
+          if (!loaded[id]) {
+            loaded[id] = draft
+            localStorage.setItem(key + id, JSON.stringify(draft))
+          }
+        }
+        localStorage.removeItem(key.slice(0, -1))
+      }
+      drafts.value = loaded
     } catch {
-      try {
-        localStorage.removeItem(key)
-      } catch {}
-      drafts.value = {}
-    }
-  }
-
-  function syncStorage(errorMessage: string) {
-    const key = draftStorageKey()
-    if (!key || typeof localStorage === 'undefined') return
-    try {
-      localStorage.setItem(key, JSON.stringify(drafts.value))
-    } catch {
-      options.onStorageError(errorMessage)
+      storageFailed()
     }
   }
 
   function persistDraft(draft: CellDraft) {
-    const {
-      lexemeId,
-      columnId,
-      value,
-      baseValue,
-      baseVersion,
-      updatedAt,
-      error: draftError,
-      mutationId,
-    } = draft
-    drafts.value[addressKey(draft)] = {
-      lexemeId,
-      columnId,
-      value,
-      baseValue,
-      baseVersion,
-      updatedAt,
-      ...(draftError ? { error: draftError } : {}),
-      ...(mutationId ? { mutationId } : {}),
+    const { lexemeId, columnId, value, baseValue, baseVersion, baseState, updatedAt,
+      error, mutationId, sourceKey, representativeChar, definitionSnippet } = draft
+    const key = addressKey(draft)
+    const entry = { lexemeId, columnId, value, baseValue, baseVersion, baseState, updatedAt,
+      error, mutationId, sourceKey, representativeChar, definitionSnippet }
+    drafts.value[key] = entry
+    try {
+      localStorage.setItem(prefix() + key, JSON.stringify(entry))
+    } catch {
+      storageFailed()
     }
-    syncStorage('瀏覽器未能保存草稿，請先複製文字。')
   }
 
   function forgetDraft(address: CellAddress) {
-    delete drafts.value[addressKey(address)]
-    syncStorage('瀏覽器未能更新草稿記錄。')
+    const key = addressKey(address)
+    if (!drafts.value[key]) return
+    delete drafts.value[key]
+    try {
+      localStorage.removeItem(prefix() + key)
+    } catch {
+      storageFailed()
+    }
   }
 
   function resetDrafts() {
     drafts.value = {}
+    storageError.value = ''
   }
 
-  return {
-    drafts,
-    draftList,
-    loadDrafts,
-    persistDraft,
-    forgetDraft,
-    resetDrafts,
-  }
+  return { drafts, draftList, storageError, loadDrafts, persistDraft, forgetDraft, resetDrafts }
 }
