@@ -45,8 +45,15 @@ export default defineNuxtConfig({
     mongodbUri: process.env.MONGODB_URI || '',
     // JWT Secret: 生产环境必须设置，开发环境使用默认值
     jwtSecret: process.env.JWT_SECRET || (process.env.NODE_ENV === 'production' ? undefined : 'dev-jwt-secret-do-not-use-in-production'),
+    // AI 供應商：deepseek（預設）| openrouter | openai | custom；未設定時由 resolveAiConfig 判斷（只有 OPENROUTER_API_KEY 則沿用 openrouter）
+    aiProvider: process.env.AI_PROVIDER || '',
+    aiBaseUrl: process.env.AI_BASE_URL || '',
+    aiApiKey: process.env.AI_API_KEY || '',
+    aiModel: process.env.AI_MODEL || '',
+    deepseekApiKey: process.env.DEEPSEEK_API_KEY || '',
     openrouterApiKey: process.env.OPENROUTER_API_KEY || '',
-    openrouterModel: process.env.OPENROUTER_MODEL || 'deepseek-v4-flash',
+    openrouterModel: process.env.OPENROUTER_MODEL || '',
+    openaiApiKey: process.env.OPENAI_API_KEY || '',
     // 泛粵導入報告產物根目錄（絕對路徑；可用 NUXT_FAANJYUT_ARTIFACTS_ROOT 覆蓋）
     faanjyutArtifactsRoot,
     // 泛粵寫接口開關（FaanjyutV1Design.md §9；P3 恒 false，P4 寫接口啟用）

@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { DIALECT_IDS, getDialectLabel } from '../../../shared/dialects'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { getLLMModel } from '../../utils/ai'
 import { connectDB } from '../../utils/db'
 import { formatZodErrorToMessage } from '../../utils/validation'
 
@@ -60,6 +61,7 @@ export default defineEventHandler(async (event) => {
       originalContent: validated.data.originalContent,
       suggestedContent: result,
       confidenceScore: 0.5,
+      modelName: getLLMModel(),
       userAction: 'pending',
       metadata: {
         expression: validated.data.expression,

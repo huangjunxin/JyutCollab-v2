@@ -2,34 +2,70 @@ import OpenAI from 'openai'
 import { z } from 'zod'
 import { convertToHongKongTraditional } from './textConversion'
 import type { Register, MultiCategorizationResult } from './types'
+import {
+  getThinkingParams,
+  resolveAiConfig,
+  type AiConfigSource,
+  type ResolvedAiConfig,
+  type ThinkingOptions,
+  type ThinkingParams
+} from './aiProvider'
 
-// Configure OpenRouter client
+const getAiConfig = (): ResolvedAiConfig => resolveAiConfig(useRuntimeConfig() as AiConfigSource)
+
 export const getOpenAIClient = () => {
-  const config = useRuntimeConfig()
-  const apiKey = config.openrouterApiKey
+  const runtimeConfig = useRuntimeConfig()
+  let config: ResolvedAiConfig
+  try {
+    config = resolveAiConfig(runtimeConfig as AiConfigSource)
+  } catch (error: any) {
+    console.error('[AI] AI configuration error:', error?.message)
+    throw createError({ statusCode: 503, message: error?.message || 'AI 服務未配置' })
+  }
 
-  if (!apiKey) {
-    console.error('[AI] OPENROUTER_API_KEY is not configured')
-    throw new Error('AI 服務未配置，請檢查 OPENROUTER_API_KEY 環境變量')
+  if (!config.apiKey) {
+    console.error(`[AI] ${config.apiKeyEnv} is not configured`)
+    throw createError({ statusCode: 503, message: `AI 服務未配置，請檢查 ${config.apiKeyEnv} 環境變量` })
   }
 
   return new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey: apiKey,
-    defaultHeaders: {
-      'HTTP-Referer': config.public.siteUrl,
-      'X-Title': config.public.siteName
-    }
+    baseURL: config.baseURL,
+    apiKey: config.apiKey,
+    ...(config.provider === 'openrouter'
+      ? {
+          defaultHeaders: {
+            'HTTP-Referer': runtimeConfig.public.siteUrl,
+            'X-Title': runtimeConfig.public.siteName
+          }
+        }
+      : {})
   })
 }
 
-// Unified model
-const DEFAULT_MODEL = 'deepseek-v4-flash'
+export const getLLMModel = () => getAiConfig().model
 
-export const getLLMModel = () => {
-  const config = useRuntimeConfig()
-  return config.openrouterModel || DEFAULT_MODEL
+export const isThinkingSupported = () => getAiConfig().thinkingSupported
+
+const withThinking = <T extends object>(params: T, options: ThinkingOptions = {}): T & Partial<ThinkingParams> => {
+  const { thinkingSupported } = getAiConfig()
+  return { ...params, ...getThinkingParams(thinkingSupported, options) }
 }
+
+export const createChatCompletion = (
+  client: OpenAI,
+  params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+  thinking: ThinkingOptions = {}
+) => client.chat.completions.create(
+  withThinking(params, thinking) as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
+)
+
+export const createChatCompletionStream = (
+  client: OpenAI,
+  params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
+  thinking: ThinkingOptions = {}
+) => client.chat.completions.create(
+  withThinking(params, thinking) as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming
+)
 
 // Zod validation schemas
 const ThemeSchema = z.object({
@@ -288,7 +324,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
 
 ${THEME_LIST}`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -302,7 +338,7 @@ ${THEME_LIST}`
       ],
       response_format: { type: 'json_object' },
       temperature: 0.2
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -318,7 +354,8 @@ ${THEME_LIST}`
         confidence: t.confidence
       }))
     }
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.statusCode) throw error
     console.error('Error categorizing expression:', error)
     return {
       suggestions: [{
@@ -379,7 +416,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
 
 請返回JSON格式。`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -393,7 +430,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
       ],
       response_format: { type: 'json_object' },
       temperature: 0.4
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -408,7 +445,8 @@ ${context ? `語境：${context}` : ''}${referenceText}
       formalityLevel: parsed.formality_level,
       frequency: parsed.frequency
     }
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.statusCode) throw error
     console.error('Error generating definitions:', error)
     return {
       definition: convertToHongKongTraditional(`${expression}的含義需要進一步確認`),
@@ -475,7 +513,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
 - explanation: 判斷理由
 - confidence: 置信度（0-1之間）`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -489,7 +527,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
       ],
       response_format: { type: 'json_object' },
       temperature: 0.2
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -503,7 +541,8 @@ ${context ? `語境：${context}` : ''}${referenceText}
       explanation: convertToHongKongTraditional(parsed.explanation),
       confidence: parsed.confidence
     }
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.statusCode) throw error
     console.error('Error generating register suggestion:', error)
     return {
       register: '中性',
@@ -541,7 +580,7 @@ export async function generateExamples(
 
 請返回JSON格式。`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -555,7 +594,7 @@ export async function generateExamples(
       ],
       response_format: { type: 'json_object' },
       temperature: 0.6
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -569,7 +608,8 @@ export async function generateExamples(
       explanation: convertToHongKongTraditional(example.explanation),
       scenario: convertToHongKongTraditional(example.scenario)
     }))
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.statusCode) throw error
     console.error('Error generating examples:', error)
     return [{
       sentence: convertToHongKongTraditional(`${expression}的例句生成失敗`),

@@ -52,7 +52,7 @@ const AISuggestionSchema = new mongoose.Schema<IAISuggestion>({
   },
   modelName: {
     type: String,
-    default: 'deepseek-v4-flash'
+    default: 'deepseek-flash'
   },
   promptVersion: {
     type: String,

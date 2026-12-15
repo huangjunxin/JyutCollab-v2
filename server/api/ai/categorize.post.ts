@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { AISuggestion } from '../../utils/AISuggestion'
+import { getLLMModel } from '../../utils/ai'
 import { connectDB } from '../../utils/db'
 import { formatZodErrorToMessage } from '../../utils/validation'
 
@@ -58,6 +59,7 @@ export default defineEventHandler(async (event) => {
         originalContent: validated.data.originalContent,
         suggestedContent: s,
         confidenceScore: s.confidence ?? 0.5,
+        modelName: getLLMModel(),
         userAction: 'pending',
         metadata: {
           expression: validated.data.expression,

@@ -49,7 +49,7 @@ JyutCollab v2 是一個網頁應用程式，專為協作式詞典編輯而設計
 
 ```bash
 git clone https://github.com/huangjunxin/JyutCollab-v2.git && cd JyutCollab-v2
-cp .env.example .env   # 編輯 .env，至少設定 MONGODB_URI 和 OPENROUTER_API_KEY
+cp .env.example .env   # 編輯 .env，至少設定 MONGODB_URI 和 DEEPSEEK_API_KEY
 npm install && npm run dev
 ```
 
@@ -72,9 +72,9 @@ NUXT_SESSION_PASSWORD=your-session-password-at-least-32-chars-long
 # JWT 密鑰（生產環境必須設定，至少 32 個字元）
 JWT_SECRET=your-jwt-secret-at-least-32-chars-long
 
-# OpenRouter API 金鑰與模型
-OPENROUTER_API_KEY=sk-or-your-api-key
-OPENROUTER_MODEL=deepseek-v4-flash
+# AI 供應商與金鑰（預設 DeepSeek）
+AI_PROVIDER=deepseek
+DEEPSEEK_API_KEY=sk-your-deepseek-api-key
 
 # Cloudinary 設定
 NUXT_CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -177,7 +177,7 @@ NUXT_PUBLIC_SITE_NAME=JyutCollab v2
 | UI | @nuxt/ui、Tailwind CSS、Iconify 圖示 |
 | 數據庫 | MongoDB、Mongoose ODM |
 | 認證 | nuxt-auth-utils、HttpOnly Cookie、Google OAuth、Cloudflare Turnstile |
-| AI | OpenRouter API（deepseek-v4-flash，可透過 `OPENROUTER_MODEL` 調整） |
+| AI | DeepSeek API（deepseek-flash，可透過 `AI_PROVIDER` / `AI_MODEL` 切換至 OpenRouter 等兼容供應商） |
 | 狀態管理 | Pinia |
 | 驗證 | Zod |
 | 圖片儲存 | Cloudinary |
@@ -189,7 +189,7 @@ NUXT_PUBLIC_SITE_NAME=JyutCollab v2
 
 - Node.js 20.19 或以上版本（或 22.12 或以上版本）
 - MongoDB（本機或 Atlas）
-- OpenRouter API 金鑰（AI 功能所需）
+- DeepSeek API 金鑰（AI 功能所需）
 - Cloudinary 帳戶（圖片上傳所需）
 
 可選：Google OAuth 憑證、Cloudflare Turnstile 金鑰。
@@ -213,7 +213,7 @@ flowchart LR
   Browser[瀏覽器] --> NuxtApp[Nuxt 4 / Vue 3 前端]
   NuxtApp --> Nitro[Nuxt Nitro API]
   Nitro --> Mongo[(MongoDB / Mongoose)]
-  Nitro --> OpenRouter[OpenRouter AI]
+  Nitro --> DeepSeek[DeepSeek AI]
   Nitro --> Cloudinary[Cloudinary 圖片]
   Nitro --> Google[Google OAuth]
   Nitro --> Turnstile[Cloudflare Turnstile]

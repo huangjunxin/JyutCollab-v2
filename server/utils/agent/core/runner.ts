@@ -1,10 +1,11 @@
 import type OpenAI from 'openai'
-import { getLLMModel, getOpenAIClient } from '../../ai'
+import { createChatCompletionStream, getLLMModel, getOpenAIClient, isThinkingSupported } from '../../ai'
 import { isExecutableWithoutConfirmation } from '../policies/confirmation'
 import type { AgentActor, AgentChannel, AgentToolResult, ToolRisk } from './contracts'
 import type { AgentToolRegistry } from './registry'
 
 type AgentChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam
+type AgentStreamDelta = OpenAI.Chat.Completions.ChatCompletionChunk.Choice['delta'] & { reasoning_content?: string }
 
 export interface AgentRunnerToolCall {
   name: string
@@ -154,7 +155,7 @@ function historyToMessages(history?: AgentRunnerHistoryMessage[]): AgentChatMess
 
 async function completeFinalAnswer(input: RunAgentInput, messages: AgentChatMessage[], toolCalls: AgentRunnerToolCall[]) {
   const client = getOpenAIClient()
-  const completion = await client.chat.completions.create({
+  const completion = await createChatCompletionStream(client, {
     model: getLLMModel(),
     messages: [
       ...messages,
@@ -206,7 +207,7 @@ export async function runAgent(input: RunAgentInput): Promise<AgentRunnerRespons
   const maxSteps = input.maxSteps ?? 4
 
   for (let step = 0; step < maxSteps; step++) {
-    const completion = await client.chat.completions.create({
+    const completion = await createChatCompletionStream(client, {
       model: getLLMModel(),
       messages,
       tools,
@@ -215,12 +216,16 @@ export async function runAgent(input: RunAgentInput): Promise<AgentRunnerRespons
       stream: true
     })
     let streamedContent = ''
+    let streamedReasoning = ''
     let textStarted = false
     const streamedToolCalls = new Map<number, { id: string, name: string, arguments: string }>()
 
     for await (const chunk of completion) {
-      const delta = chunk.choices[0]?.delta
+      const delta = chunk.choices[0]?.delta as AgentStreamDelta | undefined
       if (!delta) continue
+      if (delta.reasoning_content) {
+        streamedReasoning += delta.reasoning_content
+      }
       if (delta.content) {
         streamedContent += delta.content
         if (!textStarted) {
@@ -255,7 +260,10 @@ export async function runAgent(input: RunAgentInput): Promise<AgentRunnerRespons
         id: call.id,
         type: 'function' as const,
         function: { name: call.name, arguments: call.arguments }
-      }))
+      })),
+      ...(streamedReasoning || (isThinkingSupported() && streamedToolCalls.size > 0)
+        ? { reasoning_content: streamedReasoning }
+        : {})
     }
     messages.push(choice)
 

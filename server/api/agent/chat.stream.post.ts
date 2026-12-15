@@ -114,7 +114,7 @@ export default defineEventHandler(async (event) => {
               controller.close()
             } catch {
             }
-          }, 90_000)
+          }, 180_000)
 
           let toolCallCount = 0
           let assistantContent = ''

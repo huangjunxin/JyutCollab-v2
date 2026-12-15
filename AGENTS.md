@@ -170,12 +170,12 @@ await EditHistory.create({
 Required in `.env`:
 - `MONGODB_URI` - MongoDB connection string
 - `NUXT_SESSION_PASSWORD` (32+ chars) - Session encryption
-- `OPENROUTER_API_KEY` - AI features via OpenRouter
+- `DEEPSEEK_API_KEY` - AI features via DeepSeek (default provider; when `AI_PROVIDER` is unset and only `OPENROUTER_API_KEY` is configured, OpenRouter is used automatically)
 - `NUXT_CLOUDINARY_CLOUD_NAME`, `NUXT_CLOUDINARY_API_KEY`, `NUXT_CLOUDINARY_API_SECRET` - Image uploads
 
 Optional:
 - `JWT_SECRET` (32+ chars) - JWT signing (production)
-- `OPENROUTER_MODEL` - AI model (default: `deepseek-v4-flash`)
+- `AI_PROVIDER`, `AI_BASE_URL`, `AI_API_KEY`, `AI_MODEL` - AI provider overrides (default: `deepseek` / `deepseek-flash`; also supports `openrouter`, `openai`, `custom`, with `OPENAI_API_KEY` for `openai`). Thinking mode is enabled for the agent only; JSON assistance endpoints disable it.
 - `NUXT_OAUTH_GOOGLE_CLIENT_ID`, `NUXT_OAUTH_GOOGLE_CLIENT_SECRET` - Google login
 - `NUXT_PUBLIC_TURNSTILE_SITE_KEY`, `NUXT_TURNSTILE_SECRET_KEY` - CAPTCHA
 - `NUXT_PUBLIC_SITE_URL` - Site URL (default: `http://localhost:3100`)
