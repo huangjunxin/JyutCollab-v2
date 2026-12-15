@@ -48,7 +48,7 @@ function envTone(environment: string): 'green' | 'amber' | 'gray' {
           <UIcon name="i-heroicons-arrow-down-tray" class="w-6 h-6 text-[var(--jc-accent)]" />
         </span>
         <div>
-          <h1 class="jc-serif text-2xl font-bold text-[var(--jc-ink-strong)] dark:text-white">泛粵字表 · 導入報告</h1>
+          <h1 class="jc-serif text-2xl font-bold text-[var(--jc-ink-strong)] dark:text-white">泛粵字表導入報告</h1>
           <p class="text-sm text-gray-500 dark:text-slate-400 mt-1">
             核查每次導入 / dry-run 的證據鏈：manifest、findings 跳轉、dry-run 未寫入證明。
             <FaanjyutToneChip tone="slate" label="僅 admin 可見" class="ml-1" />
@@ -142,7 +142,7 @@ function envTone(environment: string): 'green' | 'amber' | 'gray' {
 
       <div class="flex items-center justify-between gap-2 mt-3">
         <p class="text-xs text-gray-500 dark:text-slate-400">
-          共 <strong>{{ formatFaanJyutNumber(total) }}</strong> 個批次 · 每頁
+          共 <strong>{{ formatFaanJyutNumber(total) }}</strong> 個批次， 每頁
           <strong>{{ perPage }}</strong> 個
         </p>
         <UPagination

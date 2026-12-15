@@ -201,7 +201,7 @@
                       :indeterminate="isGroupPartialChecked(group.columnIds)"
                       @change="toggleGroup(group.columnIds)"
                     />
-                    <span>{{ group.roleLabel }} · {{ group.subGroup }}</span>
+                    <span>{{ group.roleLabel }} <strong class="ml-1">{{ group.subGroup }}</strong></span>
                   </label>
                   <span class="group-count">{{ group.columns.length }}</span>
                 </div>
@@ -235,7 +235,7 @@
             <div class="selected-pane">
               <div class="selected-head">
                 <span>已選列順序（拖曳或方向鍵）</span>
-                <span class="group-count">{{ draft.length }}/250 · 凍結 {{ draftFrozen.length }}/50</span>
+                <span class="group-count">已選 {{ draft.length }}/250 <span class="ml-2">凍結</span> {{ draftFrozen.length }}/50</span>
               </div>
               <div class="selected-list">
                 <div
@@ -469,7 +469,7 @@ function swatchStyle(col: WorkspaceColumn) {
 function coveragePercent(filledCount: number): string {
   if (!props.totalRows) return ''
   const pct = Math.round((filledCount / props.totalRows) * 100)
-  return `${filledCount}/${props.totalRows} · ${pct}%`
+  return `${filledCount}/${props.totalRows}（${pct}%）`
 }
 
 function isGroupAllChecked(ids: string[]) {

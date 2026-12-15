@@ -46,7 +46,7 @@ const repCharDisplay = computed(
   () =>
     header.value?.representativeChar?.display ??
     header.value?.representativeChar?.raw ??
-    '·',
+    '—',
 )
 const compositePronunciation = computed(
   () => header.value?.compositePronunciation,
@@ -88,7 +88,7 @@ function lexemeDetailTarget(id: string) {
   }
 }
 
-useHead(() => ({ title: `${repCharDisplay.value} · 詞條詳情 · 泛粵字表` }))
+useHead(() => ({ title: `泛粵字表「${repCharDisplay.value}」詞條詳情` }))
 
 const tab = ref<DetailTab>(resolveTab(route.query.tab))
 watch(
@@ -217,11 +217,11 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
             <span class="trace-meta">
               {{ data.importTrace.sourceWorkbook || '平台新增' }}
               <template v-if="data.importTrace.sourceSheet">
-                · {{ data.importTrace.sourceSheet }}
+                <span class="ml-2">{{ data.importTrace.sourceSheet }}</span>
                 <template v-if="data.importTrace.sourceRow">第 {{ data.importTrace.sourceRow }} 行</template>
               </template>
               <template v-if="data.importTrace.importBatchId">
-                ·
+
                 <NuxtLink
                   v-if="isAdmin"
                   :to="`/faanjyut/import-batches/${encodeURIComponent(data.importTrace.importBatchId)}`"
@@ -312,14 +312,14 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
                           (value, index, all) =>
                             value && all.indexOf(value) === index,
                         )
-                        .join(' · ') || '—'
+                        .join('、') || '—'
                     }}
                   </td>
                   <td>
                     {{
                       [item.gloss, item.sourceType, item.sourceDetail, item.note]
                         .filter(Boolean)
-                        .join(' · ') || '—'
+                        .join('、') || '—'
                     }}
                   </td>
                 </tr>
@@ -410,12 +410,12 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
           >
             <div class="record-meta">
               <span>{{ comment.author || '協作者' }}</span>
-              <span> · {{ faanJyutTargetTypeLabel(comment.targetType) }}</span>
-              <span v-if="comment.sourceColumn"> · {{ comment.sourceColumn }}</span>
+              <span class="ml-2">{{ faanJyutTargetTypeLabel(comment.targetType) }}</span>
+              <span v-if="comment.sourceColumn" class="ml-2">{{ comment.sourceColumn }}</span>
               <span v-if="comment.sourceCell">（{{ comment.sourceCell }}）</span>
-              <span v-if="comment.cellValue !== null"> · 值：{{ comment.cellValue }}</span>
+              <span v-if="comment.cellValue !== null" class="ml-2">值：{{ comment.cellValue }}</span>
               <span v-if="comment.originalTimestamp">
-                · {{ formatFaanJyutDateTime(comment.originalTimestamp) }}
+                <time class="ml-2">{{ formatFaanJyutDateTime(comment.originalTimestamp) }}</time>
               </span>
             </div>
             <div>{{ comment.content }}</div>
@@ -430,11 +430,11 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
             class="record"
           >
             <div class="record-meta">
-              {{ comment.author || '原表用戶' }} ·
+              {{ comment.author || '原表用戶' }}
               {{ formatFaanJyutDateTime(comment.originalTimestamp) }}
-              <span v-if="comment.sourceColumn"> · {{ comment.sourceColumn }}</span>
+              <span v-if="comment.sourceColumn" class="ml-2">{{ comment.sourceColumn }}</span>
               <span v-if="comment.sourceCell">（{{ comment.sourceCell }}）</span>
-              <span v-if="comment.cellValue !== null"> · 值：{{ comment.cellValue }}</span>
+              <span v-if="comment.cellValue !== null" class="ml-2">值：{{ comment.cellValue }}</span>
               <span v-if="comment.threadedPlaceholder" class="badge">串接佔位</span>
             </div>
             <div>{{ comment.content }}</div>
@@ -450,8 +450,8 @@ function onTabKeydown(event: KeyboardEvent, index: number) {
       >
         <article v-for="item in data.editHistory" :key="item.id" class="record">
           <div class="record-meta">
-            {{ faanJyutHistoryActorLabel(item.userId) }} ·
-            {{ formatFaanJyutDateTime(item.createdAt) }} ·
+            {{ faanJyutHistoryActorLabel(item.userId) }}
+            {{ formatFaanJyutDateTime(item.createdAt) }}
             {{ faanJyutActionLabel(item.action) }}
             <span v-if="item.isReverted" class="badge">已還原</span>
           </div>

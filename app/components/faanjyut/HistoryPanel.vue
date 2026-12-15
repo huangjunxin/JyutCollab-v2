@@ -6,11 +6,11 @@
   <p v-if="error" class="error" role="alert">{{ error }} <button class="link" @click="load()">重試</button></p>
   <article v-for="(item, index) in history" :key="item.id" class="record">
     <div class="meta">
-      {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} · {{ formatFaanJyutDateTime(item.createdAt) }}
+      {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} <time class="ml-2">{{ formatFaanJyutDateTime(item.createdAt) }}</time>
     </div>
     <template v-if="'action' in item">
       <strong>{{ actions[item.action] || item.action }}</strong>
-      <span v-if="item.undoneAt"> · 已還原</span>
+      <span v-if="item.undoneAt" class="ml-2">已還原</span>
       <div>
         <template v-for="side in sides" :key="side">
           <template v-if="item[side]">

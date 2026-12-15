@@ -42,7 +42,7 @@
       <div class="line tools">
         <strong>{{ reviewGroups[section.group] }}</strong>
         <template v-if="split">
-          原行 {{ section.kept }} 格 · 新行 {{ section.moved }} 格
+          原行 {{ section.kept }} 格，移至新行 {{ section.moved }} 格
           <button v-for="(label, mode) in modes" :key="mode" type="button" @click="assignGroup(section.items, mode)">
             本組{{ label }}
           </button>
@@ -50,8 +50,8 @@
       </div>
       <div v-if="section.group === 'theme' && !split" class="entry">
         <div class="source">
-          <button type="button" @click="setTheme(sourceTheme)">來源 · {{ pathLabel(sourceTheme) }}</button>
-          <button type="button" @click="setTheme(targetTheme)">目標 · {{ pathLabel(targetTheme) }}</button>
+          <button type="button" @click="setTheme(sourceTheme)"><small class="mr-2">來源</small>{{ pathLabel(sourceTheme) }}</button>
+          <button type="button" @click="setTheme(targetTheme)"><small class="mr-2">目標</small>{{ pathLabel(targetTheme) }}</button>
         </div>
         <div id="fj-review-theme" tabindex="-1">
           <ThemePicker v-model:search="themeSearch" :values="mergedTheme" @change="setTheme" />
@@ -95,8 +95,8 @@
         <div v-else class="entry">
           <div class="source">
             <strong>{{ item.label }}</strong>
-            <button type="button" @click="pick(item, item.source)">來源 · {{ item.source || '空白' }}</button>
-            <button type="button" @click="pick(item, item.target)">目標 · {{ item.target || '空白' }}</button>
+            <button type="button" @click="pick(item, item.source)"><small class="mr-2">來源</small>{{ item.source || '空白' }}</button>
+            <button type="button" @click="pick(item, item.target)"><small class="mr-2">目標</small>{{ item.target || '空白' }}</button>
           </div>
           <div>
             <label>

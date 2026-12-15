@@ -52,7 +52,7 @@ export default defineEventHandler(async (event) => {
     ) : null,
   ])
   const byId = new Map(rows.map((row) => [row.id, {
-    label: [row.meta?.representativeChar?.display, row.meta?.sourceKey].filter(Boolean).join(' · ') || row.id,
+    label: [row.meta?.representativeChar?.display, row.meta?.sourceKey].filter(Boolean).join('，') || row.id,
     archived: row.status?.publicationStatus === 'archived',
   }]))
   const current = new Map(versions.map((cell) => [cell.columnId, cell.version]))

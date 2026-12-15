@@ -57,7 +57,7 @@ export function reviewRowValues(fields: ReviewField[], values: RowValues, newVal
         id: field.id, raw, label: field.label, previousRaw: field[origin],
       }))
       for (const issue of collectSenseIssues(text, references, definition?.[origin], !newValues)) {
-        const message = `${name} · ${issue.message}`
+        const message = `${name}，${issue.message}`
         const id = issue.id ?? definition?.id ?? ''
         issues.set(`${id}:${message}`, { id, message, side })
       }

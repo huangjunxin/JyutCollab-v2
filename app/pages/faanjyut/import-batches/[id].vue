@@ -25,7 +25,7 @@ onMounted(() => {
 })
 
 useHead(() => ({
-  title: batchId.value ? `${batchId.value} · 導入報告 · 泛粵字表` : '導入報告 · 泛粵字表'
+  title: batchId.value ? `泛粵字表導入報告（${batchId.value}）` : '泛粵字表導入報告'
 }))
 
 const batch = computed(() => data.value?.batch ?? null)
@@ -272,7 +272,7 @@ function findingGroupItemsCount(groups: FaanJyutFindingGroup[]): number {
             <strong class="jc-mono">{{ formatFaanJyutNumber(precheck ? findingGroupItemsCount(precheck.warnings) : 0) }}</strong>
           </span>
           <span class="text-xs text-gray-500 dark:text-slate-400 ml-auto">
-            嚴重度：blocker（紅，阻止導入）· warning（黃，需人工核查）
+            嚴重度：blocker（紅，阻止導入）<br>warning（黃，需人工核查）
           </span>
         </div>
 

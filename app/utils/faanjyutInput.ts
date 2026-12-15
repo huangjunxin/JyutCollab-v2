@@ -19,7 +19,7 @@ export function referenceText(definition: string, value: string) {
   const { senses } = parseFaanjyutSenses(definition)
   return parseFaanjyutSenseReferences(value).map(index =>
     circled(index) + ' ' + (senses.find(s => s.index === index)?.text || '未有對應義項'),
-  ).join(' · ')
+  ).join('，')
 }
 
 const editors = new WeakMap<EditSession, HTMLTextAreaElement>()

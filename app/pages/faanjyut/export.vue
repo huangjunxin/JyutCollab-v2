@@ -165,7 +165,7 @@ function switchText(flag: boolean): string {
           <UIcon name="i-heroicons-arrow-up-tray" class="w-6 h-6 text-[var(--jc-accent)]" />
         </span>
         <div>
-          <h1 class="jc-serif text-2xl font-bold text-[var(--jc-ink-strong)] dark:text-white">泛粵字表 · 導出</h1>
+          <h1 class="jc-serif text-2xl font-bold text-[var(--jc-ink-strong)] dark:text-white">泛粵字表導出</h1>
           <p class="text-sm text-gray-500 dark:text-slate-400 mt-1">
             生成 backup ZIP（manifest + 各 NDJSON，含每文件記錄數與 SHA-256）並可重新下載。
             <FaanjyutToneChip tone="slate" label="僅 admin 可見" class="ml-1" />
@@ -258,11 +258,11 @@ function switchText(flag: boolean): string {
                 <span class="block text-xs text-[var(--jc-muted)] jc-mono">{{ batch.id }}</span>
               </td>
               <td class="px-3 py-2 text-xs text-[var(--jc-body)] dark:text-slate-300">
-                <span>草稿 {{ switchText(batch.options.includeDrafts) }}</span>
-                <span class="mx-1 text-[var(--jc-muted)]">·</span>
-                <span>歷史 {{ switchText(batch.options.includeAudit) }}</span>
-                <span class="mx-1 text-[var(--jc-muted)]">·</span>
-                <span>樣式 {{ switchText(batch.options.includeStyles) }}</span>
+                <div class="flex flex-wrap gap-x-3">
+                  <span>草稿 {{ switchText(batch.options.includeDrafts) }}</span>
+                  <span>歷史 {{ switchText(batch.options.includeAudit) }}</span>
+                  <span>樣式 {{ switchText(batch.options.includeStyles) }}</span>
+                </div>
               </td>
               <td class="px-3 py-2 jc-mono text-xs text-right">{{ formatFileSize(batch.fileSize) }}</td>
               <td class="px-3 py-2 text-xs text-[var(--jc-body)] dark:text-slate-300">{{ batch.createdBy }}</td>
@@ -287,7 +287,7 @@ function switchText(flag: boolean): string {
 
       <div class="flex items-center justify-between gap-2 mt-3">
         <p class="text-xs text-gray-500 dark:text-slate-400">
-          共 <strong>{{ formatFaanJyutNumber(total) }}</strong> 個批次 · 每頁
+          共 <strong>{{ formatFaanJyutNumber(total) }}</strong> 個批次， 每頁
           <strong>{{ perPage }}</strong> 個
         </p>
         <UPagination

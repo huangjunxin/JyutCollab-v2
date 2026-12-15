@@ -81,7 +81,7 @@
                 {{ opt.label }}
               </option>
             </datalist>
-              <span v-if="selectedTheme" class="text-xs">第 {{ selectedTheme.level }} 級 · {{ selectedTheme.label }}</span>
+              <span v-if="selectedTheme" class="text-xs">第 {{ selectedTheme.level }} 級 <strong>{{ selectedTheme.label }}</strong></span>
               <button v-if="themeFailed" type="button" class="fp-mini" @click="loadThemes">重試載入詞場</button>
           </label>
           <label>

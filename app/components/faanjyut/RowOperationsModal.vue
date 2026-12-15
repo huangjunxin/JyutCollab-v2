@@ -98,7 +98,7 @@
                 @click="showHistory(cell)"
               >
                 {{ preview.rows.find((row) => row.id === cell.lexemeId)?.sourceKey }}
-                · {{ columns.find((column) => column.id === cell.columnId)?.label || cell.columnId }} · 歷史
+                <span class="mx-1">{{ columns.find((column) => column.id === cell.columnId)?.label || cell.columnId }}</span>歷史
               </button>
             </div>
           </template>
@@ -190,7 +190,7 @@ const canCommit = computed(() => !!preview.value && !loading.value && !blocked.v
   (!editing.value || !!review.value?.ready))
 
 function headword(row: Identity) {
-  return row.representativeChar?.display || row.representativeChar?.raw || '·'
+  return row.representativeChar?.display || row.representativeChar?.raw || '—'
 }
 const actionLabel = computed(() => {
   if (!preview.value) return labels[props.action]
@@ -198,7 +198,7 @@ const actionLabel = computed(() => {
   const target = props.action === 'move' ? preview.value.neighbors?.next
     : props.action === 'merge' ? preview.value.rows.find((row) => row.id === destination.value) : null
   if (!target) return labels[props.action]
-  const name = [target.representativeChar?.display || target.representativeChar?.raw, target.sourceKey].filter(Boolean).join(' · ')
+  const name = [target.representativeChar?.display || target.representativeChar?.raw, target.sourceKey].filter(Boolean).join(' ')
   return props.action === 'move' ? `移至「${name}」之前` : `合併至「${name}」`
 })
 const summaries = computed(() => {

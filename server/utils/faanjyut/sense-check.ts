@@ -92,7 +92,7 @@ export async function checkSenseEdits(session: ClientSession, items: Edit[], acc
     return collectSenseIssues(definition, values, prior).map(({ id, message }) => ({
       lexemeId: row.id,
       columnId: id ?? definitionId ?? items[0]!.columnId,
-      message: `${row.meta?.sourceKey || row.id} · ${message}`,
+      message: `${row.meta?.sourceKey || row.id}，${message}`,
     }))
   })
   requireSenseReview(issues.map(({ message }) => message), accepted, issues)

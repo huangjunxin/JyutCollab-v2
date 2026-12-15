@@ -37,7 +37,7 @@
         </div>
 
         <div class="preview-box">
-          <div class="preview-title">表頭對比度　亮色 {{ ratio(previewLightHeader) }} · 暗色 {{ ratio(previewDarkHeader) }}</div>
+          <div class="preview-title">表頭對比度 <span class="mx-2">亮色 {{ ratio(previewLightHeader) }}</span> 暗色 {{ ratio(previewDarkHeader) }}</div>
           <div class="preview-row">
             <div class="preview-col">
               <div class="preview-cell head" :style="previewLightHeader">{{ label || '表頭' }}</div>
@@ -50,7 +50,7 @@
               <div class="preview-cell" :style="previewDarkNull">（暗色微染）</div>
             </div>
           </div>
-          <p class="text-xs">已填格對比度 · 亮色 {{ lightRatio }} · 暗色 {{ darkRatio }}</p>
+          <p class="text-xs">已填格對比度 <span class="mx-2">亮色 {{ lightRatio }}</span> 暗色 {{ darkRatio }}</p>
         <p v-if="contrastWarning" class="warn">{{ contrastWarning }}</p>
         </div>
 
