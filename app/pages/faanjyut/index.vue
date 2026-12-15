@@ -7,9 +7,9 @@
         :selected="selected"
         :editing="editing"
         :sync-label="syncStatus.label"
-      :match-columns="matchColumns"
-      :row-target="unmappedRow?.id"
-      :error="error"
+        :match-columns="matchColumns"
+        :row-target="unmappedRow?.id"
+        :error="error"
         @reconnect="refreshAtAnchor"
         @select="select"
         @begin="beginCell"
@@ -563,15 +563,15 @@
             <div class="flex gap-2 flex-wrap">
               <button type="button" class="fj-button" @click="copyText(draft.value)">複製</button>
               <template v-if="!pending[addressKey(draft)] && !workspace.sameCell(editing, draft) && !retrying">
-              <button type="button" class="fj-button fj-primary" @click="retrySingleDraft(draft)">
-                重試儲存
-              </button>
-              <button type="button" class="fj-button" @click="restoreDraft(draft)">
-                定位並編輯
-              </button>
-              <button type="button" class="fj-button" @click="discardDraft(draft)">
-                捨棄
-              </button>
+                <button type="button" class="fj-button fj-primary" @click="retrySingleDraft(draft)">
+                  重試儲存
+                </button>
+                <button type="button" class="fj-button" @click="restoreDraft(draft)">
+                  定位並編輯
+                </button>
+                <button type="button" class="fj-button" @click="discardDraft(draft)">
+                  捨棄
+                </button>
               </template>
             </div>
           </article>
@@ -1054,12 +1054,14 @@ async function scrollToAnchor(anchor?: string) {
 
 async function refreshAtAnchor() {
   const retryQuery = queryFailed.value
+  const retryGrid = !!error.value && !retryQuery && !!selected.value
   reconnect()
   const anchor = currentAnchor()
   await refresh(anchor, true)
   if (error.value || loading.value) return
   if (retryQuery) await router.replace({ query: queryParams(query) })
   await scrollToAnchor(anchor)
+  if (retryGrid && selected.value) grid.value?.focusGrid()
 }
 
 function syncSearch() {
@@ -1255,7 +1257,9 @@ async function beginCell(address: CellAddress, replacement?: string) {
     return
   }
   if (loading.value) return
-  if (loadingWindow.value || !rows.value.some(r => r.id === address.lexemeId)) {
+  const loaded = rows.value.some(r => r.id === address.lexemeId)
+  if (!loaded && error.value) return
+  if (loadingWindow.value || !loaded) {
     const index = orderedIds.value.indexOf(address.lexemeId)
     if (index < 0) return
     await select(address)

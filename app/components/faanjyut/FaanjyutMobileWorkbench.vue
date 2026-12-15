@@ -167,9 +167,9 @@
           <div class="fj-m-sheet-body">
             <textarea
               ref="inputEl"
-          @select="rememberSelection($event, editing)"
-          @keyup="rememberSelection($event, editing)"
-          @pointerup="rememberSelection($event, editing)"
+              @select="rememberSelection($event, editing)"
+              @keyup="rememberSelection($event, editing)"
+              @pointerup="rememberSelection($event, editing)"
               :value="sheetValue"
               @input="emit('input', ($event.target as HTMLTextAreaElement).value)"
               class="fj-m-sheet-input"

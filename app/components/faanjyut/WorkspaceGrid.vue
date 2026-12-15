@@ -14,6 +14,7 @@
     <textarea
       ref="inputProxy"
       class="fj-input-proxy"
+      :style="inputPosition"
       :tabindex="editing ? -1 : 0"
       :aria-activedescendant="activeDescendantId"
       aria-controls="fj-matrix-grid"
@@ -199,9 +200,9 @@
           <template v-if="isEditing(item.id, column.column.id)">
             <textarea
               ref="editor"
-          @select="rememberSelection($event, editing)"
-          @keyup="rememberSelection($event, editing)"
-          @pointerup="rememberSelection($event, editing)"
+              @select="rememberSelection($event, editing)"
+              @keyup="rememberSelection($event, editing)"
+              @pointerup="rememberSelection($event, editing)"
               class="fj-grid-editor"
               :data-edit-token="editing?.token"
               :value="editValue"
@@ -584,6 +585,18 @@ const rangeBounds = computed(() => {
 
 const rowIndexMap = computed(() => new Map(props.ids.map((id, i) => [id, i])))
 const colIndexMap = computed(() => new Map(orderedColumns.value.map((c, i) => [c.id, i])))
+const inputPosition = computed(() => {
+  const cell = props.selected
+  const row = cell && rowIndexMap.value.get(cell.lexemeId)
+  const index = cell && colIndexMap.value.get(cell.columnId)
+  const column = index == null ? undefined : layout.value[index]
+  const x = column?.left ?? scrollLeft.value
+  const y = row === undefined ? scrollTop.value : row * rowHeight.value
+  return {
+    left: Math.max(scrollLeft.value + gutterWidth, Math.min(x, scrollLeft.value + viewportWidth.value - 8)) + 'px',
+    top: Math.max(scrollTop.value + totalHeaderHeight.value, Math.min(y + totalHeaderHeight.value, scrollTop.value + viewportHeight.value - 24)) + 'px',
+  }
+})
 
 function isInSelectionRange(lexemeId: string, columnId: string): boolean {
   const b = rangeBounds.value
