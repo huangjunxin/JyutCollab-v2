@@ -591,7 +591,7 @@ const inputPosition = computed(() => {
   const index = cell && colIndexMap.value.get(cell.columnId)
   const column = index == null ? undefined : layout.value[index]
   const x = column?.left ?? scrollLeft.value
-  const y = row === undefined ? scrollTop.value : row * rowHeight.value
+  const y = row == null ? scrollTop.value : row * rowHeight.value
   return {
     left: Math.max(scrollLeft.value + gutterWidth, Math.min(x, scrollLeft.value + viewportWidth.value - 8)) + 'px',
     top: Math.max(scrollTop.value + totalHeaderHeight.value, Math.min(y + totalHeaderHeight.value, scrollTop.value + viewportHeight.value - 24)) + 'px',
