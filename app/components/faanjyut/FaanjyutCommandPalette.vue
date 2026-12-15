@@ -15,6 +15,7 @@
             :aria-activedescendant="items.length ? 'fj-command-' + activeIndex : undefined"
             @keydown="shortcut"
           />
+          <span v-if="items.length" class="fj-cmd-meta">{{ activeIndex + 1 }}/{{ items.length }}</span>
           <button
             type="button"
             class="fj-cmd-close"
@@ -34,7 +35,7 @@
             type="button"
             class="fj-cmd-item"
             :class="{ active: idx === activeIndex }"
-            @mouseenter="activeIndex = idx"
+            @pointermove="($event.movementX || $event.movementY) && (activeIndex = idx)"
             @click="execute(item)"
           >
             <span
@@ -251,7 +252,7 @@ watch(items, () => {
   cursor: pointer;
 }
 .fj-cmd-list {
-  max-height: 360px;
+  max-height: min(360px, 60dvh);
   overflow: auto;
 }
 .fj-cmd-item {
