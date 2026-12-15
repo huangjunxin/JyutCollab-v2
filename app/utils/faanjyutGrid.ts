@@ -1,4 +1,5 @@
 import type { CellAddress, WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
+import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import { faanJyutCellInputValue } from './faanjyutFormat'
 
 export function isLanguageColumn(col?: WorkspaceColumn) {
@@ -54,15 +55,39 @@ export async function readGridRows(ids: string[], columnIds: string[], loaded: W
   return result
 }
 
-export function copyGridText(rows: Map<string, WorkspaceRow>, cells: CellAddress[]) {
+export const keyedHeader = ['sourceKey', '代表字', 'columnId', '原狀態', '原版本', '原文']
+export type CopyFormat = 'raw' | 'display' | 'keyed'
+
+function displayText(value: string, state: string | undefined, definition: boolean) {
+  if (state === 'absent' || value === '_') return '—'
+  if (state === 'cleared') return '∅'
+  if (!definition || !value) return value
+  const { senses } = parseFaanjyutSenses(value)
+  const numbered = senses.length > 1 || /\{\d+\}/.test(value)
+  return senses.map(s => numbered ? s.index + '. ' + s.text : s.text).join('\n') || value
+}
+
+export function copyGridText(rows: Map<string, WorkspaceRow>, cells: CellAddress[], format: CopyFormat = 'raw', definitionId?: string) {
   const lines: string[][] = []
+  if (format === 'keyed') lines.push(keyedHeader)
   let current = ''
   for (const { lexemeId, columnId } of cells) {
     if (lexemeId !== current) {
       current = lexemeId
       lines.push([])
     }
-    lines.at(-1)!.push(encodeGridText(faanJyutCellInputValue(rows.get(lexemeId)!.cells[columnId])))
+    const row = rows.get(lexemeId)!
+    const cell = row.cells[columnId]
+    const value = faanJyutCellInputValue(cell)
+    if (format === 'keyed') {
+      if (!row.sourceKey) throw new Error('詞條 ' + lexemeId + ' 沒有詞條鍵')
+      lines.at(-1)!.push(...[
+        row.sourceKey, row.representativeChar?.display || row.representativeChar?.raw || '',
+        columnId, cell?.state ?? 'null', String(cell?.version ?? 0), value,
+      ].map(encodeGridText))
+    } else {
+      lines.at(-1)!.push(encodeGridText(format === 'display' ? displayText(value, cell?.state, columnId === definitionId) : value))
+    }
   }
   return lines.map(row => row.length === 1 && row[0] === '' ? '""' : row.join('\t')).join('\n')
 }

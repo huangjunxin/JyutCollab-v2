@@ -16,23 +16,35 @@
   </p>
   <article v-for="item in entries" :key="item.id" class="record">
     <div class="meta">
-      {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} · {{ formatFaanJyutDateTime(item.createdAt) }}
+      <span>{{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }}</span>
+      <time :datetime="item.createdAt">{{ formatFaanJyutDateTime(item.createdAt) }}</time>
     </div>
     <button
-      v-if="mode === 'operation' && item.operationId && item.count > 1"
+      v-if="mode === 'operation' && item.operationId && (item.count > 1 || onlyColumn)"
       class="link"
       :aria-expanded="!!expanded[item.id]"
       @click="toggle(item)"
     >
-      {{ expanded[item.id] ? '收合' : '展開' }}這批 {{ item.count }} 格
+      {{ expanded[item.id] ? '收合' : '展開' }}{{ onlyColumn ? '本列' : '這批' }} {{ item.count }} 格
     </button>
+    <template v-if="expanded[item.id]">
+      <button v-if="onlyColumn" class="link ml-3" :disabled="expanded[item.id]!.loading" @click="expand(item, !expanded[item.id]!.allColumns)">
+        {{ expanded[item.id]!.allColumns ? '只看本列' : '查看整批' }}
+      </button>
+      <div v-if="expanded[item.id]!.summary" class="summary-box">
+        <p class="text-xs">{{ expanded[item.id]!.allColumns ? '整批' : '本列' }}共 {{ expanded[item.id]!.summary!.rows }} 行，{{ expanded[item.id]!.summary!.cells }} 格</p>
+        <BatchSummary :counts="expanded[item.id]!.summary!.columns" :labels="labels" />
+      </div>
+    </template>
     <button
       v-for="change in expanded[item.id]?.activity.length ? expanded[item.id]!.activity : [item]"
       :key="change.id" class="change"
       :class="{ focused: selectedId === change.id }"
       @click="navigate(change)"
     >
-      <span class="link">{{ change.lexemeLabel }} · {{ labels.get(change.columnId) || change.columnId }}</span>
+      <span class="link flex flex-wrap gap-x-2">
+        <span>{{ change.lexemeLabel }}</span><span>{{ labels.get(change.columnId) || change.columnId }}</span>
+      </span>
       <span>{{ display(change.previousValue, change.previousState) }} → {{ display(change.value, change.state) }}</span>
     </button>
     <template v-if="expanded[item.id]">
@@ -48,6 +60,8 @@
 </template>
 
 <script setup lang="ts">
+import BatchSummary from './BatchSummary.vue'
+import type { BatchCounts } from '~shared/faanjyut-batch'
 import type { CellAddress, WorkspaceColumn } from '~/types/faanjyut-workspace'
 import { extractFaanJyutError, faanJyutHistoryActorLabel, formatFaanJyutDateTime } from '~/utils/faanjyutFormat'
 
@@ -64,8 +78,12 @@ interface Activity extends CellAddress {
   userId: string
   createdAt: string
 }
-interface Page { activity: Activity[]; hasMore: boolean }
-type Group = Page & { loading: boolean; error: string }
+interface Page {
+  activity: Activity[]
+  hasMore: boolean
+  summary?: { rows: number; cells: number; columns: (BatchCounts & { columnId: string })[] }
+}
+type Group = Page & { loading: boolean; error: string; allColumns: boolean }
 const props = defineProps<{ columnId?: string | null; columns: WorkspaceColumn[] }>()
 const emit = defineEmits<{ navigate: [CellAddress] }>()
 const mode = ref<'all' | 'person' | 'operation'>('operation')
@@ -90,10 +108,11 @@ function navigate(item: Activity) {
 }
 function toggle(item: Activity) {
   if (expanded.value[item.id]) delete expanded.value[item.id]
-  else {
-    expanded.value[item.id] = { activity: [], hasMore: true, loading: false, error: '' }
-    void load(item)
-  }
+  else expand(item, !onlyColumn.value)
+}
+function expand(item: Activity, allColumns: boolean) {
+  expanded.value[item.id] = { activity: [], hasMore: true, loading: false, error: '', allColumns }
+  void load(item)
 }
 async function load(item?: Activity) {
   const group = item && expanded.value[item.id]
@@ -110,7 +129,7 @@ async function load(item?: Activity) {
     const { data } = await $fetch<{ data: Page }>('/api/faanjyut/activity', {
       query: {
         mode: mode.value,
-        columnId: column.value,
+        columnId: group?.allColumns ? undefined : column.value,
         onlyOthers: onlyOthers.value ? 'true' : undefined,
         operationId: item?.operationId,
         skip: group ? group.activity.length : entries.value.length,
@@ -118,6 +137,7 @@ async function load(item?: Activity) {
     })
     if (current !== request) return
     if (group) {
+      if (data.summary) group.summary = data.summary
       group.activity.push(...data.activity)
       group.hasMore = data.hasMore
     } else {
@@ -147,6 +167,8 @@ watch([mode, onlyOthers, column], () => {
 </script>
 
 <style scoped>
+.meta { display: flex; justify-content: space-between; flex-wrap: wrap; gap: .2rem .5rem; }
+.summary-box { margin-top: .4rem; padding: .4rem; background: var(--ui-bg-muted); border-radius: .3rem; }
 .change { display: grid; width: 100%; gap: 2px; text-align: left; padding: 5px 3px; cursor: pointer; overflow-wrap: anywhere; }
 .change:hover, .change.focused { background: var(--jc-accent-soft) }
 </style>

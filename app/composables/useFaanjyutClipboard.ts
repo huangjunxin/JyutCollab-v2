@@ -1,6 +1,6 @@
 import type { CellAddress } from '~/types/faanjyut-workspace'
 import type { useFaanjyutWorkspace } from './useFaanjyutWorkspace'
-import { copyGridText, readGridRows } from '~/utils/faanjyutGrid'
+import { copyGridText, readGridRows, isLanguageColumn, type CopyFormat } from '~/utils/faanjyutGrid'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 export function useFaanjyutClipboard(
@@ -11,6 +11,22 @@ export function useFaanjyutClipboard(
     batchEdit, getSelectedRangeCells, setSelectionRange } = workspace
   const toast = useToast()
   const copying = ref(false)
+  const keyColumnId = ref('')
+  const keyColumn = computed({
+    get: () => workspace.columns.value.find(c => c.id === keyColumnId.value) ?? null,
+    set: value => { keyColumnId.value = value?.id ?? '' },
+  })
+
+  async function openKeyPaste(columnId: string) {
+    const col = workspace.columns.value.find(c => c.id === columnId)
+    if (!col?.canEdit || !isLanguageColumn(col) || !workspace.canWrite.value || workspace.batchBusy.value) {
+      toast.add({ title: '請選擇可寫入的方音列', color: 'warning' })
+      return
+    }
+    if (!await workspace.finish()) return
+    await workspace.awaitPendingSaves()
+    keyColumnId.value = columnId
+  }
 
   const pasteChoice = shallowRef<{ start: CellAddress; matrix: string[][]; text: string } | null>(null)
 
@@ -45,7 +61,7 @@ export function useFaanjyutClipboard(
     matrix.forEach((line, r) => line.forEach((value, c) => {
       const lexemeId = ids[top + r]
       const columnId = cols[left + c]?.id
-      if (!lexemeId || !columnId) skipped.push('來源 ' + (r + 1) + ' 行 ' + (c + 1) + ' 列 · 超出範圍 · ' + value)
+      if (!lexemeId || !columnId) skipped.push('來源 ' + (r + 1) + ' 行 ' + (c + 1) + ' 列超出範圍，原文「' + value + '」')
       else items.push({ lexemeId, columnId, value })
     }))
     const last = items.at(-1)
@@ -67,25 +83,31 @@ export function useFaanjyutClipboard(
     }
   }
 
-  async function readSelection(address?: CellAddress) {
+  async function readSelection(address?: CellAddress, format: CopyFormat = 'raw', columnId?: string) {
     if (copying.value || loading.value) return
-    const cells = address && !selectionRange.value ? [address] : getSelectedRangeCells()
+    const cells = columnId ? orderedIds.value.map(lexemeId => ({ lexemeId, columnId }))
+      : address && !selectionRange.value ? [address] : getSelectedRangeCells()
     if (!cells.length) return
     const ids = [...new Set(cells.map(c => c.lexemeId))]
     const cols = [...new Set(cells.map(c => c.columnId))]
+    if (format === 'keyed' && cols.length !== 1) {
+      toast.add({ title: '請選取單列以連同詞條鍵複製', color: 'warning' })
+      return
+    }
     copying.value = true
     try {
-      const snapshot = await readGridRows(ids, cols, loadingWindow.value ? [] : rows.value)
+      const snapshot = await readGridRows(ids, cols, loadingWindow.value || format === 'keyed' ? [] : rows.value)
       const counts = { normal: 0, null: 0, absent: 0, cleared: 0 }
       for (const cell of cells) {
         const state = snapshot.get(cell.lexemeId)?.cells[cell.columnId]?.state
         counts[state === 'normal' || state === 'absent' || state === 'cleared' ? state : 'null']++
       }
-      if (address) {
-        await copyText(copyGridText(snapshot, cells))
-        if (counts.cleared) toast.add({ title: '純文字會將「已清空」與「未填」一併複製為空白' })
+      if (address || columnId) {
+        const definition = workspace.columns.value.find(c => c.sourceColumnLetter === 'CZ')
+        await copyText(copyGridText(snapshot, cells, format, definition?.id))
+        if (format === 'raw' && counts.cleared) toast.add({ title: '純文字會將「已清空」與「未填」一併複製為空白' })
       } else {
-        toast.add({ title: '選區共 ' + cells.length + ' 格', description: '有值 ' + counts.normal + ' · 未填 ' + counts.null + ' · 無此詞 ' + counts.absent + ' · 已清空 ' + counts.cleared })
+        toast.add({ title: '選區共 ' + cells.length + ' 格', description: '有值 ' + counts.normal + '，未填 ' + counts.null + '，無此詞 ' + counts.absent + '，已清空 ' + counts.cleared })
       }
     } catch (e) {
       toast.add({ title: extractFaanJyutError(e, '未能讀取完整選區'), color: 'error' })
@@ -94,5 +116,9 @@ export function useFaanjyutClipboard(
     }
   }
 
-  return { copying, copyText, copyCell: readSelection, inspectRange: () => readSelection(), pasteChoice, choosePaste, pasteMatrix }
+  return {
+    copying, copyText, copyCell: readSelection, inspectRange: () => readSelection(),
+    pasteChoice, choosePaste, pasteMatrix, keyColumn, openKeyPaste,
+    copyColumn: (columnId: string) => readSelection(undefined, 'keyed', columnId),
+  }
 }

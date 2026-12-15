@@ -1,14 +1,49 @@
 import type { Ref } from 'vue'
-import type { CellAddress, CellDraft, CellLease, CellWrite, SavedCell, WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
+import type { CellAddress, CellDraft, CellLease, CellWrite, SavedCell, WorkspaceCell, WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
+import { summarizeBatch } from '~shared/faanjyut-batch'
 import { addressKey, cellValue } from './useFaanjyutDrafts'
 import { isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
-type Input = CellAddress & { keepDraft?: boolean; value: string; baseVersion?: number; restoreNull?: boolean }
+type Input = CellAddress & {
+  keepDraft?: boolean
+  value: string
+  baseVersion?: number
+  restoreNull?: boolean
+  written?: string
+}
 type Skipped = Input & { reason: string }
 type BatchResult = { updated: SavedCell[]; skipped: Skipped[] }
-type PromptDetails = { source?: string; targets?: CellAddress[]; retry?: Skipped[] }
-type Prompt = PromptDetails & { title: string; lines: string[]; action?: string; resolve: (ok: boolean) => void }
+type BatchLine = {
+  label: string
+  target?: CellAddress
+  reason?: string
+  written?: string
+  before?: string
+  after?: string
+  sourceLine?: string
+}
+type Report = {
+  title: string
+  lines: BatchLine[]
+  action?: string
+  source?: string
+  retry?: Skipped[]
+  counts?: ReturnType<typeof summarizeBatch>
+  rows?: number
+  unchanged?: number
+  skipped?: number
+  batches?: number
+}
+type Prompt = Report & { resolve: (ok: boolean) => void }
+type ReviewedPaste = { rows: Map<string, WorkspaceRow>; omitted: BatchLine[]; same: number }
+
+function display(value: string, state?: string) {
+  if (state === 'absent' || value === '_') return '無此詞'
+  if (state === 'cleared') return '已清空'
+  if (state === 'null') return '未填'
+  return value || '無記音'
+}
 
 function groupWrites(items: CellWrite[]) {
   const rows = new Map<string, CellWrite[]>()
@@ -48,6 +83,7 @@ export function useFaanjyutBatch(options: {
   const batchPrompt = shallowRef<Prompt | null>(null)
   const batchBusy = ref(false)
   const batchProgress = ref('')
+  const lastBatch = shallowRef<Report | null>(null)
   let stopping = false
 
   function record(changes: SavedCell[]) {
@@ -56,10 +92,14 @@ export function useFaanjyutBatch(options: {
     redoStack.value = []
   }
 
-  function prompt(title: string, lines: string[], action?: string, details: PromptDetails = {}) {
+  function prompt(report: Report) {
     return new Promise<boolean>(resolve => {
-      batchPrompt.value = { title, lines, action, resolve, ...details }
+      batchPrompt.value = { ...report, resolve }
     })
+  }
+
+  function showLastBatch() {
+    if (lastBatch.value && !batchPrompt.value && !batchBusy.value) void prompt(lastBatch.value)
   }
 
   function answerBatch(accepted: boolean) {
@@ -73,15 +113,32 @@ export function useFaanjyutBatch(options: {
       const res = await $fetch<{ data: BatchResult }>('/api/faanjyut/batch-edit', { method: 'POST', body })
       return res.data
     } catch (e: any) {
-      const warnings = e.data?.data?.warnings
+      const { warnings, issues } = e.data?.data ?? {}
       if (!warnings?.length) throw e
-      if (await prompt('請檢查義項引用', warnings, '保留現有引用並儲存', { targets: e.data.data.issues })) return send(items, operationId, warnings)
+      if (await prompt({
+        title: '請檢查義項引用',
+        lines: warnings.map((label: string, i: number) => ({ label, target: issues?.[i] })),
+        action: '保留現有引用並儲存',
+      })) return send(items, operationId, warnings)
       stopping = true
       return { updated: [], skipped: items.map(i => ({ ...i, reason: '未確認引用' })) }
     }
   }
 
-  async function execute(inputs: Input[], outside: string[], history = false, source?: string) {
+  function batchBlocker(input: Input, original?: WorkspaceCell) {
+    const col = options.columnIndex.value.get(input.columnId)
+    const lock = options.locks.value[addressKey(input)]
+    if (!col?.canEdit) return '只讀'
+    if (isThemeColumn(col)) return '請使用詞場編輯器'
+    if (!isLanguageColumn(col) && input.value.trim() === '_') return '不適用「無此詞」'
+    if (input.value.length > (isLanguageColumn(col) ? 500 : 5000)) return '文字過長'
+    if (!input.keepDraft && options.drafts.value[addressKey(input)]) return '有本機草稿'
+    if (lock && lock.sessionId !== options.sessionId.value) return '被佔用'
+    if (input.baseVersion !== undefined && input.baseVersion !== (original?.version ?? 0)) return '此格已有後續修改'
+    return ''
+  }
+
+  async function execute(inputs: Input[], outside: string[], history: '撤銷' | '重做' | null, source?: string, reviewed?: ReviewedPaste) {
     const saved: SavedCell[] = []
     const operationId = crypto.randomUUID()
     if (batchBusy.value || !inputs.length && !outside.length) return saved
@@ -96,45 +153,54 @@ export function useFaanjyutBatch(options: {
       await options.awaitPendingSaves()
       const ids = [...new Set(inputs.map(i => i.lexemeId))]
       const cols = [...new Set(inputs.map(i => i.columnId))]
-      const rows = await readGridRows(ids, cols, options.rows.value)
+      const rows = reviewed?.rows ?? await readGridRows(ids, cols, history ? [] : options.rows.value)
       const positions = new Map(options.orderedIds.value.map((id, i) => [id, i + 1]))
-      const column = (item: Input) => options.columnIndex.value.get(item.columnId)
-      const cell = (item: Input) => rows.get(item.lexemeId)?.cells[item.columnId]
-      const label = (item: Input) => [
+      const cell = (item: CellAddress) => rows.get(item.lexemeId)?.cells[item.columnId]
+      const label = (item: CellAddress) => [
         positions.has(item.lexemeId) ? '#' + positions.get(item.lexemeId) : '',
-        rows.get(item.lexemeId)?.sourceKey || item.lexemeId, column(item)?.label || item.columnId,
-      ].join(' ')
+        rows.get(item.lexemeId)?.sourceKey || item.lexemeId, options.columnIndex.value.get(item.columnId)?.label || item.columnId,
+      ].filter(Boolean).join(' ')
       const skipped: Skipped[] = []
-      const lines = () => [...skipped.map(i => label(i) + ' · ' + i.reason + ' · ' + i.value), ...outside]
-      const summary = () => {
-        const counts = new Map<string, number>()
-        if (outside.length) counts.set('越界', outside.length)
-        for (const { reason } of skipped) counts.set(reason, (counts.get(reason) ?? 0) + 1)
-        return [...counts].map(([reason, count]) => reason + ' ' + count).join(' · ')
-      }
       const writes: CellWrite[] = []
-      let unchanged = 0
+      const originals = new Map(inputs.map(item => [addressKey(item), item]))
+      let unchanged = reviewed?.same ?? 0
       for (const input of inputs) {
         const { lexemeId, columnId, value, restoreNull } = input
-        const col = column(input)
         const original = cell(input)
-        const lock = options.locks.value[addressKey(input)]
-        const reason = !col?.canEdit ? '只讀' : isThemeColumn(col) ? '請使用詞場編輯器'
-          : !isLanguageColumn(col) && value.trim() === '_' ? '不適用「無此詞」'
-          : !input.keepDraft && options.drafts.value[addressKey(input)] ? '有本機草稿'
-          : lock && lock.sessionId !== options.sessionId.value ? '被佔用'
-          : input.baseVersion !== undefined && input.baseVersion !== (original?.version ?? 0) ? '此格已有後續修改' : ''
-        if (reason) skipped.push({ ...input, baseVersion: input.baseVersion ?? original?.version ?? 0, reason })
+        const reason = batchBlocker(input, original)
+        const baseVersion = input.baseVersion ?? original?.version ?? 0
+        if (reason) skipped.push({ ...input, baseVersion, reason })
         else if (!history && value === cellValue(original)) unchanged++
-        else writes.push({ lexemeId, columnId, value, restoreNull, baseVersion: input.baseVersion ?? original?.version ?? 0 })
+        else writes.push({ lexemeId, columnId, value, restoreNull, baseVersion })
       }
+      const rejected = (): BatchLine[] => [
+        ...skipped.map(i => ({
+          label: label(i), target: i, reason: i.reason,
+          written: originals.get(addressKey(i))?.written,
+          before: display(cellValue(cell(i)), cell(i)?.state ?? 'null'),
+          after: display(i.value, i.restoreNull ? 'null' : !i.value ? 'cleared' : undefined),
+        })),
+        ...outside.map(label => ({ label, reason: '超出範圍' })),
+        ...(reviewed?.omitted ?? []),
+      ]
       const chunks = groupWrites(writes)
-      const preview = writes.map(w => label(w) + '　' + (cellValue(cell(w)) || '空白') + ' → ' +
-        (w.restoreNull ? '未填' : w.value || '清空'))
-      if (writes.length && ((!history && (inputs.length > 1 || inputs.some(i => i.keepDraft))) || skipped.length || outside.length || chunks.length > 1)) {
-        const existing = writes.filter(w => cellValue(cell(w))).length
-        const title = '共 ' + (inputs.length + outside.length) + ' 格 · 寫入 ' + writes.length + ' 格（' + chunks.length + ' 批） · 已有值 ' + existing + ' · 相同 ' + unchanged + (summary() ? ' · ' + summary() : '')
-        if (!await prompt(title, [...lines(), ...preview], '確認寫入', { targets: skipped, source })) return saved
+      const issues = skipped.length + outside.length
+      if (!reviewed && writes.length && ((!history && (inputs.length > 1 || inputs.some(i => i.keepDraft))) || issues || chunks.length > 1)) {
+        const lineItems = writes.map(item => ({
+          label: label(item), target: item,
+          before: display(cellValue(cell(item)), cell(item)?.state ?? 'null'),
+          after: display(item.value, item.restoreNull ? 'null' : !item.value ? 'cleared' : undefined),
+        }))
+        const title = history ? '可' + history + ' ' + writes.length + ' 格' + (issues ? '，需比較 ' + issues + ' 格' : '') : '即將寫入 ' + writes.length + ' 格'
+        if (!await prompt({
+          title, lines: [...rejected(), ...lineItems], action: history ? '確認' + history : '確認寫入',
+          source, batches: chunks.length, unchanged, skipped: issues,
+          rows: new Set(writes.map(item => item.lexemeId)).size,
+          counts: summarizeBatch(writes.map(item => ({
+            columnId: item.columnId, previousState: cell(item)?.state ?? 'null',
+            state: item.restoreNull ? 'null' : item.value === '_' ? 'absent' : item.value ? 'normal' : 'cleared',
+          }))),
+        })) return saved
       }
       for (const chunk of chunks) {
         if (stopping) {
@@ -160,10 +226,22 @@ export function useFaanjyutBatch(options: {
         }
       }
       batchProgress.value = ''
-      const title = '已更新 ' + saved.length + ' 格 · 相同 ' + unchanged + ' · 略過 ' + (skipped.length + outside.length)
-      if (skipped.length || outside.length) {
-        await prompt(title + ' · ' + summary(), lines(), undefined, { targets: skipped, source, retry: history ? undefined : skipped })
-      } else toast.add({ title: inputs.length === 1 ? (unchanged ? '內容未變' : '已儲存此格') : title, color: 'success' })
+      const failed = skipped.length + outside.length
+      const title = saved.length ? (history ? '已' + history : '已寫入') + ' ' + saved.length + ' 格'
+        : failed ? '沒有寫入任何格' : '內容未變'
+      const report: Report = {
+        title, source, unchanged, skipped: failed + (reviewed?.omitted.length ?? 0),
+        retry: history ? undefined : skipped,
+        rows: new Set(saved.map(item => item.lexemeId)).size,
+        counts: summarizeBatch(saved),
+        lines: [...rejected(), ...saved.map(item => ({
+          label: label(item), target: item, before: display(item.previousValue, item.previousState),
+          after: display(item.value, item.state),
+        }))],
+      }
+      lastBatch.value = report
+      if (failed) await prompt(report)
+      else toast.add({ title, color: 'success' })
     } catch (e) {
       toast.add({ title: extractFaanJyutError(e, '未能載入完整選區'), color: 'error' })
     } finally {
@@ -173,14 +251,14 @@ export function useFaanjyutBatch(options: {
     return saved
   }
 
-  async function batchEdit(inputs: Input[], outside: string[] = [], source?: string) {
-    const saved = await execute(inputs, outside, false, source)
+  async function batchEdit(inputs: Input[], outside: string[] = [], source?: string, reviewed?: ReviewedPaste) {
+    const saved = await execute(inputs, outside, null, source, reviewed)
     if (saved.length) record(saved)
     return saved.length > 0
   }
 
   const retryReasons = computed(() => [...new Set(batchPrompt.value?.retry?.map(i => i.reason))]
-    .filter(reason => !['只讀', '請使用詞場編輯器', '不適用「無此詞」', '此格已有後續修改'].includes(reason)))
+    .filter(reason => !['只讀', '請使用詞場編輯器', '不適用「無此詞」', '文字過長', '此格已有後續修改'].includes(reason)))
 
   async function retrySkipped(reason: string) {
     const retry = batchPrompt.value?.retry?.filter(i => i.reason === reason)
@@ -196,8 +274,8 @@ export function useFaanjyutBatch(options: {
     if (entry !== from.at(-1)) return
     const saved = await execute(entry.map(c => ({
       lexemeId: c.lexemeId, columnId: c.columnId, value: c.previousValue,
-      restoreNull: c.previousState === 'null', baseVersion: c.version,
-    })), [], true)
+      written: display(c.value, c.state), restoreNull: c.previousState === 'null', baseVersion: c.version,
+    })), [], from === undoStack.value ? '撤銷' : '重做')
     if (!saved.length) return
     const completed = new Set(saved.map(addressKey))
     const index = from.indexOf(entry)
@@ -220,13 +298,14 @@ export function useFaanjyutBatch(options: {
   }
 
   return {
-    record, batchEdit, retryReasons, retrySkipped, batchBusy, batchPrompt, batchProgress, answerBatch,
+    record, batchEdit, batchBlocker, lastBatch, showLastBatch, retryReasons, retrySkipped, batchBusy, batchPrompt, batchProgress, answerBatch,
     stopBatch: () => { stopping = true },
     canUndo: computed(() => !batchBusy.value && undoStack.value.length > 0),
     canRedo: computed(() => !batchBusy.value && redoStack.value.length > 0),
     undo: () => replay(undoStack.value, redoStack.value),
     redo: () => replay(redoStack.value, undoStack.value),
     reset: () => {
+      lastBatch.value = null
       undoStack.value = []
       redoStack.value = []
       stopping = true
