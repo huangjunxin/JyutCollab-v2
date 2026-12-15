@@ -1,3 +1,5 @@
+import { isValidTheme } from '../../../shared/faanjyut-theme'
+import { normalizeDefinition } from '../../../shared/faanjyut-senses'
 import { buildCompositePronunciation } from './composite'
 /**
  * 泛粵字表新建詞條純邏輯（FaanjyutV1Design §8、§12 `POST /api/faanjyut/lexemes`、§13 P5）。
@@ -102,7 +104,8 @@ const InitialCellSchema = z.object({
 })
 
 export const CreateLexemeBodySchema = z.object({
-  definitionRaw: z.string().trim().min(1, DEFINITION_REQUIRED_MESSAGE),
+  definitionRaw: z.string().transform(normalizeDefinition).pipe(z.string().min(1, DEFINITION_REQUIRED_MESSAGE).max(5000)),
+  ackWarnings: z.array(z.string()).optional(),
   compositePronunciation: z.string().trim().optional(),
   representativeChar: z.string().trim().optional(),
   note: z.string().trim().optional(),
@@ -115,6 +118,10 @@ export const CreateLexemeBodySchema = z.object({
     .optional(),
   initialCells: z.array(InitialCellSchema).min(INITIAL_CELLS_MIN).max(INITIAL_CELLS_MAX)
 }).superRefine((body, ctx) => {
+  const { level1 = '', level2 = '', level3 = '' } = body.theme ?? {}
+  if (!isValidTheme({ DI: level1, DJ: level2, DK: level3 })) {
+    ctx.addIssue({ code: 'custom', path: ['theme'], message: '詞場層級不一致' })
+  }
   const seen = new Set<string>()
   body.initialCells.forEach((cell, index) => {
     if (seen.has(cell.dialectId)) {

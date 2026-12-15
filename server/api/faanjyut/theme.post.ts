@@ -5,7 +5,7 @@ import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
 import { Lexeme } from '../../utils/Lexeme'
 import { User } from '../../utils/User'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
-import categories from '../../../shared/faanjyut-categories.json'
+import { isValidTheme } from '../../../shared/faanjyut-theme'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 import {
   resolveCellCurrentValue,
@@ -26,6 +26,7 @@ const Body = z.object({
   tokens: triple.optional(),
   baseVersions: versions.optional(),
   values: triple.optional(),
+  restoreNull: z.enum(keys).optional(),
   mutationId: z.string().min(1).optional(),
 })
 
@@ -43,18 +44,8 @@ export default defineEventHandler(async (event) => {
     (!body.baseVersions || !body.values || !body.mutationId)
   )
     throw createError({ statusCode: 400, message: '缺少詞場資料' })
-  if (body.values) {
-    const top = categories.find((item) => item.value === body.values!.DI)
-    const middle = top?.children.find((item) => item.value === body.values!.DJ)
-    if (
-      (body.values.DI && !top) ||
-      (body.values.DJ && !middle) ||
-      (body.values.DK && !middle?.children.includes(body.values.DK)) ||
-      (!body.values.DI && (body.values.DJ || body.values.DK)) ||
-      (!body.values.DJ && body.values.DK)
-    )
-      throw createError({ statusCode: 422, message: '詞場層級不一致' })
-  }
+  if (body.values && !isValidTheme(body.values))
+    throw createError({ statusCode: 422, message: '詞場層級不一致' })
 
   await connectDB()
   const db = mongoose.connection.db!
@@ -77,6 +68,7 @@ export default defineEventHandler(async (event) => {
     if (
       prior.kind !== 'theme' ||
       prior.lexemeId !== body.lexemeId ||
+      prior.restoreNull !== (body.restoreNull ?? null) ||
       JSON.stringify(prior.values) !== JSON.stringify(body.values)
     )
       throw createError({ statusCode: 409, message: '修改識別碼已使用' })
@@ -239,6 +231,7 @@ export default defineEventHandler(async (event) => {
       } else if (body.action === 'renew') {
         result = { expiresAt: expiresAt.toISOString() }
       } else {
+        const states: Record<string, string> = {}
         let anyChanged = false
         for (const key of keys) {
           const writeRes = await writeWorkspaceCell({
@@ -247,6 +240,7 @@ export default defineEventHandler(async (event) => {
             lexeme: row as any,
             column: byKey[key],
             rawValue: body.values![key],
+            restoreNull: body.restoreNull === key,
             user,
             baseVersion: currentVersions[key],
             now,
@@ -254,6 +248,7 @@ export default defineEventHandler(async (event) => {
             emitEvent: true,
           })
           currentVersions[key] = writeRes.version
+          states[key] = writeRes.state
           if (writeRes.changed) anyChanged = true
         }
         if (anyChanged) {
@@ -272,7 +267,7 @@ export default defineEventHandler(async (event) => {
             { session },
           )
         }
-        result = { values: body.values, versions: currentVersions }
+        result = { values: body.values, versions: currentVersions, states }
         await db.collection('faanjyut_mutations').insertOne(
           {
             userId: user.id,
@@ -280,6 +275,7 @@ export default defineEventHandler(async (event) => {
             kind: 'theme',
             lexemeId: body.lexemeId,
             values: body.values,
+            restoreNull: body.restoreNull ?? null,
             result,
             createdAt: now,
           },

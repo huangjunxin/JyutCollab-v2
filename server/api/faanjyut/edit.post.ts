@@ -1,19 +1,12 @@
 import mongoose from 'mongoose'
 import { z } from 'zod'
 import { FaanJyutColumn } from '../../utils/FaanJyutColumn'
-import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
 import { Lexeme } from '../../utils/Lexeme'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
-import {
-  parseFaanjyutSenses,
-  parseFaanjyutSenseReferences,
-  getFaanjyutSenseReferenceWarnings,
-} from '../../../shared/faanjyut-senses'
-import {
-  workspaceCanEdit,
-  normalizeDefinition,
-} from '../../utils/faanjyut/workspace'
+import { parseFaanjyutSenseReferences } from '../../../shared/faanjyut-senses'
+import { workspaceCanEdit } from '../../utils/faanjyut/workspace'
+import { checkSenseEdits } from '../../utils/faanjyut/sense-check'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 import {
   resolveCellCurrentValue,
@@ -28,7 +21,8 @@ const Body = z.object({
   baseVersion: z.number().int().min(0),
   mutationId: z.string().min(1).max(128),
   value: z.string().max(5000),
-  ackWarnings: z.boolean().optional(),
+  ackWarnings: z.array(z.string()).optional(),
+  restoreNull: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -45,7 +39,8 @@ export default defineEventHandler(async (event) => {
     if (
       prior.lexemeId !== body.lexemeId ||
       prior.columnId !== body.columnId ||
-      prior.value !== body.value
+      prior.value !== body.value ||
+      !!prior.restoreNull !== !!body.restoreNull
     )
       throw createError({ statusCode: 409, message: '修改識別碼已使用' })
     return prior.result
@@ -70,29 +65,10 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: '內容過長' })
   if (field?.startsWith('theme.'))
     throw createError({ statusCode: 400, message: '請使用詞場編輯器' })
-  if (field === 'definitionRaw') {
-    const warnings = parseFaanjyutSenses(body.value).warnings
-    if (warnings.length && !body.ackWarnings)
-      throw createError({
-        statusCode: 422,
-        message: warnings.join('；'),
-        data: { warnings },
-      })
-  }
+  if (field && body.value.trim() === '_')
+    throw createError({ statusCode: 400, message: '此列不適用「無此詞」' })
 
-  const value =
-    field === 'definitionRaw'
-      ? normalizeDefinition(body.value)
-      : body.value.trim()
-
-  let finalResult: any = {
-    lexemeId: body.lexemeId,
-    columnId: body.columnId,
-    value,
-    version: body.baseVersion + 1,
-    mutationId: body.mutationId,
-  }
-
+  let finalResult: any
   const session = await mongoose.connection.startSession()
   try {
     await session.withTransaction(async () => {
@@ -152,44 +128,8 @@ export default defineEventHandler(async (event) => {
           message: '此格已被修改，請重新載入',
         })
 
-      if (field === 'definitionRaw' && current.value !== value && !body.ackWarnings) {
-        const senses = parseFaanjyutSenses(value).senses
-        const oldSenses = parseFaanjyutSenses(current.value).senses
-        const referenceColumns = await FaanJyutColumn.find({
-          sourceBook: FAANJYUT_SOURCE_BOOK,
-          id: { $ne: body.columnId },
-          status: 'active',
-        })
-          .select('id label')
-          .session(session)
-          .lean()
-        const references = await FaanJyutCellState.find({
-          lexemeId: body.lexemeId,
-          columnId: { $in: referenceColumns.map((item) => item.id) },
-          'status.flags.explicitlyAbsent': { $ne: true },
-          'status.flags.explicitlyCleared': { $ne: true },
-        })
-          .session(session)
-          .lean()
-        const warnings = references.flatMap((cell) =>
-          getFaanjyutSenseReferenceWarnings(cell.raw ?? '', senses).map(
-            (warning) =>
-              `${referenceColumns.find((item) => item.id === cell.columnId)?.label ?? cell.columnId}：${warning}`,
-          ),
-        )
-        if (
-          oldSenses.length !== senses.length &&
-          references.some(
-            (cell) => parseFaanjyutSenseReferences(cell.raw ?? '').length > 0,
-          )
-        )
-          warnings.unshift('義項數量已改變，請檢查本行圈號引用')
-        if (warnings.length)
-          throw createError({
-            statusCode: 422,
-            message: warnings.join('；'),
-            data: { warnings },
-          })
+      if (current.value !== body.value && (field === 'definitionRaw' || parseFaanjyutSenseReferences(body.value).length)) {
+        await checkSenseEdits(session, [body], body.ackWarnings)
       }
 
       const writeRes = await writeWorkspaceCell({
@@ -198,6 +138,7 @@ export default defineEventHandler(async (event) => {
         lexeme: row as any,
         column: column as any,
         rawValue: body.value,
+        restoreNull: body.restoreNull,
         user,
         baseVersion: body.baseVersion,
         now,
@@ -208,6 +149,8 @@ export default defineEventHandler(async (event) => {
         columnId: body.columnId,
         value: writeRes.value,
         version: writeRes.version,
+        state: writeRes.state,
+        previousState: writeRes.previousState,
         mutationId: body.mutationId,
       }
 
@@ -218,6 +161,7 @@ export default defineEventHandler(async (event) => {
           lexemeId: body.lexemeId,
           columnId: body.columnId,
           value: body.value,
+          restoreNull: body.restoreNull,
           result: finalResult,
           createdAt: now,
         },

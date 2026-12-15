@@ -13,7 +13,8 @@ import {
   httpErrorForCreateLexeme
 } from '../../../utils/faanjyut/lexeme-create'
 import { adaptMongooseLexemeCreateDb } from '../../../utils/faanjyut/mongo-db'
-import { normalizeDefinition } from '../../../utils/faanjyut/workspace'
+import { requireSenseReview } from '../../../utils/faanjyut/sense-check'
+import { getFaanjyutSenseWarnings } from '../../../../shared/faanjyut-senses'
 
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
@@ -36,11 +37,18 @@ export default defineEventHandler(async (event) => {
     })
   }
 
+  const input = validated.data
+  const warnings = getFaanjyutSenseWarnings(input.definitionRaw, [
+    ...input.initialCells.map(({ dialectId, raw }) => ({ label: dialectId, raw })),
+    { label: '代表字', raw: input.representativeChar ?? '' },
+    { label: '綜合音', raw: input.compositePronunciation ?? '' },
+  ])
+  requireSenseReview(warnings, input.ackWarnings)
   await connectDB()
 
   const db = adaptMongooseLexemeCreateDb(mongoose.connection)
   try {
-    const data = await createLexeme(db, { ...validated.data, definitionRaw: normalizeDefinition(validated.data.definitionRaw) }, user)
+    const data = await createLexeme(db, input, user)
     return { success: true, data }
   } catch (error: any) {
     const mapped = httpErrorForCreateLexeme(error)

@@ -9,95 +9,68 @@ export interface FaanjyutSenseParseResult {
 }
 
 const closing: Record<string, string> = {
-  '『': '』',
-  '〔': '〕',
-  '[': ']',
-  '（': '）',
-  '(': ')',
+  '『': '』', '「': '」', '〔': '〕', '[': ']', '（': '）', '(': ')',
+  '⟨': '⟩', '«': '»', '〖': '〗', '《': '》', '〈': '〉', '【': '】',
 }
 
-export function parseFaanjyutSenses(
-  definition: string,
-): FaanjyutSenseParseResult {
-  const text = definition.trim().replace(/\$\s*$/, '')
-  const parts: Array<{ index: number | null; text: string }> = []
+export function normalizeDefinition(value: string): string {
+  const text = value.trim()
+  if (!text.includes('$')) return text
   const stack: string[] = []
-  let buffer = ''
-  let index: number | null = null
-  let numbered = false
-  const flush = () => {
-    const value = buffer
-      .trim()
-      .replace(/[；;]\s*$/, '')
-      .trim()
-    if (value || index !== null) parts.push({ index, text: value })
-    buffer = ''
-    index = null
+  let result = ''
+  for (const char of text) {
+    if (char === stack.at(-1)) stack.pop()
+    else if (closing[char]) stack.push(closing[char]!)
+    result += char === '$' && !stack.length ? '；' : char
   }
+  return result.replace(/[；;\s]+$/, '')
+}
+
+export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResult {
+  const text = normalizeDefinition(definition)
+  const senses: FaanjyutSense[] = []
+  const warnings: string[] = []
+  const stack: string[] = []
+  const seen = new Set<number>()
+  let start = 0
+  let marker: number | undefined
+  let numbered = false
+  let implicit = false
+
+  function finish(end: number) {
+    const value = text.slice(start, end).trim()
+    if (!value && marker === undefined) return
+    const position = senses.length + 1
+    const index = marker ?? position
+    if (marker === undefined) implicit = true
+    else numbered = true
+    if (!value) warnings.push(`義項 ${index} 沒有內容`)
+    if (seen.has(index)) warnings.push(`義項編號 ${index} 重複`)
+    if (index !== position) warnings.push(`義項編號 ${index} 與順序 ${position} 不一致`)
+    seen.add(index)
+    senses.push({ index, text: value })
+    marker = undefined
+  }
+
   for (let i = 0; i < text.length; i++) {
     const char = text[i]!
-    if (stack.length && char === stack[stack.length - 1]) {
-      stack.pop()
-      buffer += char
-      continue
+    if (char === stack.at(-1)) stack.pop()
+    else if (closing[char]) stack.push(closing[char]!)
+    else if (!stack.length && (char === '；' || char === ';')) {
+      finish(i)
+      start = i + 1
+    } else if (!stack.length && char === '{') {
+      const match = /^\{(\d+)\}/.exec(text.slice(i))
+      if (!match) continue
+      finish(i)
+      marker = Number(match[1])
+      start = i + match[0].length
+      i = start - 1
     }
-    if (closing[char]) {
-      stack.push(closing[char]!)
-      buffer += char
-      continue
-    }
-    if (stack.length === 0) {
-      const marker = char === '{' ? text.slice(i).match(/^\{(\d+)\}/) : null
-      if (marker) {
-        flush()
-        index = Number(marker[1])
-        numbered = true
-        i += marker[0].length - 1
-        continue
-      }
-      if (char === '$') {
-        flush()
-        continue
-      }
-    }
-    buffer += char
   }
-  flush()
-  if (!numbered) {
-    const unnumbered: typeof parts = []
-    for (const part of parts) {
-      let chunk = ''
-      const nested: string[] = []
-      for (const char of part.text) {
-        if (nested.length && char === nested[nested.length - 1]) nested.pop()
-        else if (closing[char]) nested.push(closing[char]!)
-        else if (!nested.length && (char === '；' || char === ';')) {
-          if (chunk.trim()) unnumbered.push({ index: null, text: chunk.trim() })
-          chunk = ''
-          continue
-        }
-        chunk += char
-      }
-      if (chunk.trim()) unnumbered.push({ index: null, text: chunk.trim() })
-    }
-    parts.splice(0, parts.length, ...unnumbered)
-  }
-  const warnings: string[] = []
-  if (stack.length > 0) {
-    warnings.push('括號未閉合')
-  }
-  const senses = parts.map((part, position) => {
-    const senseIndex = part.index ?? position + 1
-    if (!part.text) warnings.push(`義項 ${senseIndex} 沒有內容`)
-    if (
-      part.index !== null &&
-      parts.slice(0, position).some((previous) => previous.index === part.index)
-    )
-      warnings.push(`義項編號 ${senseIndex} 重複`)
-    if (part.index !== null && senseIndex !== position + 1)
-      warnings.push(`義項編號 ${senseIndex} 與順序 ${position + 1} 不一致`)
-    return { index: senseIndex, text: part.text }
-  })
+  finish(text.length)
+  if (stack.length) warnings.push('括號未閉合')
+  if (numbered && implicit) warnings.push('部分義項缺少編號，請核對分隔位置')
   return { senses, warnings }
 }
 
@@ -120,4 +93,48 @@ export function getFaanjyutSenseReferenceWarnings(
   return parseFaanjyutSenseReferences(raw)
     .filter((index) => !known.has(index))
     .map((index) => `引用的義項 ${index} 不存在`)
+}
+
+export function collectSenseIssues(
+  definition: string,
+  cells: Array<{ id?: string; label: string; raw: string }>,
+  previousDefinition?: string,
+) {
+  const { senses, warnings } = parseFaanjyutSenses(definition)
+  const previous = previousDefinition === undefined
+    ? undefined
+    : parseFaanjyutSenses(previousDefinition).senses
+  const notices = new Map<number, string>()
+  if (previous) {
+    for (const old of previous) {
+      const current = senses.find((sense) => sense.index === old.index)
+      if (current?.text === old.text) continue
+      const moved = senses.find((sense) => sense.text === old.text && sense.index !== old.index)
+      if (moved || previous.length !== senses.length) {
+        const note = moved ? `已移至第 ${moved.index} 義` : `義項數由 ${previous.length} 改為 ${senses.length}`
+        const now = current ? `，現為「${current.text.slice(0, 36)}」` : ''
+        notices.set(old.index, `原第 ${old.index} 義「${old.text.slice(0, 36)}」${note}${now}`)
+      }
+    }
+  }
+  const result = warnings.map((message) => ({ id: undefined as string | undefined, message }))
+  for (const cell of cells) {
+    const issues = getFaanjyutSenseReferenceWarnings(cell.raw, senses)
+    if (notices.size) {
+      for (const index of parseFaanjyutSenseReferences(cell.raw)) {
+        const notice = notices.get(index)
+        if (notice) issues.push(notice)
+      }
+    }
+    if (issues.length) result.push({ id: cell.id, message: `${cell.label}「${cell.raw}」：${issues.join('、')}` })
+  }
+  return result
+}
+
+export function getFaanjyutSenseWarnings(
+  definition: string,
+  cells: Array<{ label: string; raw: string }>,
+  previousDefinition?: string,
+): string[] {
+  return collectSenseIssues(definition, cells, previousDefinition).map(({ message }) => message)
 }

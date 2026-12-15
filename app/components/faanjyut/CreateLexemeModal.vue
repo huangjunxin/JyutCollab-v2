@@ -1,7 +1,7 @@
 <template>
   <UModal :open="open" title="新增詞條" :ui="{ content: 'rounded-none' }" @update:open="close">
     <template #content>
-      <UCard class="jc-modal-card w-full max-w-2xl max-h-[90vh] flex flex-col">
+      <UCard class="jc-modal-card w-full max-w-2xl max-h-[90dvh] flex flex-col" :ui="{ body: 'overflow-y-auto min-h-0' }">
         <template #header>
           <div class="flex items-center justify-between gap-3">
             <div class="min-w-0">
@@ -29,27 +29,41 @@
             {{ errorMessage }}
           </div>
 
-          <div
-            v-if="similarMatches.length"
-            class="border border-amber-300 dark:border-amber-700 bg-amber-50/70 dark:bg-amber-900/20 px-3 py-2 text-xs space-y-1"
-          >
-            <div class="font-semibold text-amber-800 dark:text-amber-200">
-              發現相似詞條（請確認是否重複）
+          <div v-if="checkQuery" class="space-y-1 text-xs">
+            <div class="flex flex-wrap items-center gap-2">
+              <label for="fj-similar-query">查重</label>
+              <select id="fj-similar-query" v-model="checkBy" class="bg-[var(--fj-surface)]">
+                <option value="auto">自動（{{ primary?.name }}）</option>
+                <option v-for="item in checkOptions" :key="item.name" :value="item.name" :disabled="!item.text">
+                  {{ item.name }}
+                </option>
+              </select>
+              <label v-if="narrowOptions.length">
+                再按
+                <select v-model="narrowBy" class="bg-[var(--fj-surface)]">
+                  <option value="">不限</option>
+                  <option v-for="item in narrowOptions" :key="item.name" :value="item.name">{{ item.name }}</option>
+                </select>
+              </label>
+              <span v-if="checking">查找中…</span>
+              <button v-else-if="checkFailed" type="button" class="underline" @click="checkAttempt++">查重失敗，重試</button>
+              <span v-else>{{ similarMatches.length ? '可能相似的詞條' : '未找到相似詞條' }}</span>
             </div>
-            <div
-              v-for="m in similarMatches"
-              :key="m.lexemeId"
-              class="flex items-center justify-between gap-2"
-            >
-              <span class="truncate">{{ m.snippet }}</span>
-              <button
-                type="button"
-                class="text-[var(--jc-accent)] underline shrink-0 cursor-pointer"
-                @click="jumpToExisting(m.lexemeId)"
+            <div class="max-h-32 overflow-y-auto">
+              <div
+                v-for="m in similarMatches.slice(0, expanded ? undefined : 3)"
+                :key="m.lexemeId"
+                class="flex items-center justify-between gap-2"
               >
-                查看
-              </button>
+                <span>{{ m.extra?.sourceKey }}　{{ m.snippet }}</span>
+                <button type="button" class="text-[var(--jc-accent)] underline shrink-0" @click="jumpToExisting(m.lexemeId)">
+                  查看
+                </button>
+              </div>
             </div>
+            <button v-if="similarMatches.length > 3" type="button" class="underline" @click="expanded = !expanded">
+              {{ expanded ? '收合' : '查看其餘 ' + (similarMatches.length - 3) + ' 條' }}
+            </button>
           </div>
 
           <div>
@@ -88,18 +102,9 @@
 
           <div>
             <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-              詞場分類（可選，輸入關鍵字快搜三級路徑）
+              詞場分類（可選）
             </label>
-            <input
-              v-model="themeSearch"
-              list="fj-create-theme-list"
-              class="w-full border border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] bg-transparent px-2.5 py-1.5 text-xs"
-              placeholder="搜尋詞場分類，例如：親屬、氣象…"
-              @change="applyThemeFromPath"
-            />
-            <datalist id="fj-create-theme-list">
-              <option v-for="p in leafThemePaths" :key="p.leaf" :value="p.fullPath" />
-            </datalist>
+            <ThemePicker v-model:search="themeSearch" :values="theme" @change="theme = $event" />
           </div>
 
           <div>
@@ -170,6 +175,10 @@
             <UTextarea v-model="note" size="sm" :rows="2" placeholder="補充說明…" />
           </div>
 
+          <div v-if="warnings.length" class="space-y-1 text-xs text-[var(--fj-warn)]">
+            <p v-for="(warning, index) in warnings" :key="index">{{ warning }}</p>
+            <label><input v-model="accepted" type="checkbox" /> 已核對義項，保留現有引用</label>
+          </div>
           <div
             v-if="sessionCreated.length"
             class="border-t border-[var(--jc-hairline)] dark:border-[var(--jc-dark-border)] pt-2 text-xs"
@@ -208,7 +217,9 @@
 </template>
 
 <script setup lang="ts">
-import categories from '~shared/faanjyut-categories.json'
+import { getFaanjyutSenseWarnings, normalizeDefinition } from '~shared/faanjyut-senses'
+import { isValidTheme, type ThemeValues } from '~shared/faanjyut-theme'
+import ThemePicker from './ThemePicker.vue'
 import type {
   FaanJyutCreateLexemeData,
   FaanJyutCreateLexemePayload,
@@ -237,7 +248,7 @@ const compositePronunciation = ref('')
 const representativeChar = ref('')
 const note = ref('')
 const themeSearch = ref('')
-const selectedTheme = ref<{ level1?: string; level2?: string; level3?: string } | undefined>(undefined)
+const theme = ref<ThemeValues>({ DI: '', DJ: '', DK: '' })
 const initialCells = ref<Array<{ dialectId: string | null; raw: string }>>([
   { dialectId: null, raw: '' },
 ])
@@ -246,27 +257,17 @@ const errorMessage = ref('')
 const touchedDef = ref(false)
 const touchedCells = ref(false)
 const submitted = ref(false)
-const similarMatches = ref<Array<{ lexemeId: string; snippet: string }>>([])
+type SimilarHit = { lexemeId: string; snippet: string; extra?: { sourceKey?: string } }
+const similarMatches = ref<SimilarHit[]>([])
 const sessionCreated = ref<Array<{ lexemeId: string; sourceKey: string; char?: string }>>([])
 
-let dupTimer: ReturnType<typeof setTimeout> | undefined
-
-const leafThemePaths = computed(() => {
-  const paths: Array<{ level1: string; level2: string; leaf: string; fullPath: string }> = []
-  for (const l1 of categories) {
-    for (const l2 of l1.children) {
-      for (const l3 of l2.children) {
-        paths.push({
-          level1: l1.value,
-          level2: l2.value,
-          leaf: l3,
-          fullPath: `${l1.value} › ${l2.value} › ${l3}`,
-        })
-      }
-    }
-  }
-  return paths
-})
+const checking = ref(false)
+const checkFailed = ref(false)
+const checkAttempt = ref(0)
+const checkBy = ref('auto')
+const narrowBy = ref('')
+const expanded = ref(false)
+const accepted = ref(false)
 
 const storageKey = computed(() =>
   user.value?.id ? `faanjyut:create-draft:${user.value.id}` : null,
@@ -298,12 +299,13 @@ const cellValidation = computed(() => {
   return ''
 })
 
-function applyThemeFromPath() {
-  const matched = leafThemePaths.value.find((p) => p.fullPath === themeSearch.value.trim())
-  selectedTheme.value = matched
-    ? { level1: matched.level1, level2: matched.level2, level3: matched.leaf }
-    : undefined
-}
+const warnings = computed(() => getFaanjyutSenseWarnings(definitionRaw.value, [
+  ...initialCells.value.map(({ dialectId, raw }) => ({ label: dialectId || '方音', raw: raw.trim() })),
+  { label: '代表字', raw: representativeChar.value.trim() },
+  { label: '綜合音', raw: compositePronunciation.value.trim() },
+]))
+
+watch(warnings, () => { accepted.value = false })
 
 function close(value: boolean) {
   if (!saving.value) emit('update:open', value)
@@ -315,7 +317,9 @@ function resetForm(preservedDialects?: Array<string | null>) {
   representativeChar.value = ''
   note.value = ''
   themeSearch.value = ''
-  selectedTheme.value = undefined
+  theme.value = { DI: '', DJ: '', DK: '' }
+  checkBy.value = 'auto'
+  narrowBy.value = ''
   initialCells.value = preservedDialects?.length
     ? preservedDialects.map((dialectId) => ({ dialectId, raw: '' }))
     : [{ dialectId: resolveDefaultDialectId(), raw: '' }]
@@ -342,33 +346,70 @@ function jumpToExisting(lexemeId: string) {
   emit('update:open', false)
 }
 
-watch([representativeChar, definitionRaw], ([char, def]) => {
-  clearTimeout(dupTimer)
-  const q = (char.trim() || def.trim().slice(0, 12)).trim()
-  if (!props.open || q.length < 1 || (!char.trim() && def.trim().length < 3)) {
-    similarMatches.value = []
-    return
-  }
-  dupTimer = setTimeout(async () => {
+const checkOptions = computed(() => [
+  { name: '代表字', text: representativeChar.value.trim() },
+  { name: '釋義', text: Array.from(definitionRaw.value.trim()).slice(0, 12).join('') },
+  { name: '方音', text: initialCells.value.find((cell) => cell.raw.trim() && cell.raw.trim() !== '_')?.raw.trim() ?? '' },
+  { name: '綜合音', text: compositePronunciation.value.trim() },
+])
+const primary = computed(() => checkOptions.value.find((item) => item.name === checkBy.value && item.text) ??
+  checkOptions.value.find((item) => item.text))
+const checkQuery = computed(() => props.open ? primary.value?.text.slice(0, 100) ?? '' : '')
+const narrowOptions = computed(() => checkOptions.value.filter(({ text }) => text && text !== primary.value?.text))
+const narrowQuery = computed(() => narrowOptions.value.find(({ name }) => name === narrowBy.value)?.text.slice(0, 100) ?? '')
+watch(primary, (current) => {
+  if (checkBy.value !== current?.name) checkBy.value = 'auto'
+  if (!narrowQuery.value) narrowBy.value = ''
+})
+
+async function findMatches(q: string, signal: AbortSignal) {
+  const { data } = await $fetch<{ data: { groups: Array<{ hits: SimilarHit[] }> } }>(
+    '/api/faanjyut/search', { query: { q, limit: 30 }, signal },
+  )
+  const hits = data.groups.flatMap((group) => group.hits)
+  return new Map(hits.map((hit) => [hit.lexemeId, hit]))
+}
+
+watch([checkQuery, narrowQuery, checkAttempt], ([q, within], _, onCleanup) => {
+  similarMatches.value = []
+  checkFailed.value = false
+  expanded.value = false
+  checking.value = !!q
+  if (!q) return
+  const controller = new AbortController()
+  const { signal } = controller
+  const timer = setTimeout(async () => {
     try {
-      const res = await $fetch<{
-        data: { groups: Array<{ hits: Array<{ lexemeId: string; snippet: string }> }> }
-      }>('/api/faanjyut/search', { query: { q, limit: 3 } })
-      const hits = res.data.groups.flatMap((g) => g.hits)
-      const dedup = new Map<string, { lexemeId: string; snippet: string }>()
-      for (const h of hits) {
-        if (!dedup.has(h.lexemeId)) dedup.set(h.lexemeId, h)
-      }
-      similarMatches.value = [...dedup.values()].slice(0, 3)
+      const [matches, filter] = await Promise.all([
+        findMatches(q, signal),
+        within ? findMatches(within, signal) : undefined,
+      ])
+      if (signal.aborted) return
+      similarMatches.value = [...matches.values()].filter((hit) => !filter || filter.has(hit.lexemeId))
     } catch {
-      similarMatches.value = []
+      if (!signal.aborted) checkFailed.value = true
+    } finally {
+      if (!signal.aborted) checking.value = false
     }
   }, 350)
+  onCleanup(() => {
+    clearTimeout(timer)
+    controller.abort()
+  })
 })
 
 async function submit(continueCreating: boolean) {
   submitted.value = true
-  const definition = definitionRaw.value.trim()
+  if (saving.value) return
+  if (themeSearch.value.trim() || !isValidTheme(theme.value)) {
+    errorMessage.value = '請選擇有效的詞場路徑或清除搜尋文字'
+    return
+  }
+  if (warnings.value.length && !accepted.value) {
+    errorMessage.value = '請先核對義項與圈號引用'
+    return
+  }
+  const definition = normalizeDefinition(definitionRaw.value)
   if (!definition) {
     errorMessage.value = '請填寫釋義'
     return
@@ -405,7 +446,11 @@ async function submit(continueCreating: boolean) {
     compositePronunciation: compositePronunciation.value.trim() || undefined,
     representativeChar: representativeChar.value.trim() || undefined,
     note: note.value.trim() || undefined,
-    theme: selectedTheme.value,
+    theme: theme.value.DI ? {
+      level1: theme.value.DI,
+      level2: theme.value.DJ,
+      level3: theme.value.DK,
+    } : undefined,
     initialCells: cells.map((cell) =>
       cell.raw === '_'
         ? { dialectId: cell.dialectId, raw: cell.raw, op: 'absent' }
@@ -418,7 +463,7 @@ async function submit(continueCreating: boolean) {
   try {
     const res = await $fetch<{ success: boolean; data: FaanJyutCreateLexemeData }>(
       '/api/faanjyut/lexemes',
-      { method: 'POST', body: payload },
+      { method: 'POST', body: { ...payload, ackWarnings: accepted.value ? warnings.value : undefined } },
     )
     const data = res.data
     toast.add({
@@ -464,6 +509,10 @@ watch(
     }
     try {
       const data = JSON.parse(draft)
+      themeSearch.value = data.themeSearch ?? ''
+      theme.value = data.theme ?? { DI: '', DJ: '', DK: '' }
+      checkBy.value = 'auto'
+      narrowBy.value = ''
       definitionRaw.value = typeof data.definitionRaw === 'string' ? data.definitionRaw : ''
       compositePronunciation.value =
         typeof data.compositePronunciation === 'string' ? data.compositePronunciation : ''
@@ -499,7 +548,7 @@ watch(
 )
 
 watch(
-  [definitionRaw, compositePronunciation, representativeChar, note, initialCells],
+  [definitionRaw, compositePronunciation, representativeChar, note, initialCells, themeSearch, theme],
   () => {
     if (!import.meta.client || !props.open || !storageKey.value) return
     try {
@@ -511,6 +560,8 @@ watch(
           representativeChar: representativeChar.value,
           note: note.value,
           initialCells: initialCells.value,
+          theme: theme.value,
+          themeSearch: themeSearch.value,
         }),
       )
     } catch {}

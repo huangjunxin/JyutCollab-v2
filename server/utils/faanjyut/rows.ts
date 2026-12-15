@@ -6,13 +6,15 @@ import { createError } from 'h3'
 import mongoose from 'mongoose'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
-import categories from '../../../shared/faanjyut-categories.json'
+import { type ReviewField, reviewRowValues } from '../../../shared/faanjyut-row-review'
+import { requireSenseReview } from './sense-check'
+import { workspaceColumns } from './workspace'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { Lexeme } from '../Lexeme'
 import { Entry } from '../Entry'
 import { FaanJyutColumn } from '../FaanJyutColumn'
 import { FaanJyutCellState } from '../FaanJyutCellState'
-import { pivotMatrix } from './matrix'
+import { pivotMatrix, type MatrixRow } from './matrix'
 import { writeWorkspaceCell } from './cell-service'
 import type { CellsUser } from './cells'
 
@@ -23,18 +25,14 @@ export const RowActionBodySchema = z.object({
   action: z.enum(['move', 'merge', 'split', 'delete', 'restore', 'undoSplit']),
   lexemeId: z.string().min(1),
   targetId: z.string().optional(),
-  beforeId: z.string().nullish(),
+  beforeId: z.string().min(1).optional(),
+  moveToEnd: z.boolean().optional(),
   preview: z.boolean().optional(),
   revision: z.record(z.string(), z.number()).optional(),
   versions: z.record(z.string(), z.record(z.string(), z.number())).optional(),
   values: z.record(z.string(), z.string()).optional(),
-  split: z
-    .object({
-      definition: z.string(),
-      retainedDefinition: z.string(),
-      cells: z.record(z.string(), z.enum(['keep', 'move', 'copy'])),
-    })
-    .optional(),
+  newValues: z.record(z.string(), z.string()).optional(),
+  ackWarnings: z.array(z.string()).optional(),
 })
 
 export type RowActionBody = z.infer<typeof RowActionBodySchema>
@@ -47,16 +45,10 @@ function cellText(cell: any): string {
       : ''
 }
 
-function isValidThemeTriple(values: string[]): boolean {
-  const top = categories.find((item) => item.value === values[0])
-  const mid = top?.children.find((item) => item.value === values[1])
-  return (
-    (!values[0] && !values[1] && !values[2]) ||
-    (!!top &&
-      (!values[1]
-        ? !values[2]
-        : !!mid && (!values[2] || mid.children.includes(values[2]))))
-  )
+function snapshotCells(row: MatrixRow) {
+  return Object.fromEntries(Object.entries(row.cells).map(([id, cell]) => [
+    id, { state: cell.state, value: cellText(cell) },
+  ]))
 }
 
 /** 事務內重平衡所有未歸檔泛粵詞條的 matrixOrder（均勻步長 ORDER_REBALANCE_STEP） */
@@ -90,50 +82,53 @@ async function rebalanceMatrixOrder(
   return orderById
 }
 
+async function moveBounds(
+  lexemeId: string,
+  beforeId: string | undefined,
+  session: mongoose.ClientSession | null,
+) {
+  const active = {
+    'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+    'status.publicationStatus': { $ne: 'archived' },
+  }
+  const projection = 'id meta.sourceKey meta.representativeChar meta.definitionRaw meta.matrixOrder'
+  const destination = beforeId
+    ? await Lexeme.findOne({ ...active, id: beforeId }).select(projection).session(session).lean()
+    : null
+  if (beforeId && !destination) {
+    throw createError({ statusCode: 400, message: '請選擇其他目標詞條' })
+  }
+  const upper = destination?.meta?.matrixOrder ?? Number.MAX_SAFE_INTEGER
+  const previous = await Lexeme.findOne({
+    ...active,
+    id: { $ne: lexemeId },
+    ...(beforeId ? {
+      $or: [
+        { 'meta.matrixOrder': { $lt: upper } },
+        { 'meta.matrixOrder': upper, id: { $lt: beforeId } },
+      ],
+    } : {}),
+  })
+    .select(projection)
+    .sort({ 'meta.matrixOrder': -1, id: -1 })
+    .session(session)
+    .lean()
+  const lower = previous?.meta?.matrixOrder ?? upper - ORDER_REBALANCE_STEP
+  return { destination, previous, lower, upper }
+}
+
 async function computeMoveOrder(
   lexemeId: string,
-  beforeId: string | null | undefined,
-  session: mongoose.ClientSession
+  beforeId: string | undefined,
+  session: mongoose.ClientSession,
 ): Promise<number> {
-  const findBounds = async () => {
-    const destination = beforeId
-      ? await Lexeme.findOne({
-          id: beforeId,
-          'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
-          'status.publicationStatus': { $ne: 'archived' },
-        })
-          .session(session)
-          .lean()
-      : null
-    if (beforeId && (!destination || beforeId === lexemeId)) {
-      throw createError({ statusCode: 400, message: '請選擇其他目標詞條' })
-    }
-    const upper = destination?.meta?.matrixOrder ?? Number.MAX_SAFE_INTEGER
-    const previous = await Lexeme.findOne({
-      id: { $ne: lexemeId },
-      'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
-      'status.publicationStatus': { $ne: 'archived' },
-      'meta.matrixOrder': { $lt: upper },
-    })
-      .sort({ 'meta.matrixOrder': -1, id: -1 })
-      .session(session)
-      .lean()
-    const lower = previous?.meta?.matrixOrder ?? upper - ORDER_REBALANCE_STEP
-    return { destination, lower, upper, hasPrevious: Boolean(previous) }
-  }
-
-  let { destination, lower, upper, hasPrevious } = await findBounds()
-  if (!destination) {
-    return hasPrevious ? lower + ORDER_REBALANCE_STEP : ORDER_REBALANCE_STEP
-  }
-
-  let order = (lower + upper) / 2
-  if (upper - lower <= ORDER_GAP_EPSILON || order <= lower || order >= upper) {
-    await rebalanceMatrixOrder(session)
-    ;({ destination, lower, upper } = await findBounds())
-    order = (lower + upper) / 2
-  }
-  return order
+  const { destination, previous, lower, upper } = await moveBounds(lexemeId, beforeId, session)
+  if (!destination) return previous ? lower + ORDER_REBALANCE_STEP : ORDER_REBALANCE_STEP
+  const order = (lower + upper) / 2
+  if (upper - lower > ORDER_GAP_EPSILON && order > lower && order < upper) return order
+  await rebalanceMatrixOrder(session)
+  const bounds = await moveBounds(lexemeId, beforeId, session)
+  return (bounds.lower + bounds.upper) / 2
 }
 
 async function computeSplitOrder(
@@ -191,6 +186,9 @@ export async function executeRowAction(
     throw createError({ statusCode: 400, message: '請選擇另一詞條' })
   }
 
+  if (body.action === 'move' && (!!body.beforeId === !!body.moveToEnd || body.beforeId === body.lexemeId)) {
+    throw createError({ statusCode: 400, message: '請指定目標詞條或移至最後' })
+  }
   const db = mongoose.connection.db!
   const restoring =
     body.action === 'restore'
@@ -253,7 +251,7 @@ export async function executeRowAction(
     throw createError({ statusCode: 404, message: '詞條不存在' })
   }
   if (
-    ['merge', 'split', 'move', 'undoSplit'].includes(body.action) &&
+    ['merge', 'split', 'move', 'delete', 'undoSplit'].includes(body.action) &&
     lexemes.some((row) => row.status?.publicationStatus === 'archived')
   ) {
     throw createError({ statusCode: 409, message: '詞條已移除' })
@@ -271,15 +269,19 @@ export async function executeRowAction(
   )
   const source = rows.find((row) => row.id === body.lexemeId)!
   const target = rows.find((row) => row.id === targetId)
-  const conflicts = target
-    ? columns.flatMap((column) => {
-        const sourceValue = cellText(source.cells[column.id])
-        const targetValue = cellText(target.cells[column.id])
-        return sourceValue && targetValue && sourceValue !== targetValue
-          ? [{ columnId: column.id, sourceValue, targetValue }]
-          : []
-      })
-    : []
+  const fields: ReviewField[] = []
+  if (body.action === 'merge' || body.action === 'split') {
+    for (const column of workspaceColumns(columns, user)) {
+      const letter = column.sourceColumnLetter
+      const from = letter === 'CZ' ? source.definitionRaw ?? '' : cellText(source.cells[column.id])
+      const to = letter === 'CZ' ? target?.definitionRaw ?? '' : cellText(target?.cells[column.id])
+      if (!from && !to && letter !== 'CZ') continue
+      const group = ['DI', 'DJ', 'DK'].includes(letter)
+        ? 'theme'
+        : ['domestic', 'external'].includes(column.sourceRole) ? column.sourceRole : 'meta'
+      fields.push({ id: column.id, label: column.label, group, letter, source: from, target: to })
+    }
+  }
 
   const mergeHistory = mergeTargetId
     ? await db
@@ -290,32 +292,32 @@ export async function executeRowAction(
         )
     : null
 
-  const splitConflict =
-    !!splitHistory &&
-    ids.some((id) =>
-      columns.some(
-        (column) =>
-          (cells.find((cell) => cell.lexemeId === id && cell.columnId === column.id)?.version ?? 0) !==
-          (splitHistory.afterVersions[id]?.[column.id] ?? 0),
-      ),
-    )
-
-  const restoreConflict =
-    !!mergeTargetId &&
-    (!mergeHistory ||
-      target?.publicationStatus === 'archived' ||
-      columns.some(
-        (column) =>
-          (cells.find((cell) => cell.lexemeId === mergeTargetId && cell.columnId === column.id)?.version ?? 0) !==
-          (mergeHistory.afterVersions[column.id] ?? 0),
-      ))
+  const blockingCells = rows.flatMap((row) => {
+    const expected = splitHistory?.afterVersions[row.id] ??
+      (row.id === mergeTargetId ? mergeHistory?.afterVersions : undefined)
+    if (!expected) return []
+    return columns
+      .filter(({ id }) => (row.cells[id]?.version ?? 0) !== (expected[id] ?? 0))
+      .map(({ id }) => ({ lexemeId: row.id, columnId: id }))
+  })
+  const splitConflict = !!splitHistory && blockingCells.length > 0
+  const restoreConflict = !!mergeTargetId &&
+    (!mergeHistory || target?.publicationStatus === 'archived' || blockingCells.length > 0)
 
   if (body.preview) {
+    const bounds = body.action === 'move' ? await moveBounds(body.lexemeId, body.beforeId, null) : null
     return {
       action: body.action,
-      rows,
+      rows: rows.map(({ id, representativeChar, sourceKey, definitionRaw }) => ({
+        id, representativeChar, sourceKey, definitionRaw,
+      })),
+      versions: Object.fromEntries(rows.map(({ id, cells }) => [
+        id, Object.fromEntries(Object.entries(cells).map(([key, cell]) => [key, cell.version ?? 0])),
+      ])),
       revision,
-      conflicts,
+      fields,
+      blockingCells,
+      neighbors: bounds ? { previous: bounds.previous?.meta, next: bounds.destination?.meta } : undefined,
       ...(mergeTargetId
         ? { restoreMerge: { targetId: mergeTargetId, conflict: restoreConflict } }
         : {}),
@@ -331,69 +333,19 @@ export async function executeRowAction(
   if (restoreConflict) {
     throw createError({ statusCode: 409, message: '合併目標已有後續修改，請先處理衝突' })
   }
-  if (body.action !== 'move' && (!body.revision || !body.versions)) {
+  if (body.action !== 'move' && ids.some((id) => body.revision?.[id] === undefined || !body.versions?.[id])) {
     throw createError({ statusCode: 400, message: '請先預覽操作' })
   }
-  if (
-    body.action === 'merge' &&
-    conflicts.some((conflict) => !Object.hasOwn(body.values ?? {}, conflict.columnId))
-  ) {
-    throw createError({ statusCode: 400, message: '請確認所有衝突欄位' })
-  }
-  if (
-    body.action === 'split' &&
-    (!body.split?.definition || !body.split.retainedDefinition)
-  ) {
-    throw createError({ statusCode: 400, message: '請確認拆分後的釋義' })
-  }
-  if (
-    body.action === 'split' &&
-    columns.some(
-      (column) =>
-        column.sourceColumnLetter !== 'CZ' &&
-        cellText(source.cells[column.id]) &&
-        !body.split?.cells[column.id],
-    )
-  ) {
-    throw createError({ statusCode: 400, message: '請選擇每個格的歸屬' })
-  }
-
   if (body.action === 'merge' || body.action === 'split') {
-    const themeColumns = ['DI', 'DJ', 'DK'].map((letter) =>
-      columns.find((column) => column.sourceColumnLetter === letter),
-    )
-    if (themeColumns.every(Boolean)) {
-      const original = themeColumns.map((column) => cellText(source.cells[column!.id]))
-      const targetValues = themeColumns.map((column) => cellText(target?.cells[column!.id]))
-      const unchanged = (a: string[], b: string[]) => a.every((v, i) => v === b[i])
-      if (body.action === 'merge') {
-        const merged = themeColumns.map((column, index) =>
-          Object.hasOwn(body.values ?? {}, column!.id)
-            ? body.values![column!.id]!
-            : targetValues[index] || original[index] || '',
-        )
-        if (!unchanged(merged, targetValues) && !isValidThemeTriple(merged)) {
-          throw createError({ statusCode: 422, message: '合併後詞場層級不一致' })
-        }
-      } else {
-        const kept = themeColumns.map((column, index) =>
-          body.split!.cells[column!.id] === 'move' ? '' : original[index] || '',
-        )
-        const moved = themeColumns.map((column, index) =>
-          ['move', 'copy'].includes(body.split!.cells[column!.id] ?? '')
-            ? original[index] || ''
-            : '',
-        )
-        if (
-          (!unchanged(kept, original) && !isValidThemeTriple(kept)) ||
-          (!unchanged(moved, original) && !isValidThemeTriple(moved))
-        ) {
-          throw createError({ statusCode: 422, message: '拆分後詞場層級不一致' })
-        }
-      }
+    if (!body.values || (body.action === 'split' && !body.newValues)) {
+      throw createError({ statusCode: 400, message: '請確認每格的結果' })
     }
+    const review = reviewRowValues(fields, body.values, body.action === 'split' ? body.newValues : undefined)
+    if (review.errors.length) throw createError({ statusCode: 422, message: review.errors[0] })
+    requireSenseReview(review.issues.map(({ message }) => message), body.ackWarnings)
   }
 
+  const columnsById = new Map(columns.map((column) => [column.id, column]))
   let changedIds = ids
   const session = await mongoose.connection.startSession()
   try {
@@ -419,33 +371,20 @@ export async function executeRowAction(
             throw createError({ statusCode: 409, message: '詞條有編輯中的格' })
           }
           const current = await FaanJyutCellState.find({ lexemeId: id })
+            .select('columnId version')
             .session(session)
             .lean()
-          const expectedVersions = body.versions![id] ?? {}
-          if (
-            current.some((cell) => (expectedVersions[cell.columnId] ?? 0) !== cell.version) ||
-            Object.entries(expectedVersions).some(
-              ([columnId, version]) =>
-                version !== (current.find((cell) => cell.columnId === columnId)?.version ?? 0),
-            )
-          ) {
+          const live = new Map(current.map((cell) => [cell.columnId, cell.version]))
+          const expectedVersions = body.versions![id]
+          if (!expectedVersions || columns.some(({ id }) => expectedVersions[id] !== (live.get(id) ?? 0))) {
             throw createError({ statusCode: 409, message: '詞條已變更，請重新預覽' })
           }
         }
       }
 
       const lexemeCache = new Map<string, any>(lexemes.map((l) => [l.id, l]))
-      const getLexeme = async (lexemeId: string) => {
-        let doc = lexemeCache.get(lexemeId)
-        if (!doc) {
-          doc = await Lexeme.findOne({ id: lexemeId }).session(session).lean()
-          if (doc) lexemeCache.set(lexemeId, doc)
-        }
-        return doc
-      }
-
-      const saveCell = async (lexemeId: string, column: any, value: string) => {
-        const lexDoc = await getLexeme(lexemeId)
+      const saveCell = async (lexemeId: string, column: any, value: string, restoreNull = false) => {
+        const lexDoc = lexemeCache.get(lexemeId)
         if (!lexDoc) throw createError({ statusCode: 404, message: '詞條不存在' })
         await writeWorkspaceCell({
           session,
@@ -453,33 +392,20 @@ export async function executeRowAction(
           lexeme: lexDoc,
           column,
           rawValue: value,
+          restoreNull,
           user,
         })
       }
 
       if (body.action === 'merge') {
-        for (const column of columns) {
-          const sourceValue = cellText(source.cells[column.id])
-          const targetValue = cellText(target!.cells[column.id])
-          const finalValue = Object.hasOwn(body.values ?? {}, column.id)
-            ? body.values![column.id]!
-            : targetValue || sourceValue
-          if (finalValue !== targetValue) {
-            await saveCell(body.targetId!, column, finalValue)
-          }
+        for (const field of fields) {
+          const value = body.values![field.id]!
+          if (value !== field.target) await saveCell(body.targetId!, columnsById.get(field.id), value)
         }
         const after = await FaanJyutCellState.find({ lexemeId: body.targetId })
           .session(session)
           .lean()
-        const beforeCells = Object.fromEntries(
-          columns.map((column) => [
-            column.id,
-            {
-              state: target!.cells[column.id]?.state ?? 'null',
-              value: cellText(target!.cells[column.id]),
-            },
-          ]),
-        )
+        const beforeCells = snapshotCells(target!)
         const afterVersions = Object.fromEntries(
           columns.map((column) => [
             column.id,
@@ -537,31 +463,19 @@ export async function executeRowAction(
         await Lexeme.create([newLexemeDoc], { session })
         lexemeCache.set(newId, newLexemeDoc)
 
-        for (const column of columns) {
-          const value = cellText(source.cells[column.id])
-          const assignment = body.split!.cells[column.id]
-          if (column.sourceColumnLetter === 'CZ') {
-            await saveCell(body.lexemeId, column, body.split!.retainedDefinition)
-            await saveCell(newId, column, body.split!.definition)
-          } else if (value && (assignment === 'move' || assignment === 'copy')) {
-            await saveCell(newId, column, value)
-            if (assignment === 'move') await saveCell(body.lexemeId, column, '')
-          }
+        for (const field of fields) {
+          const column = columnsById.get(field.id)
+          const retained = body.values![field.id]!
+          const moved = body.newValues![field.id]!
+          if (retained !== field.source) await saveCell(body.lexemeId, column, retained)
+          if (moved) await saveCell(newId, column, moved)
         }
         const after = await FaanJyutCellState.find({
           lexemeId: { $in: [body.lexemeId, newId] },
         })
           .session(session)
           .lean()
-        const beforeCells = Object.fromEntries(
-          columns.map((column) => [
-            column.id,
-            {
-              state: source.cells[column.id]?.state ?? 'null',
-              value: cellText(source.cells[column.id]),
-            },
-          ]),
-        )
+        const beforeCells = snapshotCells(source)
         const afterVersions = Object.fromEntries(
           [body.lexemeId, newId].map((id) => [
             id,
@@ -587,30 +501,11 @@ export async function executeRowAction(
         )
         changedIds = [...ids, newId]
       } else if (body.action === 'undoSplit' && splitHistory) {
-        for (const id of ids) {
-          const current = await FaanJyutCellState.find({ lexemeId: id })
-            .session(session)
-            .lean()
-          if (
-            columns.some(
-              (column) =>
-                (current.find((cell) => cell.columnId === column.id)?.version ?? 0) !==
-                (splitHistory.afterVersions[id]?.[column.id] ?? 0),
-            )
-          ) {
-            throw createError({ statusCode: 409, message: '拆分後詞條已有修改，請先處理衝突' })
-          }
-        }
         for (const column of columns) {
           const before = splitHistory.beforeCells[column.id]
-          if (!before) continue
-          await saveCell(body.lexemeId, column, before.value)
-          if (before.state === 'null') {
-            await FaanJyutCellState.updateOne(
-              { lexemeId: body.lexemeId, columnId: column.id },
-              { $set: { 'status.flags.restoredNull': true } },
-              { session },
-            )
+          const current = source.cells[column.id]
+          if (before && (before.state !== current?.state || before.value !== cellText(current))) {
+            await saveCell(body.lexemeId, column, before.value, before.state === 'null')
           }
         }
         await Lexeme.updateOne(
@@ -651,23 +546,9 @@ export async function executeRowAction(
         if (body.action === 'restore' && mergeTargetId && mergeHistory) {
           for (const column of columns) {
             const before = mergeHistory.beforeCells[column.id]
-            if (!before) continue
-            const current = await FaanJyutCellState.findOne({
-              lexemeId: mergeTargetId,
-              columnId: column.id,
-            })
-              .session(session)
-              .lean()
-            if ((current?.version ?? 0) !== (mergeHistory.afterVersions[column.id] ?? 0)) {
-              throw createError({ statusCode: 409, message: '合併目標已有後續修改，請先處理衝突' })
-            }
-            await saveCell(mergeTargetId, column, before.value)
-            if (before.state === 'null') {
-              await FaanJyutCellState.updateOne(
-                { lexemeId: mergeTargetId, columnId: column.id },
-                { $set: { 'status.flags.restoredNull': true } },
-                { session },
-              )
+            const current = target!.cells[column.id]
+            if (before && (before.state !== current?.state || before.value !== cellText(current))) {
+              await saveCell(mergeTargetId, column, before.value, before.state === 'null')
             }
           }
           await db.collection('faanjyut_row_history').insertOne(
@@ -706,6 +587,18 @@ export async function executeRowAction(
       }
 
       const now = new Date()
+      if (body.action === 'move' || body.action === 'delete' || (body.action === 'restore' && !mergeTargetId)) {
+        await db.collection('faanjyut_row_history').insertOne(
+          {
+            action: body.action,
+            sourceId: body.lexemeId,
+            ...(body.beforeId ? { targetId: body.beforeId } : {}),
+            createdAt: now,
+            userId: user.id,
+          },
+          { session },
+        )
+      }
       await db.collection('faanjyut_events').insertOne(
         {
           type: body.action === 'move' ? 'order.changed' : 'rows.changed',
@@ -725,5 +618,5 @@ export async function executeRowAction(
     await session.endSession()
   }
 
-  return { orderChanged: true, rowsChanged: changedIds }
+  return { orderChanged: true, rowsChanged: changedIds, targetId: body.action === 'split' ? changedIds[1] : targetId }
 }

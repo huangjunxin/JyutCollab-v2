@@ -9,7 +9,7 @@ import type { WriteDb } from './write-import'
 import type { RollbackDb } from './rollback'
 import type { ImportRecoveryDb } from './recovery'
 import type { CellsDb, CellsTx, CellStateUpsertArgs } from './cells'
-import type { LexemeCreateDb, LexemeCreateTx } from './lexeme-create'
+import { LexemeCreateError, type LexemeCreateDb, type LexemeCreateTx } from './lexeme-create'
 import type { ExportSource, ExportFileName } from './export-backup'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { cellStateId } from './stable-id'
@@ -275,7 +275,7 @@ export function adaptMongooseCellsTx(
     },
     async recordCellHistory(doc) {
       await db.collection('faanjyut_cell_history').insertOne(
-        { ...doc, createdAt: doc.createdAt ?? new Date() },
+        { ...doc, state: doc.value === '_' ? 'absent' : 'normal', previousState: 'null', createdAt: doc.createdAt ?? new Date() },
         { session }
       )
     },
@@ -286,15 +286,39 @@ export function adaptMongooseCellsTx(
       const values: Record<string, string | undefined> = {
         CZ: meta.definitionRaw,
         K: meta.representativeChar?.raw,
-        A: meta.compositePronunciation?.raw
+        A: meta.compositePronunciation?.raw,
+        DI: meta.theme?.level1,
+        DJ: meta.theme?.level2,
+        DK: meta.theme?.level3,
       }
-      const columns = await FaanJyutColumn.find({ sourceBook: FAANJYUT_SOURCE_BOOK, status: 'active', sourceColumnLetter: { $in: Object.keys(values) } }).session(session).lean()
+      const columns = await FaanJyutColumn.find({
+        sourceBook: FAANJYUT_SOURCE_BOOK,
+        status: 'active',
+        sourceColumnLetter: { $in: Object.keys(values) },
+      }).session(session).lean()
       const now = new Date()
-      for (const column of columns) {
-        const value = values[column.sourceColumnLetter ?? '']
+      for (const [letter, value] of Object.entries(values)) {
         if (!value) continue
-        await FaanJyutCellState.create([{ id: cellStateId(created.id, column.id), lexemeId: created.id, columnId: column.id, raw: value, status: { workflow: 'unreviewed', flags: { modifiedPendingReview: true } }, editedAfterImport: true, version: 1, createdBy: meta.createdBy, updatedBy: meta.createdBy }], { session })
-        await db.collection('faanjyut_cell_history').insertOne({ lexemeId: created.id, columnId: column.id, value, previousValue: '', version: 1, userId: meta.createdBy, createdAt: now }, { session })
+        const column = columns.find((item) => item.sourceColumnLetter === letter)
+        if (!column) throw new LexemeCreateError(409, `找不到欄位 ${letter}`)
+        await this.upsertCellState({
+          lexemeId: created.id,
+          columnId: column.id,
+          userId: meta.createdBy,
+          raw: value,
+          baseVersion: 0,
+          projectionEntryId: null,
+          flags: { modifiedPendingReview: true },
+        })
+        await this.recordCellHistory({
+          lexemeId: created.id,
+          columnId: column.id,
+          value,
+          previousValue: '',
+          version: 1,
+          userId: meta.createdBy,
+          createdAt: now,
+        })
       }
       await db.collection('faanjyut_events').insertOne({ type: 'rows.changed', payload: { lexemeIds: [created.id] }, createdAt: now, expiresAt: new Date(now.getTime() + 86400000) }, { session })
       return { id: created.id }

@@ -10,6 +10,11 @@ export function workspaceCanEdit(column: any, user: any): boolean {
   return canEditColumn(column, user)
 }
 
+export function workspaceColumnLabel(column: any): string {
+  const meta = resolveFaanjyutColumnMeta(column)
+  return meta.roleGroup === 'meta' ? column.displayLabel?.trim() || meta.displayLabel : column.label
+}
+
 export function workspaceColumns(
   columns: any[],
   user: any,
@@ -23,10 +28,10 @@ export function workspaceColumns(
         FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter],
     )
     .map((column) => {
-      const meta = resolveFaanjyutColumnMeta(column)
       return {
         id: column.id,
-        label: meta.roleGroup === 'meta' ? meta.displayLabel : column.label,
+        label: workspaceColumnLabel(column),
+        customLabel: column.displayLabel,
         rawLabel: column.label,
         shortLabel: column.shortLabel,
         fullName: column.fullName,
@@ -41,24 +46,4 @@ export function workspaceColumns(
         ...(filledCounts ? { filledCount: filledCounts.get(column.id) ?? 0 } : {}),
       }
     })
-}
-
-export function normalizeDefinition(value: string): string {
-  if (!value.includes('$')) return value.trim()
-  const closing: Record<string, string> = {
-    '『': '』',
-    '〔': '〕',
-    '[': ']',
-    '（': '）',
-    '(': ')',
-  }
-  const stack: string[] = []
-  let result = ''
-  for (const char of value.trim()) {
-    if (stack.length && char === stack[stack.length - 1]) stack.pop()
-    else if (closing[char]) stack.push(closing[char]!)
-    if (char === '$' && stack.length === 0) result += '；'
-    else result += char
-  }
-  return result.replace(/[；;\s]+$/, '').trim()
 }

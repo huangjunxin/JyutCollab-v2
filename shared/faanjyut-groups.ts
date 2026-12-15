@@ -285,6 +285,14 @@ export function getLanguageFamilyGroup(languageCode?: string): LanguageFamilyGro
   return LANGUAGE_FAMILY_MAP[languageCode] ?? '南島及其他'
 }
 
+const metadataAliases: Record<string, string[]> = {
+  J: ['訓讀字頭'], M: ['IDS', '表意文字描述序列'], DP: ['俗/常', '俗／常'],
+  DQ: ['字頭'], CZ: ['完整釋義'], I: ['標記'], DS: ['導向'], DD: ['語法標記'],
+  F: ['原始粵語擬構'], G: ['原始粵語擬構來源'],
+  DF: ['錔', '詞源'], DG: ['音', '詞源音'], DH: ['義', '詞源義'],
+  DL: ['例', '例詞'], DM: ['例音', '例詞音'], DN: ['例義', '例詞義'],
+}
+
 export function resolveFaanjyutColumnMeta(column: {
   label: string
   sourceRole: string
@@ -296,11 +304,13 @@ export function resolveFaanjyutColumnMeta(column: {
   roleGroup: FaanjyutRoleGroup
   subGroup: string
   groupOrder: number
+  aliases: string[]
 } {
   const meta = column.sourceColumnLetter ? METADATA_COLUMN_META[column.sourceColumnLetter] : undefined
   if (meta) {
     return {
       displayLabel: meta.displayLabel,
+      aliases: metadataAliases[column.sourceColumnLetter!] ?? [],
       roleGroup: 'meta',
       subGroup: meta.subGroup,
       groupOrder: meta.order,
@@ -310,6 +320,7 @@ export function resolveFaanjyutColumnMeta(column: {
     const subGroup = getLanguageFamilyGroup(column.languageCode)
     return {
       displayLabel: column.label,
+      aliases: [],
       roleGroup: 'external',
       subGroup,
       groupOrder: 200 + LANGUAGE_FAMILY_GROUPS.indexOf(subGroup),
@@ -319,6 +330,7 @@ export function resolveFaanjyutColumnMeta(column: {
     const subGroup = getDialectRegionGroup(column.dialectId)
     return {
       displayLabel: column.label,
+      aliases: [],
       roleGroup: 'domestic',
       subGroup,
       groupOrder: 100 + DIALECT_REGION_GROUPS.indexOf(subGroup),
@@ -326,6 +338,7 @@ export function resolveFaanjyutColumnMeta(column: {
   }
   return {
     displayLabel: column.label,
+    aliases: [],
     roleGroup: 'meta',
     subGroup: '舊表附注',
     groupOrder: 50,
