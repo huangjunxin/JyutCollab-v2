@@ -137,7 +137,8 @@
             <div class="detail-title">{{ targetColumn.fullName || targetColumn.label }}</div>
             <div class="meta mb-2">
               <span v-if="targetColumn.sourceColumnLetter">原表列 {{ targetColumn.sourceColumnLetter }} · </span>
-              <span>{{ targetColumn.sourceRole }}</span>
+              <span>{{ resolveFaanjyutColumnMeta(targetColumn).subGroup }}</span>
+              <span v-for="alias in resolveFaanjyutColumnMeta(targetColumn).aliases" :key="alias"> · {{ alias }}</span>
               <span v-if="targetColumn.fullNameNote"> · {{ targetColumn.fullNameNote }}</span>
             </div>
             <pre v-if="targetColumn.sourceMeta?.note" class="phonetics-note">{{ targetColumn.sourceMeta.note }}</pre>
@@ -262,6 +263,7 @@
             </article>
             <article v-else class="record">
               <div class="meta">
+                第 {{ item.version }} 版{{ item.version === history[0]?.version ? '（目前）' : '' }} ·
                 {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} ·
                 {{ formatFaanJyutDateTime(item.createdAt) }}
               </div>
@@ -274,7 +276,9 @@
                   <ins v-else-if="seg.type === 'add'" class="diff-add">{{ seg.text }}</ins>
                   <span v-else>{{ seg.text }}</span>
                 </template>
-                <span v-if="!item.previousValue && !item.value" class="muted">空白</span>
+                <span v-if="!item.previousValue && !item.value" class="muted">
+                  {{ item.previousState === 'null' ? '未填' : '已清空' }} → {{ item.state === 'null' ? '未填' : '已清空' }}
+                </span>
               </div>
               <template v-if="canRestoreCell">
                 <div v-if="confirmRestoreId === item.id" class="confirm-row">
@@ -415,6 +419,7 @@
 <script setup lang="ts">
 import type { WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
 import type { FaanJyutLexemeDetail } from '~/types/faanjyut'
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
 import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import {
   extractFaanJyutError,
@@ -615,7 +620,7 @@ const latestSplit = computed(() =>
   rowHistory.value.find((item) => item.action === 'split' && !item.undoneAt),
 )
 const commentById = computed(
-  () => new Map(comments.value.map((c) => [c.id, c])),
+  () => new Map(filteredComments.value.map((c) => [c.id, c])),
 )
 
 let request = 0
@@ -973,7 +978,7 @@ async function setCommentStatus(comment: Comment) {
       },
     })
     if (target.lexemeId) emit('changed', target.lexemeId, target.columnId)
-    await load()
+    if (props.tab === 'comments' && target === discussion.value) await load()
   } catch (e: unknown) {
     error.value = extractFaanJyutError(e, '更新批註失敗')
   }

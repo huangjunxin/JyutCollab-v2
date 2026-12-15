@@ -139,6 +139,7 @@ export interface CellDraft extends CellAddress {
   baseVersion: number
   updatedAt: number
   baseState?: string
+  restoreNull?: boolean
   error?: string
   mutationId?: string
   sourceKey?: string
@@ -149,7 +150,6 @@ export interface CellDraft extends CellAddress {
 export type EditSession = CellDraft & {
   token: string
   expiresAt: string
-  restoreNull?: boolean
   originalDraft?: CellDraft
   ready?: Promise<boolean>
   cancelled?: boolean

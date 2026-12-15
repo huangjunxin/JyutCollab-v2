@@ -9,9 +9,11 @@
             class="fj-cmd-input"
             placeholder="輸入方言名、片區、列字母或輸入 :行號 跳轉…"
             aria-label="搜尋列或指令"
-            @keydown.down.prevent="moveActive(1)"
-            @keydown.up.prevent="moveActive(-1)"
-            @keydown.enter.prevent="executeActive"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls="fj-commands"
+            :aria-activedescendant="items.length ? 'fj-command-' + activeIndex : undefined"
+            @keydown="shortcut"
           />
           <button
             type="button"
@@ -22,10 +24,13 @@
             Esc
           </button>
         </div>
-        <div class="fj-cmd-list">
+        <div id="fj-commands" class="fj-cmd-list" role="listbox">
           <button
             v-for="(item, idx) in items"
             :key="item.key"
+            :id="'fj-command-' + idx"
+            role="option"
+            :aria-selected="idx === activeIndex"
             type="button"
             class="fj-cmd-item"
             :class="{ active: idx === activeIndex }"
@@ -41,7 +46,7 @@
             <span v-if="item.meta" class="fj-cmd-meta">{{ item.meta }}</span>
             <span v-if="item.badge" class="fj-cmd-badge">{{ item.badge }}</span>
           </button>
-          <p v-if="!items.length" class="fj-cmd-empty">沒有符合的列或操作</p>
+          <p v-if="!items.length" class="fj-cmd-empty">{{ /^[:#]?\d+$/.test(query.trim()) ? '請輸入目前結果內的行號 1–' + totalRows : '沒有符合的列或操作' }}</p>
         </div>
       </div>
     </template>
@@ -117,7 +122,7 @@ const items = computed<PaletteItem[]>(() => {
         kind: 'jumpRow',
         row: num,
         label: `跳至第 ${num} 行`,
-        meta: `共 ${props.totalRows.toLocaleString()} 行`,
+        meta: `目前結果共 ${props.totalRows.toLocaleString()} 行`,
         badge: '行跳轉',
       })
     }
@@ -145,7 +150,7 @@ const items = computed<PaletteItem[]>(() => {
       col.sourceColumnLetter,
       col.languageCode,
       col.dialectId,
-      meta.subGroup,
+      meta.subGroup, meta.displayLabel, ...meta.aliases,
     ]
     if (
       !lower ||
@@ -166,13 +171,23 @@ const items = computed<PaletteItem[]>(() => {
       })
     }
   }
-  return result.slice(0, 40)
+  if (!lower) return result
+  const exact = new Set(props.columns.filter(c => c.sourceColumnLetter?.toLowerCase() === lower || c.label.toLowerCase() === lower).map(c => 'col:' + c.id))
+  return result.sort((a, b) => Number(exact.has(b.key)) - Number(exact.has(a.key)))
 })
+
+function shortcut(event: KeyboardEvent) {
+  if (event.isComposing || !['ArrowDown', 'ArrowUp', 'Enter'].includes(event.key)) return
+  event.preventDefault()
+  if (event.key === 'Enter') executeActive()
+  else moveActive(event.key === 'ArrowDown' ? 1 : -1)
+}
 
 function moveActive(delta: number) {
   if (!items.value.length) return
   activeIndex.value =
     (activeIndex.value + delta + items.value.length) % items.value.length
+  void nextTick(() => document.getElementById('fj-command-' + activeIndex.value)?.scrollIntoView({ block: 'nearest' }))
 }
 
 function execute(item: PaletteItem) {
@@ -200,6 +215,7 @@ watch(
 
 watch(items, () => {
   activeIndex.value = 0
+  if (props.open) void nextTick(() => document.getElementById('fj-commands')?.scrollTo(0, 0))
 })
 </script>
 

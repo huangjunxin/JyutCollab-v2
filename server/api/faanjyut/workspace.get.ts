@@ -288,6 +288,10 @@ export default defineEventHandler(async (event) => {
     density: rawPrefs?.density ?? 'compact',
     showGroupHeaders: rawPrefs?.showGroupHeaders ?? true,
   }
+  if (needsPreferences) {
+    const activeIds = new Set(columns.map(c => c.id))
+    prefs.matrixColumns = prefs.matrixColumns.filter((id: string) => activeIds.has(id))
+  }
   if (!prefs.matrixColumns.length) {
     prefs.matrixColumns = defaultIds
     prefs.frozenColumnIds = ['CZ', 'K', 'A'].flatMap((letter) =>

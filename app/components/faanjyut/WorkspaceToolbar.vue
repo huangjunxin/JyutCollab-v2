@@ -27,7 +27,7 @@
         :open="nameOpen && nameAction === 'create'"
         @update:open="$event ? openName('create') : (nameOpen = false)"
       >
-        <button type="button" class="tool">+ 視圖</button>
+        <button type="button" class="tool" :disabled="presets.length >= 100" title="最多 100 個個人視圖">+ 視圖</button>
         <template #content>
           <div class="popover">
             <label>
@@ -211,7 +211,7 @@
                     <span v-if="col.sourceColumnLetter" class="col-letter">{{ col.sourceColumnLetter }}</span>
                     <span v-if="col.canEdit" class="edit-tag">可寫</span>
                   </label>
-                  <span v-if="col.filledCount !== undefined" class="cov-text">
+                  <span v-if="col.filledCount !== undefined" class="cov-text" :title="'全表有值 ' + col.filledCount + ' / ' + totalRows">
                     {{ coveragePercent(col.filledCount) }}
                   </span>
                 </div>
@@ -271,11 +271,12 @@
           </div>
 
           <div class="picker-actions">
+            <span v-if="selectionError" role="alert" class="text-error text-xs">{{ selectionError }}</span>
             <button type="button" class="tool" @click="selectAllFiltered">全選篩選結果</button>
             <button type="button" class="tool" @click="clearAll">清空</button>
             <button type="button" class="tool" @click="reset">恢復預設</button>
             <button type="button" class="tool" @click="closePicker(true)">取消</button>
-            <button type="button" class="primary" @click="apply">套用</button>
+            <button type="button" class="primary" :disabled="!!selectionError" @click="apply">套用</button>
           </div>
         </div>
       </div>
@@ -290,9 +291,11 @@ import type {
   WorkspacePreset,
 } from '~/types/faanjyut-workspace'
 import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
+import { builtinViews, reorderBefore } from '~/utils/faanjyutView'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 const props = defineProps<{
+  freezeError: (ids: string[], frozen: string[]) => string
   columns: WorkspaceColumn[]
   modelValue: string[]
   frozenColumnIds: string[]
@@ -352,72 +355,7 @@ const currentUserPreset = computed(() =>
   props.presets.find((p) => p.id === props.currentPresetId),
 )
 
-const builtinPresets = computed<WorkspacePreset[]>(() => {
-  const cols = props.columns
-  if (!cols.length) return []
-  const coreIds = ['CZ', 'K', 'A', 'I'].flatMap((l) =>
-    cols.filter((c) => c.sourceColumnLetter === l).map((c) => c.id),
-  )
-  const freezeCore = ['CZ', 'K', 'A'].flatMap((l) =>
-    cols.filter((c) => c.sourceColumnLetter === l).map((c) => c.id),
-  )
-  const myEditable = cols
-    .filter(
-      (c) =>
-        c.sourceRole === 'domestic' &&
-        (c.canEdit || ['guangzhou', 'hongkong'].includes(c.dialectId || '')),
-    )
-    .map((c) => c.id)
-
-  const guangfuWuyi = cols
-    .filter((c) => {
-      const m = resolveFaanjyutColumnMeta(c)
-      return (
-        m.roleGroup === 'domestic' &&
-        (m.subGroup === '廣府／珠三角' || m.subGroup === '江門五邑')
-      )
-    })
-    .map((c) => c.id)
-
-  const metaAll = cols
-    .filter((c) => resolveFaanjyutColumnMeta(c).roleGroup === 'meta')
-    .map((c) => c.id)
-
-  const domesticAll = cols
-    .filter((c) => c.sourceRole === 'domestic')
-    .map((c) => c.id)
-
-  return [
-    {
-      id: 'builtin:editable',
-      name: '核心＋我可編輯',
-      columnIds: [...new Set([...coreIds, ...myEditable])],
-      frozenColumnIds: freezeCore,
-      builtin: true,
-    },
-    {
-      id: 'builtin:guangfu_wuyi',
-      name: '廣府＋五邑對照',
-      columnIds: [...new Set([...coreIds, ...guangfuWuyi])],
-      frozenColumnIds: freezeCore,
-      builtin: true,
-    },
-    {
-      id: 'builtin:metadata',
-      name: '元數據與詞場',
-      columnIds: [...new Set([...coreIds, ...metaAll])],
-      frozenColumnIds: freezeCore,
-      builtin: true,
-    },
-    {
-      id: 'builtin:domestic',
-      name: '全域內方言',
-      columnIds: [...new Set([...coreIds, ...domesticAll])],
-      frozenColumnIds: freezeCore,
-      builtin: true,
-    },
-  ]
-})
+const builtinPresets = computed(() => builtinViews(props.columns))
 
 const groupedTree = computed(() => {
   const q = query.value.trim().toLowerCase()
@@ -458,7 +396,7 @@ const groupedTree = computed(() => {
         col.fullName,
         col.languageCode,
         col.sourceColumnLetter,
-        meta.subGroup,
+        meta.subGroup, meta.displayLabel, ...meta.aliases,
       ].some((v) => v?.toLowerCase().includes(q))
       if (!hit) continue
     }
@@ -503,8 +441,8 @@ function swatchStyle(col: WorkspaceColumn) {
 
 function coveragePercent(filledCount: number): string {
   if (!props.totalRows) return ''
-  const pct = Math.min(100, Math.round((filledCount / props.totalRows) * 100))
-  return `${pct}%`
+  const pct = Math.round((filledCount / props.totalRows) * 100)
+  return `${filledCount}/${props.totalRows} · ${pct}%`
 }
 
 function isGroupAllChecked(ids: string[]) {
@@ -559,10 +497,7 @@ function dropSelected(targetId: string) {
   dragSourceId.value = null
   dragOverId.value = null
   if (!sourceId || sourceId === targetId) return
-  const next = draft.value.filter((v) => v !== sourceId)
-  const idx = next.indexOf(targetId)
-  if (idx >= 0) next.splice(idx, 0, sourceId)
-  draft.value = next
+  draft.value = reorderBefore(draft.value, sourceId, targetId)
 }
 
 function selectAllFiltered() {
@@ -579,7 +514,15 @@ function clearAll() {
   draftFrozen.value = []
 }
 
+const selectionError = computed(() => {
+  if (!draft.value.length) return '請至少選一列'
+  if (draft.value.length > 250) return '最多選取 250 列'
+  if (draftFrozen.value.length > 50) return '最多凍結 50 列'
+  return props.freezeError(draft.value, draftFrozen.value)
+})
+
 function apply() {
+  if (selectionError.value) return
   emit(
     'apply',
     [...draft.value],
@@ -637,7 +580,6 @@ onBeforeUnmount(() => document.removeEventListener('click', outside))
   background: var(--fj-surface-soft);
   color: var(--fj-ink);
   flex-shrink: 0;
-  flex-wrap: wrap;
 }
 .presets,
 .right-controls,
@@ -648,6 +590,14 @@ onBeforeUnmount(() => document.removeEventListener('click', outside))
   gap: 4px;
   flex-wrap: wrap;
 }
+.presets {
+  flex: 1;
+  min-width: 0;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.right-controls { flex-shrink: 0; }
 .preset,
 .tool,
 .primary,
@@ -692,9 +642,11 @@ button:disabled {
   position: relative;
 }
 .picker {
-  position: absolute;
-  right: 0;
-  top: 100%;
+  position: fixed;
+  right: 8px;
+  top: min(22vh, 150px);
+  max-height: calc(78dvh - 10px);
+  overflow: auto;
   margin-top: 2px;
   z-index: 65;
   width: min(640px, 94vw);
@@ -726,7 +678,7 @@ button:disabled {
   display: grid;
   grid-template-columns: 1.25fr 1fr;
   gap: 8px;
-  height: 320px;
+  height: clamp(130px, 78dvh - 180px, 360px);
 }
 @media (max-width: 600px) {
   .picker-panes {
@@ -827,6 +779,9 @@ button:disabled {
   line-height: 18px;
 }
 .picker-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--fj-surface);
   margin-top: 8px;
 }
 .picker-actions .primary {

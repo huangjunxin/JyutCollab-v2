@@ -2,7 +2,11 @@
   <div
     ref="viewport"
     class="fj-grid"
+    id="fj-matrix-grid"
     role="grid"
+    aria-label="泛粵字表"
+    aria-multiselectable="true"
+    :aria-activedescendant="activeDescendantId"
     :aria-rowcount="ids.length + 1"
     :aria-colcount="columns.length + 1"
     @scroll.passive="onScroll"
@@ -12,6 +16,7 @@
       class="fj-input-proxy"
       :tabindex="editing ? -1 : 0"
       :aria-activedescendant="activeDescendantId"
+      aria-controls="fj-matrix-grid"
       aria-label="字表鍵盤輸入，Enter 編輯，方向鍵移動"
       @keydown="onGridKey"
       @input="proxyInput"
@@ -21,6 +26,7 @@
       @paste="proxyPaste"
     />
 
+    <span class="sr-only" aria-live="polite">{{ selectionSummary }}</span>
     <div
       class="fj-grid-surface"
       :style="{
@@ -47,7 +53,6 @@
               left: `${grp.left}px`,
               width: `${grp.width}px`,
               zIndex: grp.frozen ? 23 : 2,
-              ...(grp.frozen ? { position: 'sticky' } : {}),
             }"
           >
             <span class="truncate">{{ grp.label }}</span>
@@ -82,7 +87,8 @@
               'fj-col-drag-over': dragOverColumnId === item.column.id,
             }"
             :style="headingStyle(item)"
-            :title="item.column.fullName || item.column.label"
+            :title="columnTitle(item.column)"
+            @dblclick.stop="emit('settings', item.column)"
             draggable="true"
             @click="selectEntireColumn(item.column.id, $event)"
             @contextmenu.prevent.stop="emit('columnMenu', item.column, $event)"
@@ -96,9 +102,11 @@
             <button
               type="button"
               class="fj-pin"
-              :class="{ active: item.frozen }"
-              :aria-label="item.frozen ? '取消凍結' : '凍結此列'"
-              :title="item.frozen ? '取消凍結' : '凍結此列'"
+              :class="{ active: rawFrozenSet.has(item.column.id) }"
+              :aria-pressed="rawFrozenSet.has(item.column.id)"
+              :aria-label="rawFrozenSet.has(item.column.id) ? '取消凍結' : '凍結此列'"
+              :title="rawFrozenSet.has(item.column.id) ? '取消凍結' : '凍結此列'"
+              @dblclick.stop
               @click.stop="emit('toggleFreeze', item.column.id)"
             >
               {{ item.frozen ? '◆' : '◇' }}
@@ -140,6 +148,7 @@
           type="button"
           role="rowheader"
           class="fj-grid-number"
+          tabindex="-1"
           :aria-label="`第 ${item.index + 1} 行`"
           :class="{ 'fj-row-hit': searching && !matchColumns[item.id]?.length }"
           :title="rowTitle(item)"
@@ -163,7 +172,9 @@
           :key="column.column.id"
           role="gridcell"
           :aria-colindex="column.index + 2"
-          :aria-selected="isSelected(item.id, column.column.id)"
+          :aria-selected="isSelected(item.id, column.column.id) || isInSelectionRange(item.id, column.column.id)"
+          :aria-label="column.column.label + ' · ' + (item.row ? displayValue(item.row.cells[column.column.id]) || '未填' : '載入中')"
+          :title="remoteFor(item.id, column.column.id).map(p => p.name || p.displayName).join('、')"
           :aria-readonly="
             !column.column.canEdit ||
             !writeEnabled ||
@@ -181,7 +192,7 @@
             onCellContextMenu(item.id, column.column.id, $event)
           "
           @mouseenter="schedulePeek(item.row, column.column, $event)"
-          @mouseleave="clearPeek"
+          @mouseleave="deferPeekClose"
         >
           <template v-if="isEditing(item.id, column.column.id)">
             <textarea
@@ -207,7 +218,7 @@
               v-else
               class="fj-grid-value"
               :class="valueAlignmentClass(column.column)"
-              :style="{ maxHeight: `${Math.max(18, rowHeight - 6)}px` }"
+              :style="{ WebkitLineClamp: density === 'comfortable' ? 3 : density === 'ultra' ? 1 : 2, lineHeight: density === 'compact' ? '16px' : '18px' }"
             >
               <template v-if="column.column.sourceColumnLetter === 'CZ'">
                 <span
@@ -309,6 +320,8 @@
       <div
         v-if="hoverPeek"
         class="fj-hover-peek"
+        @mouseenter="holdPeek"
+        @mouseleave="clearPeek"
         :style="{ left: `${hoverPeek.x}px`, top: `${hoverPeek.y}px` }"
       >
         <div class="fj-hover-peek-title">{{ hoverPeek.title }}</div>
@@ -334,20 +347,14 @@ import type {
   WorkspacePresence,
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
-import { parseGridText, isThemeColumn } from '~/utils/faanjyutGrid'
+import { defaultWidth, layoutColumns, gutterWidth, reorderBefore } from '~/utils/faanjyutView'
+import { parseGridText, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
 import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
 import { faanJyutCellInputValue } from '~/utils/faanjyutFormat'
 import { getColumnCellStyle, getColumnHeaderStyle } from '~/utils/faanjyutColor'
 
-type LayoutColumn = {
-  column: WorkspaceColumn
-  index: number
-  left: number
-  width: number
-  frozen: boolean
-  isLastFrozen: boolean
-}
+type LayoutColumn = ReturnType<typeof layoutColumns>['items'][number]
 
 const props = defineProps<{
   ids: string[]
@@ -376,6 +383,7 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  settings: [column: WorkspaceColumn]
   locate: [address: CellAddress]
   viewport: [index: number]
   select: [address: CellAddress, extendRange?: boolean]
@@ -383,7 +391,8 @@ const emit = defineEmits<{
   begin: [address: CellAddress, replacement?: string]
   input: [value: string]
   finish: [cancel?: boolean]
-  navigate: [dx: number, dy: number, edit?: boolean, extendRange?: boolean]
+  navigate: [dx: number, dy: number, extendRange?: boolean]
+  editTab: [event: KeyboardEvent]
   undo: []
   redo: []
   resize: [id: string, width: number]
@@ -438,7 +447,6 @@ const hoverPeek = ref<{
 
 const headerHeight = 32
 const groupHeaderHeight = 20
-const gutterWidth = 44
 
 const rowHeight = computed(() => {
   switch (props.density) {
@@ -472,83 +480,19 @@ let compositionBlur: {
 } | null = null
 
 const rowMap = computed(() => new Map(props.rows.map((row) => [row.id, row])))
-const defaultWidth = (column: WorkspaceColumn) =>
-  column.sourceColumnLetter === 'CZ'
-    ? 260
-    : column.sourceColumnLetter === 'K'
-      ? 64
-      : column.sourceColumnLetter === 'A'
-        ? 86
-        : 102
-
 const rawFrozenSet = computed(() => new Set(props.frozenColumnIds))
-
-const orderedColumns = computed(() => {
-  const frozenCols = props.columns.filter((c) => rawFrozenSet.value.has(c.id))
-  const normalCols = props.columns.filter((c) => !rawFrozenSet.value.has(c.id))
-  return [...frozenCols, ...normalCols]
-})
-
-const effectiveFrozenSet = computed(() => {
-  const set = new Set<string>()
-  let used = gutterWidth
-  const frozenCandidates = orderedColumns.value.filter((c) => rawFrozenSet.value.has(c.id))
-  for (let i = 0; i < frozenCandidates.length; i++) {
-    const col = frozenCandidates[i]!
-    const w = props.widths[col.id] || defaultWidth(col)
-    const remainingUnfrozenReserve = i < orderedColumns.value.length - 1 ? 80 : 0
-    if (used + w + remainingUnfrozenReserve <= viewportWidth.value || i === 0) {
-      if (used + w <= viewportWidth.value - 40) {
-        set.add(col.id)
-        used += w
-      } else {
-        break
-      }
-    } else {
-      break
-    }
-  }
-  return set
-})
-
-const layout = computed<LayoutColumn[]>(() => {
-  let left = gutterWidth
-  const frozenSet = effectiveFrozenSet.value
-  const frozenList = orderedColumns.value.filter((c) => frozenSet.has(c.id))
-  const lastFrozenId = frozenList[frozenList.length - 1]?.id
-  return orderedColumns.value.map((column, index) => {
-    const width = props.widths[column.id] || defaultWidth(column)
-    const frozen = frozenSet.has(column.id)
-    const item: LayoutColumn = {
-      column,
-      index,
-      left,
-      width,
-      frozen,
-      isLastFrozen: frozen && column.id === lastFrozenId,
-    }
-    left += width
-    return item
-  })
-})
-
-const totalWidth = computed(() =>
-  Math.max(
-    viewportWidth.value,
-    gutterWidth + layout.value.reduce((sum, c) => sum + c.width, 0),
-  ),
-)
-
-const leftPinnedWidth = computed(() =>
-  layout.value.filter((c) => c.frozen).reduce((sum, c) => sum + c.width, 0),
-)
+const orderedColumns = computed(() => props.columns)
+const geometry = computed(() => layoutColumns(props.columns, props.widths, props.frozenColumnIds, viewportWidth.value, scrollLeft.value))
+const layout = computed(() => geometry.value.items)
+const totalWidth = computed(() => geometry.value.width)
+const suspended = computed(() => geometry.value.suspended)
 
 const renderedColumns = computed(() =>
   layout.value.filter(
     (c) =>
       c.frozen ||
       c.column.id === props.editing?.columnId ||
-      (c.left + c.width >= scrollLeft.value + gutterWidth + leftPinnedWidth.value - 150 &&
+      (c.left + c.width >= scrollLeft.value + gutterWidth - 150 &&
         c.left <= scrollLeft.value + viewportWidth.value + 150),
   ),
 )
@@ -651,6 +595,14 @@ function isFillHandleCell(lexemeId: string, columnId: string): boolean {
   )
 }
 
+const selectionSummary = computed(() => {
+  const bounds = rangeBounds.value
+  if (bounds) return '已選第 ' + (bounds.rMin + 1) + ' 至 ' + (bounds.rMax + 1) + ' 行，第 ' + (bounds.cMin + 1) + ' 至 ' + (bounds.cMax + 1) + ' 列'
+  if (!props.selected) return ''
+  const { lexemeId, columnId } = props.selected
+  return '第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行 · ' + (props.columns.find(c => c.id === columnId)?.label ?? '')
+})
+
 const domId = (address: CellAddress) => `fj-${address.lexemeId}-${address.columnId}`
 const isSelected = (id: string, columnId: string) =>
   props.selected?.lexemeId === id && props.selected.columnId === columnId
@@ -723,13 +675,17 @@ const remoteFor = (id: string, columnId: string) =>
 const personColor = (id: string) =>
   `hsl(${[...id].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 0)} 65% 44%)`
 
+function columnTitle(column: WorkspaceColumn) {
+  const meta = resolveFaanjyutColumnMeta(column)
+  return [...new Set([column.sourceColumnLetter, column.label, column.fullName, column.rawLabel, ...meta.aliases].filter(Boolean))].join(' · ')
+}
+
 function headingStyle(item: LayoutColumn) {
   const { backgroundColor, color } = getColumnHeaderStyle(item.column, props.isDark)
   return {
     left: `${item.left}px`,
     width: `${item.width}px`,
     zIndex: item.frozen ? 22 : 1,
-    ...(item.frozen ? { position: 'sticky' as const } : {}),
     backgroundColor,
     color,
   }
@@ -763,7 +719,6 @@ function cellStyle(item: LayoutColumn, row?: WorkspaceRow) {
     left: `${item.left}px`,
     width: `${item.width}px`,
     zIndex,
-    ...(item.frozen ? { position: 'sticky' as const } : {}),
     backgroundColor: palette.backgroundColor,
     color: palette.color,
     ...(palette.backgroundImage ? { backgroundImage: palette.backgroundImage } : {}),
@@ -771,12 +726,27 @@ function cellStyle(item: LayoutColumn, row?: WorkspaceRow) {
 }
 
 function editorStyle(column: LayoutColumn) {
-  const minW = Math.max(column.width, column.column.sourceColumnLetter === 'CZ' ? 300 : 180)
-  return {
-    minWidth: `${minW}px`,
-    minHeight: `${rowHeight.value}px`,
-  }
+  const desired = Math.max(column.width, column.column.sourceColumnLetter === 'CZ' ? 300 : 180)
+  const width = Math.min(desired, Math.max(60, viewportWidth.value - gutterWidth - 4))
+  const x = column.left - scrollLeft.value
+  const left = Math.max(gutterWidth - x, Math.min(0, viewportWidth.value - x - width - 2))
+  return { width: width + 'px', left: left + 'px', minHeight: rowHeight.value + 'px' }
 }
+
+function fitEditor() {
+  const el = editor.value[0]
+  if (!el || !viewport.value || !el.parentElement) return
+  const parent = el.parentElement.getBoundingClientRect()
+  const bounds = viewport.value.getBoundingClientRect()
+  const top = bounds.top + totalHeaderHeight.value
+  if (parent.bottom < top || parent.top > bounds.bottom) return
+  el.style.height = 'auto'
+  const height = Math.min(240, bounds.bottom - top, Math.max(el.scrollHeight + 4, rowHeight.value))
+  el.style.height = height + 'px'
+  el.style.top = Math.max(top - parent.top, Math.min(0, bounds.bottom - parent.top - height - 2)) + 'px'
+}
+
+watch([() => props.editValue, viewportWidth, viewportHeight, scrollTop, scrollLeft, rowHeight], fitEditor, { flush: 'post' })
 
 function valueAlignmentClass(column: WorkspaceColumn) {
   const letter = column.sourceColumnLetter
@@ -809,10 +779,7 @@ function cellClasses(
     'fj-grid-loading': !row,
     'fj-cell-cleared': cell?.state === 'cleared',
     'fj-cell-search-hit': !!(row && props.isSearchHit?.(row, column)),
-    'fj-fill-preview':
-      !!fillDragColumnId.value &&
-      fillDragColumnId.value === column.id &&
-      fillTargetLexemeId.value === id,
+    'fj-fill-preview': fillPreview(id, column.id),
   }
 }
 
@@ -827,8 +794,8 @@ function beginCell(address: CellAddress, replacement?: string) {
 function onCellPointerDown(event: PointerEvent, lexemeId: string, columnId: string) {
   if (event.button !== 0) return
   if (isEditing(lexemeId, columnId)) return
+  event.preventDefault()
   if (composing.value && props.editing) {
-    event.preventDefault()
     pendingSelect = { lexemeId, columnId }
     return
   }
@@ -860,6 +827,17 @@ function onCellPointerEnter(lexemeId: string, columnId: string) {
     anchor: props.selectionRange?.anchor ?? props.selected,
     focus: { lexemeId, columnId },
   })
+}
+
+function fillPreview(id: string, columnId: string) {
+  if (!fillTargetLexemeId.value || !props.selected) return false
+  const start = rowIndexMap.value.get(props.selected.lexemeId)!
+  const bounds = rangeBounds.value
+  const col = colIndexMap.value.get(columnId)!
+  if (bounds ? col < bounds.cMin || col > bounds.cMax : columnId !== fillDragColumnId.value) return false
+  const row = rowIndexMap.value.get(id)!
+  const end = rowIndexMap.value.get(fillTargetLexemeId.value)!
+  return (row >= end && row < (bounds?.rMin ?? start)) || (row <= end && row > (bounds?.rMax ?? start))
 }
 
 function startFillDrag(lexemeId: string, columnId: string) {
@@ -915,7 +893,10 @@ function selectEntireColumn(columnId: string, event: MouseEvent) {
   if (!props.ids.length) return
   const firstRow = props.ids[0]!
   const lastRow = props.ids[props.ids.length - 1]!
-  emit('select', { lexemeId: firstRow, columnId }, false)
+  const current = props.ids.indexOf(props.selected?.lexemeId ?? '')
+  const focus = current >= visibleRange.value.start && current < visibleRange.value.end
+    ? current : visibleRange.value.start
+  emit('select', { lexemeId: props.ids[focus] ?? firstRow, columnId }, false)
   emit('setRange', {
     anchor: { lexemeId: firstRow, columnId },
     focus: { lexemeId: lastRow, columnId },
@@ -934,12 +915,7 @@ function onColDrop(targetColumnId: string) {
   dragOverColumnId.value = null
   if (!sourceId || sourceId === targetColumnId) return
   const ids = props.columns.map((c) => c.id)
-  const from = ids.indexOf(sourceId)
-  const to = ids.indexOf(targetColumnId)
-  if (from < 0 || to < 0) return
-  ids.splice(from, 1)
-  ids.splice(to, 0, sourceId)
-  emit('reorderColumns', ids)
+  emit('reorderColumns', reorderBefore(ids, sourceId, targetColumnId))
 }
 
 function schedulePeek(row: WorkspaceRow | undefined, column: WorkspaceColumn, event: MouseEvent) {
@@ -948,20 +924,30 @@ function schedulePeek(row: WorkspaceRow | undefined, column: WorkspaceColumn, ev
   const cell = row.cells[column.id]
   const val = valueOf(cell)
   if (!val || val === '_') return
-  const isLong = val.length > 28 || val.includes('\n') || column.sourceColumnLetter === 'CZ'
-  if (!isLong) return
-  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  const target = event.currentTarget as HTMLElement
+  const content = target.querySelector<HTMLElement>('.fj-grid-value')
+  if (!content || (content.scrollHeight <= content.clientHeight && content.scrollWidth <= content.clientWidth)) return
+  const rect = target.getBoundingClientRect()
   peekTimer = setTimeout(() => {
     const parsed =
       column.sourceColumnLetter === 'CZ' ? parseFaanjyutSenses(val).senses : undefined
     hoverPeek.value = {
-      x: Math.min(rect.left, window.innerWidth - 380),
-      y: Math.min(rect.bottom + 4, window.innerHeight - 240),
+      x: Math.max(6, Math.min(rect.left, window.innerWidth - 380)),
+      y: Math.max(6, Math.min(rect.bottom + 2, window.innerHeight - 240)),
       title: `${row.representativeChar?.display || row.sourceKey || ''} · ${column.label}`,
       text: val,
       senses: parsed && parsed.length > 1 ? parsed : undefined,
     }
   }, 380)
+}
+
+function holdPeek() {
+  clearTimeout(peekTimer)
+}
+
+function deferPeekClose() {
+  clearTimeout(peekTimer)
+  if (hoverPeek.value) peekTimer = setTimeout(clearPeek, 180)
 }
 
 function clearPeek() {
@@ -970,42 +956,12 @@ function clearPeek() {
   hoverPeek.value = null
 }
 
-function hasNextEditable(direction: number) {
-  const cols = orderedColumns.value
-  if (
-    !props.writeEnabled ||
-    !props.selected ||
-    !cols.some((column) => column.canEdit)
-  ) {
-    return false
-  }
-  const row = props.ids.indexOf(props.selected.lexemeId)
-  const column = cols.findIndex((item) => item.id === props.selected?.columnId)
-  if (row < 0 || column < 0) return false
-  for (
-    let position = row * cols.length + column + direction;
-    position >= 0 && position < props.ids.length * cols.length;
-    position += direction
-  ) {
-    const candidate = cols[position % cols.length]!
-    if (
-      candidate.canEdit &&
-      !peerLock(
-        props.ids[Math.floor(position / cols.length)]!,
-        candidate.id,
-      )
-    ) {
-      return true
-    }
-  }
-  return false
-}
-
 function onScroll() {
   if (!viewport.value) return
   clearPeek()
-  scrollTop.value = viewport.value.scrollTop
   scrollLeft.value = viewport.value.scrollLeft
+  if (scrollTop.value === viewport.value.scrollTop) return
+  scrollTop.value = viewport.value.scrollTop
   const rh = rowHeight.value
   const topIndex = Math.max(0, Math.min(props.ids.length - 1, Math.floor(scrollTop.value / rh)))
   const topRow = props.ids[topIndex] ? rowMap.value.get(props.ids[topIndex]!) : undefined
@@ -1056,58 +1012,51 @@ function reveal(address: CellAddress) {
   }
   const column = layout.value.find((c) => c.column.id === address.columnId)
   if (column && !column.frozen) {
-    const pinned = leftPinnedWidth.value
-    if (column.left < el.scrollLeft + gutterWidth + pinned) {
-      el.scrollLeft = column.left - gutterWidth - pinned
-    } else if (column.left + column.width > el.scrollLeft + el.clientWidth) {
-      el.scrollLeft = column.left + column.width - el.clientWidth
+    const min = column.left - gutterWidth - column.before
+    const max = column.left + column.width + column.after - el.clientWidth
+    if (el.scrollLeft > min) {
+      el.scrollLeft = min
+    } else if (el.scrollLeft < max) {
+      el.scrollLeft = Math.min(min, max)
     }
   }
   onScroll()
 }
 
-function jumpEdge(dx: number, dy: number, extendRange = false) {
-  const cols = orderedColumns.value
+const toast = useToast()
+async function jumpEdge(dx: number, dy: number, extendRange = false) {
+  const origin = props.selected
   const ids = props.ids
-  if (!cols.length || !ids.length || !props.selected) return
-  let r = ids.indexOf(props.selected.lexemeId)
-  let c = cols.findIndex((col) => col.id === props.selected?.columnId)
-  if (r < 0 || c < 0) return
-  if (dx !== 0) {
-    const row = rowMap.value.get(ids[r]!)
-    const startFilled = !!valueOf(row?.cells[cols[c]!.id])
-    let nextC = c + dx
-    while (nextC >= 0 && nextC < cols.length) {
-      const filled = !!valueOf(row?.cells[cols[nextC]!.id])
-      if (startFilled && !filled) break
-      if (!startFilled && filled) {
-        c = nextC
-        break
+  const cols = props.columns
+  if (!origin) return
+  let row = ids.indexOf(origin.lexemeId)
+  let col = cols.findIndex(c => c.id === origin.columnId)
+  if (row < 0 || col < 0) return
+  let cache = rowMap.value
+  let contiguous: boolean | undefined
+  try {
+    for (;;) {
+      if (origin !== props.selected || ids !== props.ids || cols !== props.columns) return
+      const nextRow = row + dy
+      const nextCol = col + dx
+      if (nextRow < 0 || nextRow >= ids.length || nextCol < 0 || nextCol >= cols.length) break
+      if (!cache.has(ids[nextRow]!) || !cache.has(ids[row]!)) {
+        const batch = dy < 0 ? ids.slice(Math.max(0, row - 119), row + 1) : ids.slice(row, row + (dy ? 120 : 1))
+        cache = await readGridRows(batch, dy ? [origin.columnId] : cols.map(c => c.id), props.rows)
       }
-      c = nextC
-      nextC += dx
+      const filled = !!valueOf(cache.get(ids[nextRow]!)?.cells[cols[nextCol]!.id])
+      contiguous ??= filled && !!valueOf(cache.get(ids[row]!)?.cells[cols[col]!.id])
+      if (contiguous && !filled) break
+      row = nextRow
+      col = nextCol
+      if (!contiguous && filled) break
     }
-  } else if (dy !== 0) {
-    const colId = cols[c]!.id
-    const startFilled = !!valueOf(rowMap.value.get(ids[r]!)?.cells[colId])
-    let nextR = r + dy
-    while (nextR >= 0 && nextR < ids.length) {
-      const row = rowMap.value.get(ids[nextR]!)
-      if (!row) {
-        r = nextR
-        break
-      }
-      const filled = !!valueOf(row.cells[colId])
-      if (startFilled && !filled) break
-      if (!startFilled && filled) {
-        r = nextR
-        break
-      }
-      r = nextR
-      nextR += dy
+    if (origin === props.selected && ids === props.ids && cols === props.columns) {
+      emit('select', { lexemeId: ids[row]!, columnId: cols[col]!.id }, extendRange)
     }
+  } catch {
+    toast.add({ title: '未能載入相鄰資料，請再試', color: 'warning' })
   }
-  emit('select', { lexemeId: ids[r]!, columnId: cols[c]!.id }, extendRange)
 }
 
 function onGridKey(event: KeyboardEvent) {
@@ -1207,7 +1156,7 @@ function onGridKey(event: KeyboardEvent) {
     if (mod && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       jumpEdge(direction[0], direction[1], event.shiftKey)
     } else {
-      emit('navigate', direction[0], direction[1], false, event.shiftKey)
+      emit('navigate', direction[0], direction[1], event.shiftKey)
     }
     return
   }
@@ -1217,8 +1166,10 @@ function onGridKey(event: KeyboardEvent) {
     return
   }
   if (event.key === 'Tab') {
+    const i = colIndexMap.value.get(props.selected?.columnId ?? '')
+    if (i === undefined || (event.shiftKey ? i === 0 : i === orderedColumns.value.length - 1)) return
     event.preventDefault()
-    emit('navigate', event.shiftKey ? -1 : 1, 0, false, false)
+    emit('navigate', event.shiftKey ? -1 : 1, 0, false)
   }
 }
 
@@ -1278,6 +1229,10 @@ function onEditorKey(event: KeyboardEvent, lexemeId: string, columnId: string) {
   if (!matchesEditor(event, lexemeId, columnId)) return
   if (event.isComposing || composing.value) return
   if (event.key === 'Enter' && (event.altKey || event.shiftKey)) {
+    event.preventDefault()
+    const input = event.currentTarget as HTMLTextAreaElement
+    input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end')
+    emit('input', input.value)
     return
   }
   if (event.key === 'Enter') {
@@ -1288,9 +1243,8 @@ function onEditorKey(event: KeyboardEvent, lexemeId: string, columnId: string) {
     event.preventDefault()
     emit('finish', true)
     void nextTick(focusGrid)
-  } else if (event.key === 'Tab' && hasNextEditable(event.shiftKey ? -1 : 1)) {
-    event.preventDefault()
-    emit('navigate', event.shiftKey ? -1 : 1, 0, true, false)
+  } else if (event.key === 'Tab') {
+    emit('editTab', event)
   }
 }
 
@@ -1398,6 +1352,15 @@ function clearCompositionState() {
   pendingSelect = null
 }
 
+watch(rowHeight, async (height, old) => {
+  const anchor = scrollTop.value / old
+  await nextTick()
+  if (!viewport.value) return
+  viewport.value.scrollTop = anchor * height
+  onScroll()
+  emit('viewport', Math.floor(anchor))
+})
+
 watch(
   () => props.selected,
   (address) => {
@@ -1420,7 +1383,9 @@ watch(
     clearPeek()
     reveal(address)
     await nextTick()
+    fitEditor()
     const input = editor.value[0]
+    if (document.activeElement?.matches('.fj-fb-input, .fj-fb-textarea')) return
     input?.focus({ preventScroll: true })
     if (input instanceof HTMLTextAreaElement) {
       input.setSelectionRange(input.value.length, input.value.length)
@@ -1459,12 +1424,13 @@ onBeforeUnmount(() => {
 
 defineExpose({
   scrollToRow,
+  visibleRange,
+  suspended,
   scrollLeft,
   restoreScroll(x: number) { if (viewport.value) viewport.value.scrollLeft = x },
   reveal,
   focusGrid,
   viewportWidth,
-  orderedColumns,
   getAnchor: () => props.ids[Math.floor(scrollTop.value / rowHeight.value)],
 })
 </script>
@@ -1592,7 +1558,6 @@ defineExpose({
 .fj-grid-value {
   width: 100%;
   display: -webkit-box;
-  -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
   overflow-wrap: anywhere;
@@ -1649,7 +1614,7 @@ defineExpose({
 .fj-grid-current {
   outline: 1px solid var(--fj-sel-outer);
   outline-offset: -1px;
-  box-shadow: inset 0 0 0 2px var(--fj-sel-inner);
+  --cell-focus: inset 0 0 0 2px var(--fj-sel-inner);
 }
 .fj-grid-selected-row .fj-grid-number {
   color: var(--jc-accent);
@@ -1657,10 +1622,13 @@ defineExpose({
   box-shadow: inset -2px 0 0 var(--jc-accent);
 }
 .fj-grid-last-pinned {
-  box-shadow: 2px 0 0 var(--fj-grid-shadow-pin);
+  --cell-pin: 2px 0 0 var(--fj-grid-shadow-pin);
 }
 .fj-cell-search-hit {
-  box-shadow: inset 0 0 0 2px #eab308;
+  --cell-hit: inset 0 0 0 3px #eab308;
+}
+.fj-grid-cell, .fj-grid-heading.fj-grid-last-pinned {
+  box-shadow: var(--cell-focus, inset 0 0 transparent), var(--cell-hit, inset 0 0 transparent), var(--cell-pin, 0 0 transparent);
 }
 .fj-grid-editing {
   padding: 0;
@@ -1670,7 +1638,7 @@ defineExpose({
   position: absolute;
   top: 0;
   left: 0;
-  max-height: 220px;
+  box-sizing: border-box;
   padding: 4px 6px;
   margin: 0;
   border: 2px solid var(--jc-accent);
@@ -1704,6 +1672,7 @@ defineExpose({
   flex-shrink: 0;
 }
 .fj-grid-heading:hover .fj-pin,
+.fj-pin:focus-visible,
 .fj-pin.active {
   opacity: 0.85;
 }
@@ -1720,7 +1689,7 @@ defineExpose({
 }
 .fj-badge-bottom-right {
   position: absolute;
-  right: 1px;
+  right: 10px;
   bottom: 1px;
   font-size: 10px;
   line-height: 1;
@@ -1743,7 +1712,7 @@ defineExpose({
 }
 .fj-error-mark {
   position: absolute;
-  top: 0;
+  bottom: 0;
   left: 0;
   padding: 0 4px;
   line-height: 13px;
@@ -1757,7 +1726,7 @@ defineExpose({
   position: absolute;
   top: 0;
   left: 0;
-  max-width: 85%;
+  max-width: calc(100% - 15px);
   padding: 0 4px;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1815,8 +1784,8 @@ defineExpose({
 .fj-hover-peek {
   position: fixed;
   z-index: 75;
-  max-width: 360px;
-  max-height: 220px;
+  max-width: min(360px, 94vw);
+  max-height: min(220px, 80vh);
   overflow: auto;
   background: var(--fj-surface);
   color: var(--fj-ink);
@@ -1824,7 +1793,7 @@ defineExpose({
   box-shadow: var(--fj-editor-shadow);
   padding: 8px 10px;
   font-size: 12px;
-  pointer-events: none;
+  pointer-events: auto;
 }
 .fj-hover-peek-title {
   font-weight: 700;

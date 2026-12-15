@@ -6,7 +6,7 @@
           v-if="!jumping"
           type="button"
           class="fj-fb-row-badge"
-          title="點擊跳轉行號 (Ctrl+G)"
+          title="跳至目前篩選及排序中的行號 (Ctrl+G)"
           @click="openJump"
         >
           {{ rowIndex > 0 ? `#${rowIndex}` : '#—' }}
@@ -19,7 +19,7 @@
           min="1"
           :max="totalRows || 1"
           class="fj-fb-jump-input"
-          aria-label="輸入行號"
+          aria-label="輸入目前結果的行號"
           @keydown.enter.prevent="submitJump"
           @keydown.esc.prevent="jumping = false"
           @blur="jumping = false"
@@ -51,26 +51,12 @@
 
       <div class="fj-fb-input-wrap">
         <textarea
-          v-if="expanded"
           ref="editorEl"
           :value="currentText"
-          class="fj-fb-textarea"
+          :class="expanded ? 'fj-fb-textarea' : 'fj-fb-input'"
           :readonly="!canEditSelected"
           :placeholder="selected ? (canEditSelected ? '輸入內容，Enter 儲存，Alt+Enter 換行' : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
-          rows="4"
-          spellcheck="false"
-          @focus="handleFocus"
-          @input="handleInput"
-          @keydown="handleKeydown"
-          @blur="handleBlur"
-        />
-        <input
-          v-else
-          ref="editorEl"
-          :value="currentText"
-          class="fj-fb-input"
-          :readonly="!canEditSelected"
-          :placeholder="selected ? (canEditSelected ? '編輯此格… (Enter 提交 / Alt+Enter 換行)' : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
+          :rows="expanded ? 4 : 1"
           spellcheck="false"
           @focus="handleFocus"
           @input="handleInput"
@@ -99,6 +85,7 @@
           class="fj-fb-btn"
           :class="{ active: expanded }"
           :title="expanded ? '收合編輯框' : '展開多行編輯'"
+          @mousedown.prevent
           @click="expanded = !expanded"
         >
           {{ expanded ? '收合' : '展開' }}
@@ -159,13 +146,18 @@
         :key="sym.label"
         type="button"
         class="fj-fb-sym-btn"
-        @mousedown.prevent="insertSymbol(sym.insert, sym.cursorOffset)"
+        @mousedown.prevent @click="insertSymbol(sym.insert, sym.cursorOffset)"
       >
         {{ sym.label }}
       </button>
-      <span v-if="isDefinition && affectedCircleRefs.length" class="fj-fb-ref-hint">
-        本行圈號引用：{{ affectedCircleRefs.join('、') }}
+      <span v-if="isDefinition" class="fj-fb-ref-hint">
+        {{ fullRow ? '全行' : '可見列' }}圈號引用（{{ references.length }}）
+        <button v-for="item in references" :key="item.id" class="underline mx-1" type="button"
+          :title="item.raw" @mousedown.prevent @click="jumpReference(item.id)">
+          {{ item.label }} {{ item.refs.join('、') }}
+        </button>
       </span>
+      <span v-if="issues.length" class="fj-fb-ref-hint" role="status">{{ issues.join('；') }}</span>
     </div>
   </section>
 </template>
@@ -178,7 +170,7 @@ import type {
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
 import {
-  getFaanjyutSenseReferenceWarnings,
+  getFaanjyutSenseWarnings, parseFaanjyutSenseReferences,
   parseFaanjyutSenses,
 } from '~shared/faanjyut-senses'
 import { isLanguageColumn } from '~/utils/faanjyutGrid'
@@ -194,6 +186,7 @@ const props = defineProps<{
   editing: EditSession | null
   writeEnabled: boolean
   columns: WorkspaceColumn[]
+  visibleColumns: WorkspaceColumn[]
   commentCount?: number
   isDark: boolean
 }>()
@@ -203,6 +196,8 @@ const emit = defineEmits<{
   input: [value: string]
   finish: [cancel?: boolean]
   jumpRow: [row: number]
+  reference: [address: CellAddress]
+  editTab: [event: KeyboardEvent]
   markAbsent: []
   clearCell: []
   openDetail: []
@@ -215,7 +210,7 @@ const expanded = ref(false)
 const jumping = ref(false)
 const jumpText = ref('')
 const jumpInput = ref<HTMLInputElement>()
-const editorEl = ref<HTMLInputElement | HTMLTextAreaElement>()
+const editorEl = ref<HTMLTextAreaElement>()
 
 const isEditingHere = computed(
   () =>
@@ -253,18 +248,42 @@ const senseInfo = computed(() =>
     : { senses: [], warnings: [] },
 )
 
-const affectedCircleRefs = computed(() => {
-  if (!isDefinition.value || !props.selectedRow?.cells) return []
-  const warnings: string[] = []
-  for (const [colId, cell] of Object.entries(props.selectedRow.cells)) {
-    if (!cell?.raw) continue
-    const col = props.columns.find((c) => c.id === colId)
-    if (!col || col.sourceColumnLetter === 'CZ') continue
-    const w = getFaanjyutSenseReferenceWarnings(cell.raw, senseInfo.value.senses)
-    if (w.length) warnings.push(`${col.label}(${w.length})`)
-  }
-  return warnings.slice(0, 6)
+const fullRow = shallowRef<WorkspaceRow>()
+watch(() => isDefinition.value && isEditingHere.value ? props.selected?.lexemeId : undefined, async (id, _, onCleanup) => {
+  fullRow.value = undefined
+  if (!id || props.visibleColumns.length === props.columns.length) return
+  const controller = new AbortController()
+  onCleanup(() => controller.abort())
+  try {
+    const { data } = await $fetch<{ data: { rows: WorkspaceRow[] } }>('/api/faanjyut/window', {
+      method: 'POST', body: { ids: [id], columnIds: props.columns.map(c => c.id) }, signal: controller.signal,
+    })
+    if (!controller.signal.aborted) fullRow.value = data.rows[0]
+  } catch {}
+}, { immediate: true })
+
+const references = computed(() => {
+  if (!isDefinition.value) return []
+  const cells = { ...fullRow.value?.cells }
+  for (const col of props.visibleColumns) cells[col.id] = props.selectedRow?.cells?.[col.id]
+  return (fullRow.value ? props.columns : props.visibleColumns).flatMap(column => {
+    const raw = cells[column.id]?.raw
+    if (column.sourceColumnLetter === 'CZ' || !raw) return []
+    const refs = parseFaanjyutSenseReferences(raw)
+    return refs.length ? [{ id: column.id, label: column.label, raw, refs }] : []
+  })
 })
+
+const issues = computed(() => {
+  if (!isEditingHere.value) return []
+  if (isDefinition.value) return getFaanjyutSenseWarnings(currentText.value, references.value, props.editing?.baseValue)
+  if (!parseFaanjyutSenseReferences(currentText.value).length) return []
+  return getFaanjyutSenseWarnings(props.selectedRow?.definitionRaw ?? '', [{ label: props.selectedColumn?.label ?? '', raw: currentText.value }])
+})
+
+function jumpReference(columnId: string) {
+  if (props.selected) emit('reference', { lexemeId: props.selected.lexemeId, columnId })
+}
 
 const symbolButtons = computed(() => {
   if (isDefinition.value) {
@@ -307,7 +326,7 @@ function openJump() {
 function submitJump() {
   const n = Number(jumpText.value)
   jumping.value = false
-  if (Number.isInteger(n) && n >= 1) emit('jumpRow', n)
+  emit('jumpRow', n)
 }
 
 function handleFocus() {
@@ -327,14 +346,14 @@ function handleInput(e: Event) {
 
 function handleKeydown(e: KeyboardEvent) {
   if (e.isComposing) return
+  if (e.key === 'Tab' && isEditingHere.value) {
+    emit('editTab', e)
+    return
+  }
   if (e.key === 'Enter' && (e.altKey || e.shiftKey)) {
-    if (!expanded.value) {
-      e.preventDefault()
-      expanded.value = true
-      const next = `${currentText.value}\n`
-      emit('input', next)
-      void nextTick(() => editorEl.value?.focus())
-    }
+    e.preventDefault()
+    expanded.value = true
+    insertSymbol('\n', 0)
     return
   }
   if (e.key === 'Enter') {
@@ -350,21 +369,22 @@ function handleKeydown(e: KeyboardEvent) {
 
 function handleBlur(e: FocusEvent) {
   const next = e.relatedTarget as HTMLElement | null
-  if (next?.closest('.fj-formula-bar')) return
+  if (next?.closest('.fj-fb-sym-btn, .fj-grid-editor')) return
   if (isEditingHere.value) emit('finish', false)
 }
 
 function insertSymbol(text: string, cursorOffset: number) {
   if (!props.selected || !canEditSelected.value) return
   if (!isEditingHere.value) emit('begin', props.selected)
-  const el = editorEl.value
+  const active = document.activeElement
+  const el = active instanceof HTMLTextAreaElement && active.matches('.fj-grid-editor') ? active : editorEl.value
   const base = currentText.value
   const start = el?.selectionStart ?? base.length
   const end = el?.selectionEnd ?? base.length
   const nextVal = base.slice(0, start) + text + base.slice(end)
   emit('input', nextVal)
   void nextTick(() => {
-    const target = editorEl.value
+    const target = el
     if (!target) return
     target.focus()
     const pos = start + text.length + cursorOffset
@@ -397,12 +417,13 @@ defineExpose({ openJump })
   gap: 6px;
   padding: 3px 8px;
   min-height: 32px;
+  overflow-x: auto;
 }
 .fj-fb-coord-wrap {
   display: flex;
   align-items: center;
   gap: 4px;
-  shrink: 0;
+  flex-shrink: 0;
   max-width: 340px;
 }
 .fj-fb-row-badge {
@@ -453,10 +474,11 @@ defineExpose({ openJump })
 }
 .fj-fb-input-wrap {
   flex: 1;
-  min-width: 0;
+  min-width: 180px;
   display: flex;
 }
 .fj-fb-input {
+  resize: none;
   width: 100%;
   height: 26px;
   border: 1px solid var(--fj-border);
@@ -522,6 +544,8 @@ defineExpose({ openJump })
   white-space: nowrap;
 }
 .fj-fb-symbols {
+  max-height: min(120px, 22vh);
+  overflow: auto;
   display: flex;
   align-items: center;
   gap: 4px;

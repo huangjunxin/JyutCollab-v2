@@ -54,10 +54,10 @@ export function useFaanjyutDrafts(options: {
   }
 
   function persistDraft(draft: CellDraft) {
-    const { lexemeId, columnId, value, baseValue, baseVersion, baseState, updatedAt,
+    const { lexemeId, columnId, value, baseValue, baseVersion, baseState, restoreNull, updatedAt,
       error, mutationId, sourceKey, representativeChar, definitionSnippet } = draft
     const key = addressKey(draft)
-    const entry = { lexemeId, columnId, value, baseValue, baseVersion, baseState, updatedAt,
+    const entry = { lexemeId, columnId, value, baseValue, baseVersion, baseState, restoreNull, updatedAt,
       error, mutationId, sourceKey, representativeChar, definitionSnippet }
     drafts.value[key] = entry
     try {

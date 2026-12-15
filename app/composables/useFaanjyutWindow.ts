@@ -48,10 +48,6 @@ export function useFaanjyutWindow(options: {
     return queuedViewportIndex ?? start + WINDOW_SIZE / 2
   }
 
-  function reloadWindow() {
-    return loadWindow(currentWindowTarget(), true)
-  }
-
   async function loadWindow(index: number, force = false): Promise<void> {
     const ordering = orderedIds.value
     const total = ordering.length
@@ -172,6 +168,10 @@ export function useFaanjyutWindow(options: {
         syncSelectionSnapshots(selected.value)
       } catch (cause) {
         if (!controller.signal.aborted && orderedIds.value === ordering) {
+          if (!reuseRows || addedColumns.length) {
+            loadedWindow = undefined
+            rows.value = []
+          }
           error.value = extractFaanJyutError(cause, '載入行失敗')
         }
       } finally {
@@ -190,8 +190,7 @@ export function useFaanjyutWindow(options: {
     return promise
   }
 
-  function hasWindow() { return !!(loadedWindow || windowRequest) }
   function waitWindow() { return windowRequest?.promise }
   function resetWindow() { cancelWindowRequest(); loadedWindow = undefined; rowCache.clear() }
-  return { rowCache, cacheRow, hasWindow, waitWindow, resetWindow, cancelWindowRequest, currentWindowTarget, reloadWindow, loadWindow, loadViewport }
+  return { rowCache, cacheRow, waitWindow, resetWindow, cancelWindowRequest, currentWindowTarget, loadWindow, loadViewport }
 }

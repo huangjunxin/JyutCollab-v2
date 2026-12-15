@@ -25,7 +25,10 @@ import { useFaanjyutBatch } from './useFaanjyutBatch'
 import { useFaanjyutWindow } from './useFaanjyutWindow'
 
 type Envelope<T> = { success: boolean; data: T }
-export function useFaanjyutWorkspace() {
+export function useFaanjyutWorkspace(viewport?: {
+  currentAnchor: () => string | undefined
+  scrollToAnchor: (anchor?: string) => Promise<void>
+}) {
   const { user } = useAuth()
   const toast = useToast()
   const columns = shallowRef<WorkspaceColumn[]>([])
@@ -132,6 +135,13 @@ export function useFaanjyutWorkspace() {
     persistDraft(enrichDraftContext(draft))
   }
 
+  async function syncWorkspace() {
+    if (!preferencesLoaded || loading.value) return
+    const anchor = viewport?.currentAnchor() ?? selected.value?.lexemeId ?? rows.value[0]?.id
+    await refresh(anchor, true, true)
+    if (!error.value && !loading.value) await viewport?.scrollToAnchor(anchor)
+  }
+
   const collaboration = useFaanjyutCollaboration({
     getSelected: () => selected.value,
     getEditing: () => editing.value,
@@ -153,16 +163,12 @@ export function useFaanjyutWorkspace() {
       if (warnings.value?.draft.token === session.token) warnings.value = null
       error.value = '連線中斷或編輯權已失效，文字已保留為草稿。'
     },
-    onReconnect: () => {
-      if (preferencesLoaded && !loading.value) void refresh(selected.value?.lexemeId ?? rows.value[0]?.id, true, true)
-    },
+    onReconnect: syncWorkspace,
     onOrderChanged: () => {
       ++rowRevision
       orderChanged.value = true
     },
-    onColumnsChanged: () => {
-      void refresh(selected.value?.lexemeId, true, true)
-    },
+    onColumnsChanged: syncWorkspace,
     onCommentChanged: (lexemeId, columnId) => {
       void syncRowCommentCount(lexemeId, columnId)
     },
@@ -335,6 +341,11 @@ export function useFaanjyutWorkspace() {
       if (res.data.columns) columns.value = res.data.columns
       selectionRange.value = null
       orderedIds.value = res.data.orderedIds
+      if (selected.value && !editing.value && !orderedIds.value.includes(selected.value.lexemeId)) {
+        selected.value = null
+        syncSelectionSnapshots(null)
+        publishSelection()
+      }
       writeEnabled.value = res.data.writeEnabled
       if (!preferencesLoaded && res.data.preferences) {
         preferences.value = {
@@ -409,8 +420,8 @@ export function useFaanjyutWorkspace() {
   }
 
   async function changeColumns(ids: string[], frozenIds?: string[]) {
-    if (!ids.length || (frozenIds?.length ?? 0) > 50) {
-      toast.add({ title: '至少顯示一列，最多凍結 50 列', color: 'warning' })
+    if (!ids.length || ids.length > 250 || (frozenIds?.length ?? 0) > 50) {
+      toast.add({ title: '請顯示 1 至 250 列，最多凍結 50 列', color: 'warning' })
       return
     }
     ++editGeneration
@@ -423,20 +434,20 @@ export function useFaanjyutWorkspace() {
     await finish()
     if (generation !== queryGeneration) return
     selectionRange.value = null
-    const previousIds = preferences.value.matrixColumns
-    const filterChanged =
-      query.cellFilter &&
-      (previousIds.length !== ids.length || ids.some((id) => !previousIds.includes(id)))
+    const previousIds = matrixColumns.value
     preferences.value.matrixColumns = ids
+    temporaryColumns.value = temporaryColumns.value.filter(id => !ids.includes(id))
+    const filterChanged = query.cellFilter && (previousIds.length !== matrixColumns.value.length ||
+      matrixColumns.value.some(id => !previousIds.includes(id)))
     preferences.value.frozenColumnIds = (
       frozenIds ?? preferences.value.frozenColumnIds
     ).filter((id) => ids.includes(id))
-    if (selected.value && !ids.includes(selected.value.columnId)) {
+    if (selected.value && !matrixColumns.value.includes(selected.value.columnId)) {
       selected.value = ids[0] ? { ...selected.value, columnId: ids[0] } : null
       syncSelectionSnapshots(selected.value)
     }
     queuePreferences()
-    if (filterChanged) await refresh(rows.value[0]?.id)
+    if (filterChanged) await refresh(selected.value?.lexemeId ?? rows.value[0]?.id)
     else await loadWindow(target)
   }
 
@@ -456,6 +467,11 @@ export function useFaanjyutWorkspace() {
     } catch {}
   }
 
+  function needsSave(session: EditSession) {
+    return session.value !== session.baseValue || (session.restoreNull !== undefined &&
+      !session.value && session.baseState !== (session.restoreNull ? 'null' : 'cleared'))
+  }
+
   async function acquire(session: EditSession) {
     const { lexemeId, columnId } = session
     const key = addressKey(session)
@@ -471,10 +487,10 @@ export function useFaanjyutWorkspace() {
       session.expiresAt = data.expiresAt
       if (session.cancelled) return false
       const changed = data.version !== session.baseVersion || data.value !== session.baseValue
-      const dirty = session.value !== session.baseValue || session.restoreNull
+      const dirty = needsSave(session)
       const state = data.state ?? (data.value ? undefined : session.baseState ?? 'null')
       patchCell(session, data.value, data.version, state)
-      if (changed && dirty && data.value !== session.value) {
+      if (changed && dirty && (data.value !== session.value || session.restoreNull !== undefined)) {
         conflicts.value = { ...session }
         persistEnrichedDraft({ ...session, error: '此格已有後續修改，請比較兩個版本。' })
         if (editing.value === session) editing.value = null
@@ -492,7 +508,7 @@ export function useFaanjyutWorkspace() {
       if (owner?.sessionId && owner?.expiresAt) updateLease({ lexemeId, columnId, ...owner }, 'acquire')
       const message = owner?.name ? owner.name + ' 正在編輯此格' : extractFaanJyutError(cause)
       if (editing.value === session) editing.value = null
-      if (session.value !== session.baseValue) persistEnrichedDraft({ ...session, error: message })
+      if (needsSave(session)) persistEnrichedDraft({ ...session, error: message })
       toast.add({ title: message, color: 'warning' })
       return false
     } finally {
@@ -541,11 +557,11 @@ export function useFaanjyutWorkspace() {
     editing.value = {
       lexemeId, columnId, token: '', expiresAt: '', baseValue, baseVersion, value,
       baseState: current?.state ?? previous?.baseState ?? 'null',
-      originalDraft: previous, updatedAt: Date.now(), restoreNull: expected?.restoreNull,
+      originalDraft: previous, updatedAt: Date.now(), restoreNull: expected ? expected.restoreNull : replacement === undefined ? previous?.restoreNull : undefined,
       mutationId: restore && !expected ? previous?.mutationId : undefined,
     }
     const session = editing.value
-    if (value !== baseValue) persistEnrichedDraft(session)
+    if (needsSave(session)) persistEnrichedDraft(session)
     if (navigator.onLine) session.ready = acquire(session)
     else toast.add({ title: '離線編輯，文字會儲存在本機', color: 'warning' })
   }
@@ -554,6 +570,7 @@ export function useFaanjyutWorkspace() {
     const session = editing.value
     if (!session) return
     session.value = value
+    session.restoreNull = undefined
     session.mutationId = undefined
     session.updatedAt = Date.now()
     persistEnrichedDraft(session)
@@ -566,7 +583,7 @@ export function useFaanjyutWorkspace() {
       return false
     }
     if (!(await session.ready)) return false
-    if (session.value === session.baseValue && !session.restoreNull) {
+    if (!needsSave(session)) {
       forgetDraft(session)
       await release(session)
       return true
@@ -651,7 +668,7 @@ export function useFaanjyutWorkspace() {
   async function parkDraft() {
     const session = editing.value
     if (!session) return
-    if (session.value === session.baseValue) return finish()
+    if (!needsSave(session)) return finish()
     editing.value = null
     session.cancelled = true
     persistEnrichedDraft(session)
@@ -664,7 +681,7 @@ export function useFaanjyutWorkspace() {
     const session = editing.value
     if (!session) return true
     editing.value = null
-    if (cancel || (!session.restoreNull && session.value === session.baseValue)) {
+    if (cancel || !needsSave(session)) {
       session.cancelled = true
       if (cancel && session.originalDraft) persistEnrichedDraft(session.originalDraft)
       else forgetDraft(session)
@@ -730,8 +747,8 @@ export function useFaanjyutWorkspace() {
     selectionRange.value = range
   }
 
-  function getSelectedRangeCells(orderedCols?: WorkspaceColumn[]): CellAddress[] {
-    const cols = orderedCols ?? visibleColumns.value
+  function getSelectedRangeCells(): CellAddress[] {
+    const cols = visibleColumns.value
     const ids = orderedIds.value
     const range = selectionRange.value
     if (!range) {
@@ -805,42 +822,16 @@ export function useFaanjyutWorkspace() {
     publishSelection()
   }
 
-  async function navigateCell(
-    dx: number,
-    dy: number,
-    enterEdit = false,
-    orderedCols?: WorkspaceColumn[],
-    extendRange = false,
-  ) {
+  async function navigateCell(dx: number, dy: number, extendRange = false) {
     const ids = orderedIds.value
-    const cols = orderedCols ?? visibleColumns.value
+    const cols = visibleColumns.value
     if (!ids.length || !cols.length) return
-    let row = Math.max(0, ids.indexOf(selected.value?.lexemeId ?? ids[0]!))
-    let col = Math.max(
-      0,
-      cols.findIndex((c) => c.id === selected.value?.columnId),
-    )
-    if (enterEdit) {
-      const direction = dx < 0 ? -1 : 1
-      let position = row * cols.length + col + direction
-      while (position >= 0 && position < ids.length * cols.length) {
-        if (cols[position % cols.length]?.canEdit) break
-        position += direction
-      }
-      if (position < 0 || position >= ids.length * cols.length) {
-        await finish()
-        return
-      }
-      row = Math.floor(position / cols.length)
-      col = position % cols.length
-    } else {
-      row = Math.max(0, Math.min(ids.length - 1, row + dy))
-      col = Math.max(0, Math.min(cols.length - 1, col + dx))
-    }
-    const address = { lexemeId: ids[row]!, columnId: cols[col]!.id }
-    await select(address, extendRange)
-    await loadWindow(row)
-    if (enterEdit && sameCell(selected.value, address)) await begin(address)
+    const row = Math.max(0, ids.indexOf(selected.value?.lexemeId ?? ids[0]!))
+    const col = Math.max(0, cols.findIndex(c => c.id === selected.value?.columnId))
+    const next = Math.max(0, Math.min(ids.length - 1, row + dy))
+    const column = cols[Math.max(0, Math.min(cols.length - 1, col + dx))]!
+    await select({ lexemeId: ids[next]!, columnId: column.id }, extendRange)
+    await loadWindow(next)
   }
 
   const hits = computed<CellAddress[]>(() => {

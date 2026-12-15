@@ -56,7 +56,7 @@
             class="fj-sync-pill"
             :class="syncStatus.tone"
             :title="syncStatus.title"
-            @click="draftList.length ? (draftsOpen = true) : refreshAtAnchor()"
+            @click="!connected ? refreshAtAnchor() : draftList.length ? (draftsOpen = true) : refreshAtAnchor()"
           >
             <span class="fj-sync-dot">●</span>
             <span>{{ syncStatus.label }}</span>
@@ -222,6 +222,7 @@
         :density="preferences.density"
         :show-group-headers="preferences.showGroupHeaders"
         :total-rows="coverageTotal"
+        :freeze-error="freezeError"
         :is-dark="isDark"
         @apply="applyToolbarSelection"
         @load-preset="loadPreset"
@@ -286,13 +287,15 @@
         :total-rows="orderedIds.length"
         :value="selectedValue"
         :editing="editing"
-        :write-enabled="writeEnabled"
+        :write-enabled="writeEnabled && !batchBusy && !!selectedRow && !error && (!selected || !locks[addressKey(selected)] || locks[addressKey(selected)]?.sessionId === sessionId)"
         :columns="columns"
+        :visible-columns="visibleColumns"
         :comment-count="selected ? getCell(selected)?.commentCount : 0"
         :is-dark="isDark"
         @begin="beginCell"
         @input="updateValue"
         @finish="finish"
+        @edit-tab="editTab"
         @jump-row="jumpToRowNumber"
         @mark-absent="applySingleCellOp('_')"
         @clear-cell="applySingleCellOp('')"
@@ -300,6 +303,7 @@
         @open-comments="openPanel('comments')"
         @open-history="openPanel('history')"
         @open-phonetics="openPanel('phonetics')"
+        @reference="openReference"
       />
 
       <div class="fj-work-area" :class="{ 'fj-cards-mode': cardsMode }">
@@ -336,7 +340,8 @@
             @begin="beginCell"
             @input="updateValue"
             @finish="finish"
-            @navigate="navigate"
+            @navigate="navigateCell"
+            @edit-tab="editTab"
             @undo="undo"
             @redo="redo"
             @copy="copyCell"
@@ -345,6 +350,7 @@
             @resize="resizeColumn"
             @reorder-columns="reorderColumns"
             @toggle-freeze="toggleFreeze"
+            @settings="showColumnSettings"
             @column-menu="openColumnMenu"
             @cell-menu="openCellMenu"
             @row-menu="openRowMenu"
@@ -361,10 +367,11 @@
               {{
                 loading || loadingWindow
                   ? '載入中…'
-                  : `第 ${windowStart + (rows.length ? 1 : 0)}–${windowStart + rows.length} 行 / 共 ${orderedIds.length.toLocaleString()} 行`
+                  : `第 ${orderedIds.length ? (grid?.visibleRange.start ?? 0) + 1 : 0}–${Math.min(orderedIds.length, grid?.visibleRange.end ?? 0)} 行 / 共 ${orderedIds.length.toLocaleString()} 行`
               }}
             </span>
-            <span v-if="selectionStats.total > 1">
+            <span v-if="grid?.suspended" class="text-warning">空間不足，暫停凍結</span>
+            <span v-if="selectionStats.total > 1" aria-live="polite">
               · 已選 {{ selectionStats.total }} 格（有值 {{ selectionStats.normal }} · 未填 {{ selectionStats.empty }} · 無此詞 {{ selectionStats.absent }} · 已清空 {{ selectionStats.cleared }} · 待載入 {{ selectionStats.missing }}）
             </span>
             <span v-else-if="selectedRow?.sourceKey">
@@ -373,6 +380,10 @@
             <span class="ml-auto fj-status-hints">
               <button v-if="canUndo" type="button" class="fj-link" @click="undo">撤銷</button>
               <button v-if="canRedo" type="button" class="fj-link" @click="redo">重做</button>
+              <UPopover>
+                <button class="fj-link" type="button">圖例</button>
+                <template #content><div class="p-3 text-xs">點擊列標題選整列 · 空格 未填 · _ 無此詞 · ∅ 已清空 · 灰條 載入中<br>黃框 搜尋命中 · ↗ 隱藏列命中 · 黃角 未解決批註 · 灰角 已解決</div></template>
+              </UPopover>
               <span class="fj-count">Ctrl+K 跳列</span>
             </span>
           </footer>
@@ -407,7 +418,7 @@
       v-model:open="commandOpen"
       :columns="columns"
       :visible-column-ids="matrixColumns"
-      :presets="preferences.presets"
+      :presets="allPresets"
       :total-rows="orderedIds.length"
       :is-dark="isDark"
       @jump-column="jumpToColumn"
@@ -520,61 +531,16 @@
       </template>
     </UModal>
 
-    <UModal
-      :open="!!conflicts"
-      title="此格已有修改"
-      :ui="{ content: 'rounded-none' }"
-      @update:open="(v) => { if (!v) conflicts = null }"
-    >
-      <template #content>
-        <div v-if="conflicts" class="fj-dialog">
-          <h2>{{ draftLabel(conflicts) }} · 修改有衝突</h2>
-          <div class="fj-diff-block">
-            <div class="fj-count">他人目前值（對比原值）</div>
-            <div class="fj-diff-box">
-              <template
-                v-for="(seg, idx) in diffStrings(conflicts.baseValue || '', conflictBase.value)"
-                :key="idx"
-              >
-                <del v-if="seg.type === 'remove'" class="fj-del">{{ seg.text }}</del>
-                <ins v-else-if="seg.type === 'add'" class="fj-add">{{ seg.text }}</ins>
-                <span v-else>{{ seg.text }}</span>
-              </template>
-            </div>
-          </div>
-          <div class="fj-diff-block">
-            <div class="fj-count">你的草稿（對比原值）</div>
-            <div class="fj-diff-box">
-              <template
-                v-for="(seg, idx) in diffStrings(conflicts.baseValue || '', conflicts.value || '')"
-                :key="idx"
-              >
-                <del v-if="seg.type === 'remove'" class="fj-del">{{ seg.text }}</del>
-                <ins v-else-if="seg.type === 'add'" class="fj-add">{{ seg.text }}</ins>
-                <span v-else>{{ seg.text }}</span>
-              </template>
-            </div>
-          </div>
-          <div class="fj-diff-block">
-            <div class="fj-count">最終合併結果（可直接編輯後儲存）</div>
-            <button class="fj-link mr-2" @click="mergedConflictValue = conflictBase.value; mergeChosen = true">取目前值</button>
-            <button class="fj-link" @click="mergedConflictValue = conflicts.value; mergeChosen = true">取我的草稿</button>
-            <textarea v-model="mergedConflictValue" placeholder="選取版本或輸入合併結果" @input="mergeChosen = true" class="fj-merge-textarea" rows="3" />
-          </div>
-          <div class="flex gap-2 mt-3 justify-end">
-            <button type="button" class="fj-button" @click="discardConflict">
-              放棄草稿採用目前值
-            </button>
-            <button type="button" class="fj-button" @click="conflicts = null">
-              保留草稿稍後處理
-            </button>
-            <button type="button" class="fj-button fj-primary" :disabled="merging || !mergeChosen" @click="saveMergedConflict">
-              儲存合併結果
-            </button>
-          </div>
-        </div>
-      </template>
-    </UModal>
+    <FaanjyutConflictEditor
+      v-if="conflicts"
+      :draft="conflicts"
+      :label="draftLabel(conflicts)"
+      :swatch="columnSwatchForId(conflicts.columnId)"
+      :current="conflictBase.value"
+      :busy="merging"
+      @close="conflicts = null"
+      @save="saveMergedConflict"
+    />
 
     <UModal
       :open="!!warnings"
@@ -622,8 +588,8 @@ import { useMobileBreakpoint } from '~/composables/useMobileBreakpoint'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 import { copyGridText, isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
+import { builtinViews, frozenSpace, minimumViewport } from '~/utils/faanjyutView'
 import { workspaceQuery, queryParams } from '~/utils/faanjyutQuery'
-import { diffStrings } from '~/utils/faanjyutDiff'
 
 defineOptions({ name: 'faanjyut-matrix' })
 definePageMeta({
@@ -638,7 +604,7 @@ const isDark = computed(() => colorMode.value === 'dark')
 const { isMobile } = useMobileBreakpoint()
 const { bindPageContext } = useAgentPageContext()
 
-const workspace = useFaanjyutWorkspace()
+const workspace = useFaanjyutWorkspace({ currentAnchor, scrollToAnchor })
 const {
   columns,
   orderedIds,
@@ -717,7 +683,9 @@ const grid = ref<{
   scrollLeft: number
   restoreScroll: (x: number) => void
   viewportWidth: number
-  orderedColumns: WorkspaceColumn[]
+  suspended: boolean
+  visibleRange: { start: number; end: number }
+  focusGrid: () => void
 }>()
 const panels = ref<{ reload: () => Promise<void> }>()
 const formulaBar = ref<{ openJump: () => void }>()
@@ -761,10 +729,8 @@ const themeRestore = ref<{
 const themeOptions = shallowRef<WorkspaceThemeOption[]>([])
 let themeOptionsRequest: Promise<WorkspaceThemeOption[]> | undefined
 const lastCreatedLexemeId = ref<string | null>(null)
-const mergedConflictValue = ref('')
 const conflictBase = ref({ version: 0, value: '' })
 const merging = ref(false)
-const mergeChosen = ref(false)
 const copying = ref(false)
 const retrying = ref(false)
 
@@ -802,6 +768,7 @@ const creationColumns = computed(() =>
     (c) => c.sourceRole === 'domestic' || c.sourceRole === 'external',
   ),
 )
+const allPresets = computed(() => [...builtinViews(columns.value), ...preferences.value.presets])
 const currentPreset = computed(() =>
   preferences.value.presets.find(
     (p) => p.id === preferences.value.currentPresetId,
@@ -810,7 +777,8 @@ const currentPreset = computed(() =>
 const presetDirty = computed(
   () =>
     !!currentPreset.value &&
-    (JSON.stringify(currentPreset.value.columnIds) !==
+    ((currentPreset.value.density ?? 'compact') !== preferences.value.density ||
+      JSON.stringify(currentPreset.value.columnIds) !==
       JSON.stringify(preferences.value.matrixColumns) ||
       JSON.stringify(currentPreset.value.frozenColumnIds) !==
         JSON.stringify(preferences.value.frozenColumnIds)),
@@ -973,8 +941,6 @@ const previousView = ref<{
 
 watch(conflicts, (c) => {
   if (!c) return
-  mergedConflictValue.value = ''
-  mergeChosen.value = false
   conflictBase.value = { version: getCell(c)?.version ?? 0, value: cellValue(getCell(c)) }
 })
 
@@ -1001,6 +967,8 @@ async function followPeer(person: WorkspacePresence) {
 
 function resetLocalState() {
   previousView.value = null
+  searchScope.value = 'all'
+  mobileMode.value = 'cards'
   searchText.value = ''
   panelOpen.value = false
   createOpen.value = false
@@ -1014,12 +982,6 @@ function resetLocalState() {
   themeRow.value = ''
   themeRestore.value = null
   lastCreatedLexemeId.value = null
-}
-
-function reconcileSelection() {
-  if (selected.value && !orderedIds.value.includes(selected.value.lexemeId)) {
-    selected.value = null
-  }
 }
 
 function currentAnchor() {
@@ -1038,7 +1000,6 @@ async function refreshAtAnchor() {
   reconnect()
   const anchor = currentAnchor()
   await refresh(anchor, true)
-  reconcileSelection()
   await scrollToAnchor(anchor)
 }
 
@@ -1051,7 +1012,6 @@ async function syncUrlAndRefresh() {
   await refresh()
   if (error.value) syncSearch()
   await router.replace({ query: queryParams(query) })
-  reconcileSelection()
   await scrollToAnchor()
 }
 
@@ -1122,7 +1082,7 @@ async function locate(address: CellAddress) {
       selection: selected.value, left: grid.value?.scrollLeft ?? 0,
     }
   }
-  if (hidden) temporaryColumns.value.push(address.columnId)
+  if (hidden) temporaryColumns.value = [address.columnId]
   if (missing || (hidden && query.cellFilter)) {
     if (missing) {
       Object.assign(query, workspaceQuery())
@@ -1155,7 +1115,6 @@ async function locateByLexemeId(lexemeId: string) {
 
 async function keepView() {
   const ids = matrixColumns.value
-  temporaryColumns.value = []
   previousView.value = null
   await changeColumns(ids)
   await router.replace({ query: queryParams(query) })
@@ -1199,7 +1158,7 @@ async function beginCell(address: CellAddress, replacement?: string) {
     return
   }
   const column = columns.value.find((c) => c.id === address.columnId)
-  if (batchBusy.value || resultsStale.value && error.value) {
+  if (batchBusy.value || (resultsStale.value && error.value)) {
     toast.add({ title: '待資料更新後再編輯', color: 'warning' })
     return
   }
@@ -1224,6 +1183,11 @@ async function beginCell(address: CellAddress, replacement?: string) {
   await begin(address, replacement)
 }
 
+async function openReference(address: CellAddress) {
+  if (editing.value) await parkDraft()
+  await locate(address)
+}
+
 async function applySingleCellOp(val: string) {
   if (!selected.value) return
   await batchEdit([
@@ -1243,9 +1207,9 @@ async function saveCard() {
 }
 
 async function pasteMatrix(start: CellAddress, matrix: string[][]) {
-  const cols = grid.value?.orderedColumns ?? visibleColumns.value
+  const cols = visibleColumns.value
   const ids = orderedIds.value
-  const cells = getSelectedRangeCells(cols)
+  const cells = getSelectedRangeCells()
   if (matrix.length === 1 && matrix[0]?.length === 1) {
     await batchEdit(cells.map(addr => ({ ...addr, value: matrix[0]![0]! })))
     return
@@ -1265,12 +1229,9 @@ async function pasteMatrix(start: CellAddress, matrix: string[][]) {
   await batchEdit(items, skipped)
 }
 
-async function navigate(dx: number, dy: number, edit = false, extendRange = false) {
-  const cols = grid.value?.orderedColumns ?? visibleColumns.value
-  if (!edit) {
-    await navigateCell(dx, dy, false, cols, extendRange)
-    return
-  }
+function editTab(event: KeyboardEvent) {
+  const cols = visibleColumns.value
+  const direction = event.shiftKey ? -1 : 1
   const ids = orderedIds.value
   if (!cols.length || !ids.length) return
   let row = Math.max(0, ids.indexOf(selected.value?.lexemeId || ids[0]!))
@@ -1278,7 +1239,6 @@ async function navigate(dx: number, dy: number, edit = false, extendRange = fals
     0,
     cols.findIndex((c) => c.id === selected.value?.columnId),
   )
-  const direction = dx < 0 ? -1 : 1
   let position = row * cols.length + col + direction
   while (position >= 0 && position < ids.length * cols.length) {
     const candidate = {
@@ -1296,14 +1256,19 @@ async function navigate(dx: number, dy: number, edit = false, extendRange = fals
     position += direction
   }
   if (position < 0 || position >= ids.length * cols.length) {
-    await finish()
+    void finish()
     return
   }
+  event.preventDefault()
   row = Math.floor(position / cols.length)
   col = position % cols.length
   const address = { lexemeId: ids[row]!, columnId: cols[col]!.id }
+  void editAt(address, row)
+}
+
+async function editAt(address: CellAddress, row: number) {
   await select(address)
-  await loadWindow(row)
+  if (!rows.value.some(r => r.id === address.lexemeId)) await loadWindow(row)
   if (workspace.sameCell(selected.value, address)) await beginCell(address)
 }
 
@@ -1344,12 +1309,13 @@ function openRowOperation(action: RowAction, id: string) {
 
 function openCellMenu(address: CellAddress, event: MouseEvent) {
   const col = columns.value.find((c) => c.id === address.columnId)
-  const rangeCells = getSelectedRangeCells(grid.value?.orderedColumns)
-  const editableRange = rangeCells.filter((addr) => {
-    const c = columns.value.find((item) => item.id === addr.columnId)
-    return c?.canEdit && !['DI', 'DJ', 'DK'].includes(c.sourceColumnLetter || '')
+  const rangeCells = getSelectedRangeCells()
+  const byId = new Map(columns.value.map(item => [item.id, item]))
+  const editableRange = rangeCells.filter(addr => {
+    const c = byId.get(addr.columnId)
+    return c?.canEdit && !isThemeColumn(c)
   })
-  const absentCount = editableRange.filter(a => isLanguageColumn(columns.value.find(c => c.id === a.columnId))).length
+  const absentCount = editableRange.filter(a => isLanguageColumn(byId.get(a.columnId))).length
   const multi = rangeCells.length > 1
   const canEditSingle = writeEnabled.value && !!col?.canEdit
 
@@ -1568,28 +1534,53 @@ function resizeColumn(id: string, width: number) {
 }
 
 function reorderColumns(nextVisibleIds: string[]) {
+  nextVisibleIds = nextVisibleIds.filter(id => !temporaryColumns.value.includes(id))
   const frozenSet = new Set(preferences.value.frozenColumnIds)
   const nextFrozen = nextVisibleIds.filter((id) => frozenSet.has(id))
   void changeColumns(nextVisibleIds, nextFrozen)
 }
 
 function toggleColumnVisible(columnId: string) {
+  if (temporaryColumns.value.includes(columnId)) {
+    temporaryColumns.value = temporaryColumns.value.filter(id => id !== columnId)
+    void changeColumns(preferences.value.matrixColumns).then(() => {
+      if (query.cellFilter) void refreshAtAnchor()
+    })
+    return
+  }
   const cur = preferences.value.matrixColumns
   const next = cur.includes(columnId)
     ? cur.filter((id) => id !== columnId)
     : [...cur, columnId]
-  if (!next.length) return
+  if (!next.length) {
+    toast.add({ title: '請至少保留一列', color: 'warning' })
+    return
+  }
   void changeColumns(
     next,
     preferences.value.frozenColumnIds.filter((id) => next.includes(id)),
   )
 }
 
+function freezeError(ids: string[], frozen: string[]) {
+  if (frozen.length > 50) return '最多凍結 50 列'
+  if (!grid.value || !frozen.some(id => !preferences.value.frozenColumnIds.includes(id))) return ''
+  const width = frozenSpace(columns.value, preferences.value.widths, frozen)
+  const missing = minimumViewport(width, ids.length === frozen.length) - grid.value.viewportWidth
+  return missing > 0 ? '凍結空間尚欠 ' + missing + 'px，請減少凍結列' : ''
+}
+
 function toggleFreeze(id: string) {
+  if (temporaryColumns.value.includes(id)) {
+    toast.add({ title: '請先選「留在此視圖」再凍結臨時列', color: 'warning' })
+    return
+  }
   const current = preferences.value.frozenColumnIds
   const next = current.includes(id)
     ? current.filter((value) => value !== id)
     : [...current, id]
+  const reason = freezeError(matrixColumns.value, next)
+  if (reason) return toast.add({ title: reason, color: 'warning' })
   preferences.value.frozenColumnIds = next
   queuePreferences()
 }
@@ -1600,19 +1591,24 @@ async function applyToolbarSelection(cols: string[], frozenIds: string[]) {
 
 async function loadPreset(id: string, builtin?: WorkspacePreset) {
   const preset =
-    builtin ?? preferences.value.presets.find((p) => p.id === id)
+    builtin ?? allPresets.value.find((p) => p.id === id)
   if (!preset) return
   const validSet = new Set(columns.value.map((c) => c.id))
   const validColumns = preset.columnIds.filter((colId) => validSet.has(colId))
   const validFrozen = preset.frozenColumnIds.filter((colId) =>
     validColumns.includes(colId),
   )
+  if (!validColumns.length) return toast.add({ title: '此視圖沒有可用列', color: 'warning' })
+  const reason = freezeError(validColumns, validFrozen)
+  if (reason) return toast.add({ title: reason, color: 'warning' })
+  if (presetDirty.value && !window.confirm('捨棄當前視圖未儲存的編排？')) return
   preferences.value.currentPresetId = id
   if (preset.density) preferences.value.density = preset.density
   await changeColumns(validColumns, validFrozen)
 }
 
 function createPreset(name: string) {
+  if (preferences.value.presets.length >= 100) return
   const id = crypto.randomUUID()
   preferences.value.presets.push({
     id,
@@ -1672,7 +1668,7 @@ async function resetColumns() {
   const domestic = columns.value
     .filter(
       (c) =>
-        c.sourceRole === 'domestic' &&
+        isLanguageColumn(c) &&
         (c.canEdit || ['guangzhou', 'hongkong'].includes(c.dialectId || '')),
     )
     .map((c) => c.id)
@@ -1684,8 +1680,9 @@ async function resetColumns() {
         .map((c) => c.id),
     )
     .filter((id) => defaultIds.includes(id))
+  if (presetDirty.value && !window.confirm('捨棄當前視圖未儲存的編排？')) return
   preferences.value.currentPresetId = null
-  await changeColumns(defaultIds, defaultFrozen)
+  await changeColumns(defaultIds, freezeError(defaultIds, defaultFrozen) ? [] : defaultFrozen)
 }
 
 async function copyText(value: string) {
@@ -1715,6 +1712,7 @@ async function copyCell(address: CellAddress) {
 
 function shareAddress(address: CellAddress) {
   const url = new URL('/faanjyut', location.origin)
+  url.search = new URLSearchParams(queryParams(query)).toString()
   url.searchParams.set('lexeme', address.lexemeId)
   url.searchParams.set('column', address.columnId)
   void copyText(url.href)
@@ -1754,22 +1752,18 @@ async function retrySingleDraft(draft: CellDraft) {
   toast.add({ title: ok ? '已儲存草稿' : '仍有草稿待處理', color: ok ? 'success' : 'warning' })
 }
 
-async function saveMergedConflict() {
+async function saveMergedConflict(value: string) {
   const draft = conflicts.value
   if (!draft || merging.value) return
   merging.value = true
   try {
     await locate(draft)
-    await begin(draft, mergedConflictValue.value, false, conflictBase.value)
+    if (!workspace.sameCell(selected.value, draft)) return
+    await begin(draft, value, false, conflictBase.value)
     if (workspace.sameCell(editing.value, draft) && await finish()) conflicts.value = null
   } finally {
     merging.value = false
   }
-}
-
-function discardConflict() {
-  if (conflicts.value) forgetDraft(conflicts.value)
-  conflicts.value = null
 }
 
 async function restoreHistory(payload: {
@@ -1779,6 +1773,7 @@ async function restoreHistory(payload: {
   restoreNull?: boolean
 }) {
   await locate(payload.target)
+  if (!workspace.sameCell(selected.value, payload.target)) return
   const column = columns.value.find(
     (item) => item.id === payload.target.columnId,
   )
@@ -1858,7 +1853,7 @@ async function routeTarget() {
     navigating = true
     try {
       await locate({ lexemeId, columnId })
-      if (route.query.comment) openPanel('comments')
+      if (route.query.comment && workspace.sameCell(selected.value, { lexemeId, columnId })) openPanel('comments')
     } finally {
       navigating = false
     }
@@ -1896,7 +1891,6 @@ async function hydrateRoute(initial = false) {
     Object.assign(query, next)
     syncSearch()
     await refresh()
-    reconcileSelection()
     await scrollToAnchor()
   }
 }
@@ -2113,8 +2107,8 @@ watch(
   align-items: center;
   gap: 4px;
   flex: 1;
-  min-width: 260px;
-  flex-wrap: wrap;
+  min-width: min(500px, 100%);
+  overflow-x: auto;
 }
 .fj-field {
   border: 1px solid var(--fj-border);
@@ -2183,7 +2177,8 @@ watch(
   display: flex;
   align-items: center;
   gap: 6px;
-  flex-wrap: wrap;
+  overflow-x: auto;
+  white-space: nowrap;
   padding: 3px 8px;
   font-size: 11px;
   border-bottom: 1px solid var(--fj-border);
@@ -2217,8 +2212,8 @@ watch(
   min-width: 0;
   min-height: 0;
 }
-.fj-status-bar,
-.fj-mobile-status {
+.fj-status-bar {
+  white-space: nowrap;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -2231,8 +2226,9 @@ watch(
   flex-shrink: 0;
   overflow-x: auto;
 }
-.fj-mobile-status {
-  height: 40px;
+@media (max-width: 1023px) {
+  .fj-status-bar { height: 40px; }
+  .fj-work-area.fj-cards-mode { overflow: visible; }
 }
 .fj-status-hints {
   display: flex;
@@ -2281,34 +2277,5 @@ watch(
   font-size: 11px;
   font-weight: 600;
   border: 1px solid rgba(15, 23, 42, 0.2);
-}
-.fj-diff-block {
-  margin-bottom: 10px;
-}
-.fj-diff-box {
-  border: 1px solid var(--fj-border);
-  padding: 8px;
-  font-size: 13px;
-  margin-top: 3px;
-  white-space: pre-wrap;
-}
-.fj-del {
-  background: var(--fj-del-bg);
-  color: var(--fj-del-fg);
-  text-decoration: line-through;
-}
-.fj-add {
-  background: var(--fj-add-bg);
-  color: var(--fj-add-fg);
-  text-decoration: none;
-}
-.fj-merge-textarea {
-  width: 100%;
-  border: 1px solid var(--jc-accent);
-  background: var(--fj-surface-soft);
-  color: var(--fj-ink);
-  padding: 6px 8px;
-  font-size: 13px;
-  margin-top: 3px;
 }
 </style>

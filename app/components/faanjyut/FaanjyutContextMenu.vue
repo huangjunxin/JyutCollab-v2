@@ -12,7 +12,7 @@
         role="menu"
         :style="{ left: `${pos.x}px`, top: `${pos.y}px` }"
         @click.stop
-        @keydown.esc.stop="close"
+        @keydown.stop="onKeydown"
       >
         <template v-for="(item, idx) in items" :key="item.key">
           <div v-if="item.divider" class="fj-ctx-divider" />
@@ -55,18 +55,36 @@ const props = defineProps<{
 const emit = defineEmits<{ 'update:open': [boolean] }>()
 const menuEl = ref<HTMLElement>()
 
+let previous: HTMLElement | null = null
+function onKeydown(event: KeyboardEvent) {
+  if (event.key === 'Escape' || event.key === 'Tab') {
+    event.preventDefault()
+    close()
+    return
+  }
+  const list = Array.from(menuEl.value?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? [])
+  if (!list.length) return
+  const i = list.indexOf(event.target as HTMLButtonElement)
+  const n = list.length
+  const index = { ArrowDown: (i + 1) % n, ArrowUp: (i + n - 1) % n, Home: 0, End: n - 1 }[event.key]
+  if (index === undefined) return
+  event.preventDefault()
+  list[index]?.focus()
+}
+
 const pos = computed(() => {
   if (typeof window === 'undefined') return { x: props.x, y: props.y }
-  const maxX = Math.max(8, window.innerWidth - 230)
-  const maxY = Math.max(8, window.innerHeight - Math.min(400, props.items.length * 30 + 16))
+  const maxX = Math.max(8, window.innerWidth - (menuEl.value?.offsetWidth ?? 230) - 8)
+  const maxY = Math.max(8, window.innerHeight - (menuEl.value?.offsetHeight ?? 320) - 8)
   return {
-    x: Math.min(props.x, maxX),
-    y: Math.min(props.y, maxY),
+    x: Math.max(8, Math.min(props.x, maxX)),
+    y: Math.max(8, Math.min(props.y, maxY)),
   }
 })
 
 function close() {
   emit('update:open', false)
+  previous?.focus({ preventScroll: true })
 }
 
 function trigger(item: ContextMenuItem) {
@@ -78,6 +96,8 @@ watch(
   () => props.open,
   (isOpen) => {
     if (isOpen) {
+      previous = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+        ? document.activeElement : document.querySelector<HTMLElement>('.fj-input-proxy')
       void nextTick(() => {
         const first = menuEl.value?.querySelector<HTMLButtonElement>('button:not(:disabled)')
         first?.focus()
@@ -96,7 +116,9 @@ watch(
 .fj-ctx-menu {
   position: fixed;
   min-width: 210px;
-  max-width: 260px;
+  max-width: min(260px, 96vw);
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
   background: var(--fj-surface);
   color: var(--fj-ink);
   border: 1px solid var(--fj-border);

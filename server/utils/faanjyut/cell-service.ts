@@ -147,7 +147,7 @@ export async function writeWorkspaceCell(
 
   const restoreNull = !!args.restoreNull && !value
   const state = restoreNull ? 'null' : !value ? 'cleared' : value === '_' ? 'absent' : 'normal'
-  if (current.value === value && (!restoreNull || current.state === 'null')) {
+  if (current.value === value && (args.restoreNull === undefined || current.state === state)) {
     return {
       changed: false,
       previousState: current.state,
