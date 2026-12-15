@@ -13,6 +13,7 @@ import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 const Body = z.object({
   lexemeId: z.string().min(1),
   columnId: z.string().min(1).optional(),
+  sessionId: z.string().optional(),
   body: z.string().trim().min(1).max(5000),
   parentId: z.string().optional(),
 })
@@ -91,9 +92,10 @@ export default defineEventHandler(async (event) => {
             type: 'system',
             title: '泛粵批註有新回覆',
             message: `${profile?.displayName || profile?.username || '協作者'}：${body.body.slice(0, 200)}`,
-            actionUrl: body.columnId
-              ? '/faanjyut?' + new URLSearchParams({ lexeme: body.lexemeId, column: body.columnId, comment: comment.id })
-              : '/faanjyut/lexemes/' + encodeURIComponent(body.lexemeId) + '?tab=comments&comment=' + comment.id,
+            actionUrl: '/faanjyut?' + new URLSearchParams({
+              lexeme: body.lexemeId, comment: comment.id,
+              ...(body.columnId ? { column: body.columnId } : {}),
+            }),
             isRead: false,
             createdAt: now,
           },
@@ -102,7 +104,7 @@ export default defineEventHandler(async (event) => {
       await db.collection('faanjyut_events').insertOne(
         {
           type: 'comment.changed',
-          payload: { lexemeId: body.lexemeId, columnId: body.columnId },
+          payload: { lexemeId: body.lexemeId, columnId: body.columnId, sessionId: body.sessionId, commentId: comment.id },
           createdAt: now,
           expiresAt: new Date(now.getTime() + 86400000),
         },

@@ -6,6 +6,7 @@ import { checkWriteFlag } from '../../utils/faanjyut/cells'
 import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 
 const Body = z.object({
+  sessionId: z.string().optional(),
   id: z.string().min(1),
   action: z.enum(['resolve', 'reopen']),
   lexemeId: z.string().optional(),
@@ -51,6 +52,7 @@ export default defineEventHandler(async (event) => {
         {
           type: 'comment.changed',
           payload: {
+            sessionId: body.sessionId, commentId: comment.id,
             lexemeId: comment.lexemeId ?? cell?.lexemeId ?? body.lexemeId ?? comment.targetId,
             columnId: comment.columnId ?? cell?.columnId ?? body.columnId,
           },
