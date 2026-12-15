@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="open" title="新增詞條" :ui="{ content: 'rounded-none' }" @update:open="close">
+  <UModal :open="open" title="新增詞條" :ui="{ content: 'rounded-none sm:max-w-2xl' }" @update:open="close">
     <template #content>
       <UCard class="jc-modal-card w-full max-w-2xl max-h-[90dvh] flex flex-col" :ui="{ body: 'overflow-y-auto min-h-0' }">
         <template #header>
@@ -21,13 +21,7 @@
           </div>
         </template>
 
-        <div class="flex-1 min-h-0 overflow-y-auto px-4 pb-4 space-y-4">
-          <div
-            v-if="errorMessage"
-            class="border border-red-300 dark:border-red-800 bg-red-50/70 dark:bg-red-900/20 px-3 py-2 text-sm text-red-700 dark:text-red-300"
-          >
-            {{ errorMessage }}
-          </div>
+        <fieldset class="min-w-0 px-4 pb-4 space-y-4" :disabled="saving">
 
           <div v-if="checkQuery" class="space-y-1 text-xs">
             <div class="flex flex-wrap items-center gap-2">
@@ -196,10 +190,11 @@
               </span>
             </div>
           </div>
-        </div>
+        </fieldset>
 
         <template #footer>
-          <div class="flex items-center justify-end gap-2 w-full">
+          <p v-if="errorMessage" role="alert" class="text-xs mb-2 text-[var(--fj-danger)]">{{ errorMessage }}</p>
+          <div class="flex flex-wrap items-center justify-end gap-2 w-full">
             <UButton color="neutral" variant="soft" size="sm" :disabled="saving" @click="close(false)">
               關閉
             </UButton>
@@ -306,6 +301,7 @@ const warnings = computed(() => getFaanjyutSenseWarnings(definitionRaw.value, [
 ]))
 
 watch(warnings, () => { accepted.value = false })
+watch([warnings, themeSearch, theme, accepted, initialCells], () => { errorMessage.value = '' }, { deep: true })
 
 function close(value: boolean) {
   if (!saving.value) emit('update:open', value)
@@ -410,6 +406,10 @@ async function submit(continueCreating: boolean) {
     return
   }
   const definition = normalizeDefinition(definitionRaw.value)
+  if ([definition, compositePronunciation.value.trim(), representativeChar.value.trim()].includes('_')) {
+    errorMessage.value = '「無此詞」只適用於方音格'
+    return
+  }
   if (!definition) {
     errorMessage.value = '請填寫釋義'
     return
@@ -430,6 +430,10 @@ async function submit(continueCreating: boolean) {
   }
   if (cells.some((cell) => !cell.raw)) {
     errorMessage.value = '請填寫每個初始方音格的方音'
+    return
+  }
+  if (cells.some((cell) => cell.raw.length > 500)) {
+    errorMessage.value = '每個方音格最多 500 字'
     return
   }
   if (cells.length > MAX_INITIAL_CELLS) {

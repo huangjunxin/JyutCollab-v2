@@ -48,7 +48,19 @@
           </button>
         </template>
       </div>
-      <template v-for="(item, index) in section.items" :key="item.id">
+      <div v-if="section.group === 'theme' && !split" class="entry">
+        <div class="source">
+          <button type="button" @click="setTheme(sourceTheme)">來源 · {{ pathLabel(sourceTheme) }}</button>
+          <button type="button" @click="setTheme(targetTheme)">目標 · {{ pathLabel(targetTheme) }}</button>
+        </div>
+        <div id="fj-review-theme" tabindex="-1">
+          <ThemePicker v-model:search="themeSearch" :values="mergedTheme" @change="setTheme" />
+          <label v-if="themeConflict" class="line">
+            <input v-model="confirmed[theme[0]!.id]" type="checkbox" /> 已核對詞場
+          </label>
+        </div>
+      </div>
+      <template v-for="item in section.group === 'theme' && !split ? [] : section.items" :key="item.id">
         <div v-if="split" class="entry">
           <div class="source">
             <strong>{{ item.label }}</strong>
@@ -83,8 +95,8 @@
         <div v-else class="entry">
           <div class="source">
             <strong>{{ item.label }}</strong>
-            <button type="button" @click="pick(item, 'source')">來源 · {{ item.source || '空白' }}</button>
-            <button type="button" @click="pick(item, 'target')">目標 · {{ item.target || '空白' }}</button>
+            <button type="button" @click="pick(item, item.source)">來源 · {{ item.source || '空白' }}</button>
+            <button type="button" @click="pick(item, item.target)">目標 · {{ item.target || '空白' }}</button>
           </div>
           <div>
             <label>
@@ -93,7 +105,6 @@
                 :id="inputId(item.id, 'left')"
                 v-model="manual.left[item.id]"
                 :aria-label="item.label + '合併結果'"
-                :readonly="section.group === 'theme'"
                 rows="2"
                 @input="confirmed[item.id] = false"
               />
@@ -101,7 +112,6 @@
             <label v-if="conflict(item)" class="line">
               <input v-model="confirmed[item.id]" type="checkbox" /> 已核對{{ item.label }}
             </label>
-            <small v-if="!index && section.group === 'theme'">點選來源或目標，整組套用詞場。</small>
           </div>
         </div>
       </template>
@@ -117,6 +127,8 @@
 <script setup lang="ts">
 import { parseFaanjyutSenses, parseFaanjyutSenseReferences } from '~shared/faanjyut-senses'
 import { reviewGroups, reviewRowValues, type ReviewField, type RowValues } from '~shared/faanjyut-row-review'
+import type { ThemeValues } from '~shared/faanjyut-theme'
+import ThemePicker from './ThemePicker.vue'
 
 const props = defineProps<{ fields: ReviewField[]; split: boolean }>()
 const sides = ['left', 'right'] as const
@@ -132,10 +144,24 @@ const confirmed = reactive<Record<string, boolean>>({})
 const accepted = ref(false)
 const assignment = reactive<Record<string, Mode>>({})
 const theme = props.fields.filter((field) => field.group === 'theme')
-const targetTheme = theme.some((field) => field.target)
+const themeSearch = ref('')
+const themeConflict = theme.some((field) => field.source && field.target && field.source !== field.target)
+function themeValues(read: (field: ReviewField) => string): ThemeValues {
+  const result = { DI: '', DJ: '', DK: '' }
+  for (const field of theme) result[field.letter as keyof ThemeValues] = read(field)
+  return result
+}
+const sourceTheme = themeValues((field) => field.source)
+const targetTheme = themeValues((field) => field.target)
+const mergedTheme = computed(() => themeValues((field) => manual.left[field.id] ?? ''))
+const pathLabel = (path: ThemeValues) => Object.values(path).filter(Boolean).join(' › ') || '空白'
+function setTheme(path: ThemeValues) {
+  themeSearch.value = ''
+  for (const field of theme) pick(field, path[field.letter as keyof ThemeValues])
+}
 if (!props.split) {
   for (const field of props.fields) {
-    manual.left[field.id] = field.group === 'theme' && targetTheme ? field.target : field.target || field.source
+    manual.left[field.id] = field.group === 'theme' && themeConflict ? field.target : field.target || field.source
   }
 }
 
@@ -145,6 +171,12 @@ function number(index: number) {
 }
 
 const mapping = computed(() => {
+  if (definition && sides.some((side) => definition.id in manual[side])) {
+    const actual = sides.map((side) => parseFaanjyutSenses(manual[side][definition.id] ?? suggested.value[side]).senses)
+    return parsed.senses.map(({ text }) => actual.flatMap((senses, side) =>
+      senses.filter((item) => item.text === text).map(({ index }) => (side ? '新' : '留') + number(index)),
+    ).join('、') || '已手改，請核對')
+  }
   let left = 0
   let right = 0
   return parsed.senses.map((_, i) => chosen.value.includes(i) ? '新' + number(++right) : '留' + number(++left))
@@ -183,13 +215,12 @@ function revise(field: ReviewField, side: Side, event: Event) {
   assignment[field.id] = assigned(field)
   manual[side][field.id] = (event.target as HTMLTextAreaElement).value
 }
-function pick(field: ReviewField, origin: 'source' | 'target') {
-  for (const item of field.group === 'theme' ? theme : [field]) {
-    manual.left[item.id] = item[origin]
-    confirmed[item.id] = false
-  }
+function pick(field: ReviewField, value: string) {
+  manual.left[field.id] = value
+  confirmed[field.id] = false
 }
 function conflict(field: ReviewField) {
+  if (field.group === 'theme') return themeConflict && field === theme[0]
   return field.source && field.target && field.source !== field.target
 }
 const pending = computed(() => props.split ? [] : props.fields.filter((field) => conflict(field) && !confirmed[field.id]))
@@ -197,8 +228,8 @@ const sections = computed(() =>
   (Object.keys(reviewGroups) as Array<keyof typeof reviewGroups>).flatMap((group) => {
     const items = props.fields.filter((field) => field.group === group && (!props.split || field !== definition))
     if (!items.length) return []
-    const kept = items.filter((item) => included(item, 'left')).length
-    const moved = items.filter((item) => included(item, 'right')).length
+    const kept = items.filter((item) => values.value[item.id]).length
+    const moved = items.filter((item) => newValues.value?.[item.id]).length
     return [{ group, items, kept, moved }]
   }),
 )
@@ -217,13 +248,20 @@ watch(review, () => { accepted.value = false })
 
 const inputId = (id: string, side: Side) => `fj-review-${id}-${side}`
 function focus(id: string, side: Side = 'left') {
-  const input = document.getElementById(inputId(id, side))
+  const key = theme.some((field) => field.id === id) ? 'fj-review-theme' : inputId(id, side)
+  const input = document.getElementById(key)
   input?.focus()
   input?.scrollIntoView({ block: 'center' })
 }
 
+onMounted(() => {
+  if (props.split) return
+  const first = pending.value[0] ?? review.value.issues[0]
+  if (first) focus(first.id)
+})
+
 defineExpose({
-  ready: computed(() => !pending.value.length && !review.value.errors.length && (!review.value.issues.length || accepted.value)),
+  ready: computed(() => !themeSearch.value.trim() && !pending.value.length && !review.value.errors.length && (!review.value.issues.length || accepted.value)),
   payload: computed(() => ({
     values: values.value,
     newValues: newValues.value,

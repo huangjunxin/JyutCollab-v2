@@ -7,6 +7,7 @@ import mongoose from 'mongoose'
 import { nanoid } from 'nanoid'
 import { z } from 'zod'
 import { type ReviewField, reviewRowValues } from '../../../shared/faanjyut-row-review'
+import { getFaanjyutSenseWarnings } from '../../../shared/faanjyut-senses'
 import { requireSenseReview } from './sense-check'
 import { workspaceColumns } from './workspace'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
@@ -271,12 +272,17 @@ export async function executeRowAction(
   const target = rows.find((row) => row.id === targetId)
   const fields: ReviewField[] = []
   if (body.action === 'merge' || body.action === 'split') {
-    for (const column of workspaceColumns(columns, user)) {
+    const visible = workspaceColumns(columns, user)
+    const theme = visible.filter(({ sourceColumnLetter }) => ['DI', 'DJ', 'DK'].includes(sourceColumnLetter))
+    const mergingTheme = body.action === 'merge' && theme.some(({ id }) =>
+      cellText(source.cells[id]) || cellText(target?.cells[id]),
+    )
+    for (const column of visible) {
       const letter = column.sourceColumnLetter
       const from = letter === 'CZ' ? source.definitionRaw ?? '' : cellText(source.cells[column.id])
       const to = letter === 'CZ' ? target?.definitionRaw ?? '' : cellText(target?.cells[column.id])
-      if (!from && !to && letter !== 'CZ') continue
-      const group = ['DI', 'DJ', 'DK'].includes(letter)
+      if (!from && !to && letter !== 'CZ' && !(mergingTheme && theme.includes(column))) continue
+      const group = theme.includes(column)
         ? 'theme'
         : ['domestic', 'external'].includes(column.sourceRole) ? column.sourceRole : 'meta'
       fields.push({ id: column.id, label: column.label, group, letter, source: from, target: to })
@@ -303,6 +309,23 @@ export async function executeRowAction(
   const splitConflict = !!splitHistory && blockingCells.length > 0
   const restoreConflict = !!mergeTargetId &&
     (!mergeHistory || target?.publicationStatus === 'archived' || blockingCells.length > 0)
+  const restoreSnapshot = splitHistory?.beforeCells ?? mergeHistory?.beforeCells
+  const reverted = splitHistory ? source : target
+  let restoredDefinition: string | undefined
+  let restoreWarnings: string[] = []
+  if (restoreSnapshot && reverted && !splitConflict && !restoreConflict) {
+    const visible = workspaceColumns(columns, user)
+    const definition = visible.find((column) => column.sourceColumnLetter === 'CZ')
+    const text = definition && restoreSnapshot[definition.id]?.value
+    if (definition && typeof text === 'string') {
+      restoredDefinition = text
+      const references = visible.flatMap(({ id, label }) => {
+        const raw = restoreSnapshot[id]?.value
+        return raw && id !== definition.id ? [{ label, raw, previousRaw: cellText(reverted.cells[id]) }] : []
+      })
+      restoreWarnings = getFaanjyutSenseWarnings(text, references, reverted.definitionRaw)
+    }
+  }
 
   if (body.preview) {
     const bounds = body.action === 'move' ? await moveBounds(body.lexemeId, body.beforeId, null) : null
@@ -317,6 +340,8 @@ export async function executeRowAction(
       revision,
       fields,
       blockingCells,
+      restoredDefinition,
+      restoreWarnings,
       neighbors: bounds ? { previous: bounds.previous?.meta, next: bounds.destination?.meta } : undefined,
       ...(mergeTargetId
         ? { restoreMerge: { targetId: mergeTargetId, conflict: restoreConflict } }
@@ -336,6 +361,7 @@ export async function executeRowAction(
   if (body.action !== 'move' && ids.some((id) => body.revision?.[id] === undefined || !body.versions?.[id])) {
     throw createError({ statusCode: 400, message: '請先預覽操作' })
   }
+  requireSenseReview(restoreWarnings, body.ackWarnings)
   if (body.action === 'merge' || body.action === 'split') {
     if (!body.values || (body.action === 'split' && !body.newValues)) {
       throw createError({ statusCode: 400, message: '請確認每格的結果' })

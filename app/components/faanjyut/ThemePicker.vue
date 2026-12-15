@@ -7,11 +7,13 @@
       placeholder="搜尋三級詞場，例如親屬、氣象"
       @keydown.enter.prevent="chooseFirst"
     />
-    <div v-if="term" class="results">
+    <p v-if="term" role="status">
+      {{ matches.length ? '有搜尋文字，請選擇詞場或清除搜尋。' : '找不到相符的詞場，請修改或清除搜尋。' }}
+    </p>
+    <div v-if="term && matches.length" class="results">
       <button v-for="path in matches" :key="path.DK" type="button" @click="choose(path)">
         {{ path.DI }} › {{ path.DJ }} › {{ path.DK }}
       </button>
-      <p>{{ matches.length ? '請選擇分類或清除搜尋文字' : '找不到相符的詞場' }}</p>
     </div>
     <div class="levels">
       <label v-for="level in levels" :key="level.id">
@@ -30,6 +32,9 @@
       </label>
     </div>
     <p v-if="!isValidTheme(values)">分類層級不一致，請重新選擇。</p>
+    <button v-if="values.DI || values.DJ || values.DK" class="clear" type="button" @click="choose({ DI: '', DJ: '', DK: '' })">
+      清除整組詞場
+    </button>
   </div>
 </template>
 
@@ -106,6 +111,12 @@ button:hover,
 button:focus-visible {
   background: var(--jc-accent-soft);
   color: var(--jc-accent);
+}
+.clear {
+  width: max-content;
+  color: var(--jc-accent);
+  border: 0;
+  padding-inline: 0;
 }
 input,
 select {

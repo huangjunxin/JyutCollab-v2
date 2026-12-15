@@ -55,7 +55,10 @@
           </template>
           <p v-if="loading" class="muted" role="status">正在載入預覽…</p>
           <template v-if="preview">
-            <strong v-if="action === 'move'" class="preview-title">移動後的原表順序</strong>
+            <template v-if="action === 'move'">
+              <strong class="preview-title">移動後的原表順序</strong>
+              <p v-if="originalOrder === false" class="warning">目前按其他順序顯示。移動會調整原表順序。</p>
+            </template>
             <div v-for="({ row, label }, index) in summaries" :key="index" class="row-summary">
               <span class="muted">{{ label }}　</span>
               <template v-if="row">
@@ -74,6 +77,16 @@
             <p v-if="action === 'delete'" class="warning">詞條將移至回收站，可從回收站還原。</p>
             <p v-if="preview.restoreMerge" class="warning">還原來源詞條時，目標詞條亦會回復合併前內容。</p>
             <p v-if="preview.restoreSplit" class="warning">原詞條會回復拆分前內容，新詞條移至回收站。</p>
+            <p v-if="preview.restoredDefinition !== undefined" class="row-summary">
+              <strong>{{ preview.restoreMerge ? '目標' : '原行' }}還原後釋義</strong>
+              {{ preview.restoredDefinition || '未填' }}
+            </p>
+            <section v-if="preview.restoreWarnings.length" class="warning">
+              <p v-for="(warning, index) in preview.restoreWarnings" :key="index">{{ warning }}</p>
+              <label class="checkbox-inline">
+                <input v-model="restoreAccepted" type="checkbox" /> 已核對還原後的義項與圈號
+              </label>
+            </section>
             <div v-if="blocked" class="warning">
               <p v-if="preview.blockingCells.length">以下格已有後續修改，請先查看歷史。</p>
               <p v-else>目標已移除或缺少合併紀錄，無法還原。</p>
@@ -89,20 +102,19 @@
               </button>
             </div>
           </template>
-          <p v-if="error" class="error" role="alert">
-            {{ error }}
-            <button type="button" class="mini-btn" @click="previewAttempt++">重新預覽</button>
-          </p>
         </fieldset>
         <footer>
+          <p v-if="error" class="error" role="alert">
+            {{ error }}
+            <button type="button" class="mini-btn" :disabled="submitting" @click="previewAttempt++">重新預覽</button>
+          </p>
           <template v-if="confirming">
-            <span class="muted">確認執行「{{ labels[action] }}」？</span>
             <UButton color="neutral" variant="soft" :disabled="submitting" @click="() => { confirming = false }">返回</UButton>
-            <UButton :loading="submitting" :disabled="!canCommit" @click="commit">確認提交</UButton>
+            <UButton :loading="submitting" :disabled="!canCommit" @click="commit">確認{{ actionLabel }}</UButton>
           </template>
           <template v-else>
             <UButton color="neutral" variant="soft" @click="close(false)">取消</UButton>
-            <UButton :disabled="!canCommit" @click="() => { confirming = true }">{{ labels[action] }}</UButton>
+            <UButton :disabled="!canCommit" @click="() => { confirming = true }">{{ actionLabel }}</UButton>
           </template>
         </footer>
       </div>
@@ -134,15 +146,18 @@ type Preview = {
   fields: ReviewField[]
   neighbors?: { previous?: Identity; next?: Identity }
   blockingCells: CellPosition[]
+  restoredDefinition?: string
+  restoreWarnings: string[]
   restoreMerge?: { targetId: string; conflict: boolean }
   restoreSplit?: { targetId: string; conflict: boolean }
 }
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   open: boolean
   action: Action
   lexemeId?: string | null
   columns: WorkspaceColumn[]
-}>()
+  originalOrder?: boolean
+}>(), { originalOrder: true })
 const emit = defineEmits<{
   'update:open': [boolean]
   committed: [{ action: Action; lexemeId: string; targetId?: string }]
@@ -163,18 +178,29 @@ const review = ref<InstanceType<typeof RowValueReview>>()
 const loading = ref(false)
 const submitting = ref(false)
 const confirming = ref(false)
+const restoreAccepted = ref(false)
 const error = ref('')
 
 const needsTarget = computed(() => ['merge', 'move'].includes(props.action))
 const editing = computed(() => ['merge', 'split'].includes(props.action))
 const blocked = computed(() => preview.value?.restoreMerge?.conflict || preview.value?.restoreSplit?.conflict)
 const canCommit = computed(() => !!preview.value && !loading.value && !blocked.value &&
+  (!preview.value.restoreWarnings.length || restoreAccepted.value) &&
   (!needsTarget.value || !!destination.value || moveToEnd.value) &&
   (!editing.value || !!review.value?.ready))
 
 function headword(row: Identity) {
   return row.representativeChar?.display || row.representativeChar?.raw || '·'
 }
+const actionLabel = computed(() => {
+  if (!preview.value) return labels[props.action]
+  if (props.action === 'move' && moveToEnd.value) return '移至最後'
+  const target = props.action === 'move' ? preview.value.neighbors?.next
+    : props.action === 'merge' ? preview.value.rows.find((row) => row.id === destination.value) : null
+  if (!target) return labels[props.action]
+  const name = [target.representativeChar?.display || target.representativeChar?.raw, target.sourceKey].filter(Boolean).join(' · ')
+  return props.action === 'move' ? `移至「${name}」之前` : `合併至「${name}」`
+})
 const summaries = computed(() => {
   const source = preview.value?.rows.find((row) => row.id === props.lexemeId)
   const target = preview.value?.rows.find((row) => row.id !== props.lexemeId)
@@ -216,7 +242,11 @@ async function search(q: string, signal: AbortSignal) {
   return { rows: data.rows, total: ids.length }
 }
 
-watch([context, query, moveToEnd, searchAttempt], (_, __, onCleanup) => {
+watch([context, query, moveToEnd, searchAttempt, destination], (_, __, onCleanup) => {
+  if (destination.value) {
+    searching.value = false
+    return
+  }
   candidates.value = []
   searchError.value = ''
   searching.value = false
@@ -253,6 +283,7 @@ const request = computed(() => ({
 watch([context, request, previewAttempt], async (_, __, onCleanup) => {
   preview.value = null
   confirming.value = false
+  restoreAccepted.value = false
   loading.value = false
   error.value = ''
   if (!props.open || !props.lexemeId || (needsTarget.value && !destination.value && !moveToEnd.value)) return
@@ -275,6 +306,7 @@ watch([context, request, previewAttempt], async (_, __, onCleanup) => {
 function close(open: boolean) {
   if (!submitting.value) emit('update:open', open)
 }
+watch(() => review.value?.payload, () => { confirming.value = false }, { deep: true })
 function showHistory(cell: CellPosition) {
   close(false)
   emit('history', cell)
@@ -288,7 +320,11 @@ async function commit() {
   try {
     const { data } = await $fetch<{ data: { targetId?: string } }>('/api/faanjyut/rows', {
       method: 'POST',
-      body: { ...request.value, revision, versions, ...review.value?.payload },
+      body: {
+        ...request.value, revision, versions,
+        ackWarnings: restoreAccepted.value ? preview.value.restoreWarnings : undefined,
+        ...review.value?.payload,
+      },
     })
     emit('update:open', false)
     emit('committed', { action, lexemeId, targetId: data.targetId })

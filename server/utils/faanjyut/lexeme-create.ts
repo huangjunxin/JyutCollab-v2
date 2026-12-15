@@ -99,15 +99,15 @@ export interface LexemeCreateDb {
  *  服務端只寫 CellState（explicitlyAbsent，與矩陣編輯「_」語義一致），不建 Entry。 */
 const InitialCellSchema = z.object({
   dialectId: z.string().trim().min(1, '方言為必填'),
-  raw: z.string().trim().min(1, '方音為必填'),
+  raw: z.string().trim().min(1, '方音為必填').max(500, '每個方音格最多 500 字'),
   op: z.enum(['set', 'absent']).default('set')
 })
 
 export const CreateLexemeBodySchema = z.object({
   definitionRaw: z.string().transform(normalizeDefinition).pipe(z.string().min(1, DEFINITION_REQUIRED_MESSAGE).max(5000)),
   ackWarnings: z.array(z.string()).optional(),
-  compositePronunciation: z.string().trim().optional(),
-  representativeChar: z.string().trim().optional(),
+  compositePronunciation: z.string().trim().max(5000).optional(),
+  representativeChar: z.string().trim().max(5000).optional(),
   note: z.string().trim().optional(),
   theme: z
     .object({
@@ -118,6 +118,9 @@ export const CreateLexemeBodySchema = z.object({
     .optional(),
   initialCells: z.array(InitialCellSchema).min(INITIAL_CELLS_MIN).max(INITIAL_CELLS_MAX)
 }).superRefine((body, ctx) => {
+  if ([body.definitionRaw, body.compositePronunciation, body.representativeChar].includes('_')) {
+    ctx.addIssue({ code: 'custom', message: '「無此詞」只適用於方音格' })
+  }
   const { level1 = '', level2 = '', level3 = '' } = body.theme ?? {}
   if (!isValidTheme({ DI: level1, DJ: level2, DK: level3 })) {
     ctx.addIssue({ code: 'custom', path: ['theme'], message: '詞場層級不一致' })

@@ -15,7 +15,7 @@
           </button>
         </header>
         <p v-if="loading">載入中…</p>
-        <template v-else-if="lease">
+        <fieldset v-else-if="lease" class="grid gap-2 min-w-0" :disabled="saving">
           <p v-if="restoreNotice" class="draft">{{ restoreNotice }}</p>
           <div v-if="savedDraft" class="draft">
             有未儲存的分類草稿。
@@ -28,7 +28,7 @@
             :values="values"
             @change="Object.assign(values, $event)"
           />
-        </template>
+        </fieldset>
         <p v-if="error" class="error">
           {{ error }}
           <button v-if="!lease" type="button" class="link" @click="acquire">重試</button>
@@ -78,7 +78,7 @@ const values = reactive<ThemeValues>({ DI: '', DJ: '', DK: '' })
 const loading = ref(false)
 const saving = ref(false)
 const error = ref('')
-const savedDraft = ref<ThemeValues | null>(null)
+const savedDraft = ref<(ThemeValues & { search?: string }) | null>(null)
 const restoreNotice = ref('')
 const pathSearch = ref('')
 const restoreNull = ref<keyof ThemeValues>()
@@ -127,6 +127,7 @@ watch(
   () => [props.open, props.lexemeId] as const,
   ([open, id], previous) => {
     generation++
+    trackingDraft = false
     pathSearch.value = ''
     if (lease.value && previous?.[1] && (!open || id !== previous[1])) {
       const held = lease.value
@@ -204,7 +205,7 @@ async function acquire() {
           typeof parsed.DI === 'string' &&
           typeof parsed.DJ === 'string' &&
           typeof parsed.DK === 'string'
-            ? (parsed as ThemeValues)
+            ? parsed
             : null
       } catch {
         try {
@@ -228,12 +229,12 @@ async function acquire() {
 }
 
 watch(
-  values,
+  [values, pathSearch],
   () => {
     mutationId = null
     if (trackingDraft && props.open && draftKey.value) {
       try {
-        localStorage.setItem(draftKey.value, JSON.stringify({ ...values }))
+        localStorage.setItem(draftKey.value, JSON.stringify({ ...values, search: pathSearch.value }))
       } catch {}
     }
   },
@@ -241,7 +242,12 @@ watch(
 )
 
 function restoreDraft() {
-  if (savedDraft.value) Object.assign(values, savedDraft.value)
+  if (!savedDraft.value) return
+  const { DI, DJ, DK, search } = savedDraft.value
+  Object.assign(values, { DI, DJ, DK })
+  pathSearch.value = search ?? ''
+  restoreNull.value = undefined
+  restoreNotice.value = ''
   savedDraft.value = null
 }
 

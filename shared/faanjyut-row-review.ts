@@ -40,7 +40,7 @@ export function reviewRowValues(fields: ReviewField[], values: RowValues, newVal
       if (value.length > (meta ? 5000 : 500) && value !== field.source && value !== field.target) {
         errors.push(`${name}「${field.label}」內容過長`)
       }
-      if (value && field !== definition) cells.push({ id: field.id, raw: value, label: field.label })
+      if (value && field !== definition) cells.push({ field, raw: value })
     }
     const sameTheme = (key: 'source' | 'target') =>
       themeFields.every((field) => input[field.id] === field[key])
@@ -51,9 +51,12 @@ export function reviewRowValues(fields: ReviewField[], values: RowValues, newVal
     }
     const text = normalizeDefinition(definition && input[definition.id] || '')
     if (newValues && !text) errors.push(`請填寫${name}釋義`)
-    const previous = newValues ? [definition?.source] : [definition?.target, definition?.source]
-    for (const original of new Set(previous)) {
-      for (const issue of collectSenseIssues(text, cells, original)) {
+    const origins = newValues ? ['source'] as const : ['source', 'target'] as const
+    for (const origin of origins) {
+      const references = cells.map(({ field, raw }) => ({
+        id: field.id, raw, label: field.label, previousRaw: field[origin],
+      }))
+      for (const issue of collectSenseIssues(text, references, definition?.[origin], !newValues)) {
         const message = `${name} · ${issue.message}`
         const id = issue.id ?? definition?.id ?? ''
         issues.set(`${id}:${message}`, { id, message, side })

@@ -2,7 +2,7 @@ import { createError } from 'h3'
 import type { ClientSession } from 'mongoose'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import {
-  getFaanjyutSenseWarnings,
+  collectSenseIssues,
   normalizeDefinition,
   parseFaanjyutSenseReferences,
 } from '../../../shared/faanjyut-senses'
@@ -13,16 +13,17 @@ import { Entry } from '../Entry'
 import { pivotMatrix } from './matrix'
 import { workspaceColumnLabel } from './workspace'
 
-export function requireSenseReview(warnings: string[], accepted?: string[]) {
+type Edit = { lexemeId: string; columnId: string; value: string }
+type Issue = { lexemeId: string; columnId: string; message: string }
+
+export function requireSenseReview(warnings: string[], accepted?: string[], issues?: Issue[]) {
   if (!warnings.length || (warnings.length === accepted?.length && warnings.every((w, i) => accepted[i] === w))) return
   throw createError({
     statusCode: 422,
     message: '請核對義項與圈號引用',
-    data: { warnings },
+    data: { warnings, issues },
   })
 }
-
-type Edit = { lexemeId: string; columnId: string; value: string }
 
 export async function checkSenseEdits(session: ClientSession, items: Edit[], accepted?: string[]) {
   if (!items.length) return
@@ -71,7 +72,7 @@ export async function checkSenseEdits(session: ClientSession, items: Edit[], acc
     }
   }
 
-  const warnings = lexemes.flatMap((row) => {
+  const issues = lexemes.flatMap((row) => {
     const edits = byRow.get(row.id)!
     const original = originals.get(row.id)
     const prior = row.meta?.definitionRaw ?? ''
@@ -81,10 +82,18 @@ export async function checkSenseEdits(session: ClientSession, items: Edit[], acc
     const values = columns.flatMap((column) => {
       if (column.id === definitionId) return []
       const raw = edits.get(column.id) ?? original?.[column.id]
-      return raw ? [{ raw, label: workspaceColumnLabel(column) }] : []
+      return raw ? [{
+        id: column.id,
+        raw,
+        previousRaw: original?.[column.id] ?? '',
+        label: workspaceColumnLabel(column),
+      }] : []
     })
-    return getFaanjyutSenseWarnings(definition, values, prior)
-      .map((warning) => `${row.meta?.sourceKey || row.id} · ${warning}`)
+    return collectSenseIssues(definition, values, prior).map(({ id, message }) => ({
+      lexemeId: row.id,
+      columnId: id ?? definitionId ?? items[0]!.columnId,
+      message: `${row.meta?.sourceKey || row.id} · ${message}`,
+    }))
   })
-  requireSenseReview(warnings, accepted)
+  requireSenseReview(issues.map(({ message }) => message), accepted, issues)
 }

@@ -6,6 +6,7 @@ export interface FaanjyutSense {
 export interface FaanjyutSenseParseResult {
   senses: FaanjyutSense[]
   warnings: string[]
+  quotedSeparators: number
 }
 
 const closing: Record<string, string> = {
@@ -23,7 +24,7 @@ export function normalizeDefinition(value: string): string {
     else if (closing[char]) stack.push(closing[char]!)
     result += char === '$' && !stack.length ? '；' : char
   }
-  return result.replace(/[；;\s]+$/, '')
+  return text.endsWith('$') && !stack.length ? result.slice(0, -1).trimEnd() : result
 }
 
 export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResult {
@@ -36,6 +37,7 @@ export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResul
   let marker: number | undefined
   let numbered = false
   let implicit = false
+  let quotedSeparators = 0
 
   function finish(end: number) {
     const value = text.slice(start, end).trim()
@@ -56,6 +58,7 @@ export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResul
     const char = text[i]!
     if (char === stack.at(-1)) stack.pop()
     else if (closing[char]) stack.push(closing[char]!)
+    else if (stack.length && (char === '；' || char === ';' || char === '$')) quotedSeparators++
     else if (!stack.length && (char === '；' || char === ';')) {
       finish(i)
       start = i + 1
@@ -71,7 +74,7 @@ export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResul
   finish(text.length)
   if (stack.length) warnings.push('括號未閉合')
   if (numbered && implicit) warnings.push('部分義項缺少編號，請核對分隔位置')
-  return { senses, warnings }
+  return { senses, warnings, quotedSeparators }
 }
 
 export function parseFaanjyutSenseReferences(raw: string): number[] {
@@ -95,45 +98,61 @@ export function getFaanjyutSenseReferenceWarnings(
     .map((index) => `引用的義項 ${index} 不存在`)
 }
 
+interface SenseCell {
+  id?: string
+  label: string
+  raw: string
+  previousRaw?: string
+}
+
 export function collectSenseIssues(
   definition: string,
-  cells: Array<{ id?: string; label: string; raw: string }>,
+  cells: SenseCell[],
   previousDefinition?: string,
+  merging = false,
 ) {
   const { senses, warnings } = parseFaanjyutSenses(definition)
   const previous = previousDefinition === undefined
     ? undefined
     : parseFaanjyutSenses(previousDefinition).senses
   const notices = new Map<number, string>()
+  const countChanged = previous && previous.length !== senses.length
   if (previous) {
     for (const old of previous) {
       const current = senses.find((sense) => sense.index === old.index)
       if (current?.text === old.text) continue
       const moved = senses.find((sense) => sense.text === old.text && sense.index !== old.index)
-      if (moved || previous.length !== senses.length) {
-        const note = moved ? `已移至第 ${moved.index} 義` : `義項數由 ${previous.length} 改為 ${senses.length}`
+      if (moved || countChanged || merging) {
+        const note = moved ? `已移至第 ${moved.index} 義` : ''
         const now = current ? `，現為「${current.text.slice(0, 36)}」` : ''
         notices.set(old.index, `原第 ${old.index} 義「${old.text.slice(0, 36)}」${note}${now}`)
       }
     }
   }
-  const result = warnings.map((message) => ({ id: undefined as string | undefined, message }))
+  const result: Array<{ id?: string; message: string }> = warnings.map((message) => ({ message }))
+  let retainedReferences = false
   for (const cell of cells) {
     const issues = getFaanjyutSenseReferenceWarnings(cell.raw, senses)
-    if (notices.size) {
+    if (notices.size || countChanged) {
+      const prior = cell.previousRaw === undefined ? null : parseFaanjyutSenseReferences(cell.previousRaw)
       for (const index of parseFaanjyutSenseReferences(cell.raw)) {
+        if (prior && !prior.includes(index)) continue
+        retainedReferences = true
         const notice = notices.get(index)
         if (notice) issues.push(notice)
       }
     }
     if (issues.length) result.push({ id: cell.id, message: `${cell.label}「${cell.raw}」：${issues.join('、')}` })
   }
+  if (countChanged && retainedReferences) {
+    result.unshift({ message: `義項數由 ${previous.length} 改為 ${senses.length}，請核對沿用的圈號` })
+  }
   return result
 }
 
 export function getFaanjyutSenseWarnings(
   definition: string,
-  cells: Array<{ label: string; raw: string }>,
+  cells: SenseCell[],
   previousDefinition?: string,
 ): string[] {
   return collectSenseIssues(definition, cells, previousDefinition).map(({ message }) => message)
