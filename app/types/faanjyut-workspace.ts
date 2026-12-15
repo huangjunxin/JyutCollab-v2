@@ -32,6 +32,7 @@ export interface WorkspaceColumn {
 }
 
 export interface WorkspaceCell {
+  sourceCell?: string
   raw?: string
   state?: string
   version?: number

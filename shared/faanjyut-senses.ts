@@ -77,15 +77,17 @@ export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResul
   return { senses, warnings, quotedSeparators }
 }
 
-export function parseFaanjyutSenseReferences(raw: string): number[] {
-  const references = Array.from(raw).flatMap((character) => {
-    const code = character.codePointAt(0)!
-    if (code >= 0x2460 && code <= 0x2473) return [code - 0x2460 + 1]
-    if (code >= 0x3251 && code <= 0x325f) return [code - 0x3251 + 21]
-    if (code >= 0x32b1 && code <= 0x32bf) return [code - 0x32b1 + 36]
-    return []
+export function senseReferenceSpans(raw: string) {
+  return Array.from(raw.matchAll(/[①-⑳㉑-㉟㊱-㊿]/gu), match => {
+    const code = match[0].charCodeAt(0)
+    const index = code <= 0x2473 ? code - 0x2460 + 1
+      : code <= 0x325f ? code - 0x3251 + 21 : code - 0x32b1 + 36
+    return { index, symbol: match[0], start: match.index, end: match.index + 1 }
   })
-  return [...new Set(references)]
+}
+
+export function parseFaanjyutSenseReferences(raw: string): number[] {
+  return [...new Set(senseReferenceSpans(raw).map(ref => ref.index))]
 }
 
 export function getFaanjyutSenseReferenceWarnings(

@@ -31,6 +31,7 @@ export default defineEventHandler(async (event) => {
     Lexeme.exists({
       id: body.lexemeId,
       'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
+      'status.publicationStatus': { $ne: 'archived' },
     }),
     body.columnId
       ? FaanJyutColumn.exists({

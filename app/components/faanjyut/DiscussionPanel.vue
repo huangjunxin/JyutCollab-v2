@@ -20,7 +20,7 @@
         {{ label(item.columnId) }}
       </button>
       <span v-else-if="wholeRow">{{ label(item.columnId) }}</span>
-      {{ author(item) }} · {{ formatFaanJyutDateTime(item.legacyMeta?.originalTimestamp || item.createdAt) }}
+      <strong>{{ author(item) }}</strong> <time class="ml-2">{{ formatFaanJyutDateTime(item.legacyMeta?.originalTimestamp || item.createdAt) }}</time>
     </div>
     <button v-if="item.replyTo" class="reply-ref" @click="showParent(item.replyTo)">
       回覆 {{ summary(item.replyTo) }}
@@ -43,7 +43,7 @@
   <form class="comment-form" @submit.prevent="submit">
     <p v-if="!writeEnabled" class="muted">暫停寫入，可閱讀和複製草稿。</p>
     <div v-if="parent" class="meta">
-      回覆{{ label(parent.columnId) }} · {{ summary(parent.id) }}
+      回覆{{ label(parent.columnId) }}「{{ summary(parent.id) }}」
       <button type="button" class="link" @click="replies.delete(thread)">取消回覆</button>
     </div>
     <span v-else-if="wholeRow" class="meta">新增詞條批註</span>
@@ -54,6 +54,10 @@
       @keydown="onKey"
     />
     <p v-if="submitError" class="error" role="alert">{{ submitError }}</p>
+    <p v-if="writeEnabled" class="meta">
+      {{ parent ? '回覆到' : '發表到' }} <strong>{{ targetLabel || target.lexemeId }}</strong>
+      {{ label(parent ? parent.columnId : column) }}
+    </p>
     <UButton v-if="writeEnabled" type="submit" size="sm" :loading="submitting" :disabled="submitting || !body.trim()">發表</UButton>
   </form>
 </template>
@@ -80,7 +84,9 @@ interface Page {
   focused: Comment | null
   parents: Comment[]
 }
+import { useCommentDrafts } from '~/composables/useFaanjyutDrafts'
 const props = defineProps<{
+  targetLabel?: string
   active: boolean
   standalone: boolean
   sessionId?: string
@@ -91,6 +97,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   navigate: [CellAddress]
+  posted: [lexemeId: string, columnId: string | undefined, commentId: string]
   changed: [lexemeId: string, columnId?: string]
 }>()
 const route = useRoute()
@@ -111,7 +118,7 @@ const parents = reactive(new Map<string, Comment>())
 const focus = ref('')
 const savingStatus = reactive(new Set<string>())
 const sending = useState('fj-comment-sending', () => new Set<string>()).value
-const drafts = useState('fj-comment-drafts', () => new Map<string, string>()).value
+const drafts = useCommentDrafts()
 const replies = useState('fj-comment-replies', () => new Map<string, Comment>()).value
 const errors = useState('fj-comment-errors', () => new Map<string, string>()).value
 const column = computed(() => wholeRow.value ? undefined : props.target.columnId || undefined)
@@ -121,10 +128,11 @@ const key = computed(() => thread.value + (parent.value?.id ?? ''))
 const submitting = computed(() => sending.has(key.value))
 const submitError = computed(() => errors.get(key.value))
 const body = computed({
-  get: () => drafts.get(key.value) || '',
+  get: () => drafts.get(key.value)?.body || '',
   set: (value: string) => {
     errors.delete(key.value)
-    if (value) drafts.set(key.value, value)
+    if (value) drafts.set(key.value, { userId: user.value?.id, lexemeId: props.target.lexemeId,
+      columnId: parent.value ? parent.value.columnId : column.value, label: props.targetLabel, body: value })
     else drafts.delete(key.value)
   },
 })
@@ -244,6 +252,21 @@ function reply(item: Comment) {
     textarea.value?.focus()
   })
 }
+async function ask(text: string) {
+  wholeRow.value = true
+  replies.delete(thread.value)
+  body.value = [body.value, '請協助核對轉指「' + text + '」'].filter(Boolean).join('\n')
+  await nextTick()
+  textarea.value?.focus()
+}
+async function showComment(id: string) {
+  wholeRow.value = false
+  unresolved.value = false
+  await nextTick()
+  await reload(id)
+}
+defineExpose({ ask, showComment })
+
 function onKey(event: KeyboardEvent) {
   if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {
     event.preventDefault()
@@ -265,10 +288,11 @@ async function submit() {
     const { data } = await $fetch<{ data: { comment: Comment } }>('/api/faanjyut/comments', {
       method: 'POST', body: { lexemeId, columnId, body: text, parentId, sessionId: props.sessionId },
     })
-    if (drafts.get(draft) === text) {
+    if (drafts.get(draft)?.body === text) {
       drafts.delete(draft)
       if (replies.get(source)?.id === parentId) replies.delete(source)
     }
+    emit('posted', lexemeId, columnId || undefined, data.comment.id)
     emit('changed', lexemeId, columnId)
     if (props.active && thread.value === source) {
       if (!comments.value.some((item) => item.id === data.comment.id)) {

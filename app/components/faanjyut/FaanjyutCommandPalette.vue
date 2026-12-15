@@ -59,7 +59,9 @@ import type { WorkspaceColumn, WorkspacePreset } from '~/types/faanjyut-workspac
 import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
+type Action = { key: string; label: string; action: () => void }
 type PaletteItem =
+  | (Action & { kind: 'action'; meta?: string; badge?: string; swatch?: Record<string, string> })
   | {
       key: string
       kind: 'jumpRow'
@@ -90,6 +92,7 @@ type PaletteItem =
     }
 
 const props = defineProps<{
+  actions?: Action[]
   open: boolean
   columns: WorkspaceColumn[]
   visibleColumnIds: string[]
@@ -114,6 +117,9 @@ const visibleSet = computed(() => new Set(props.visibleColumnIds))
 const items = computed<PaletteItem[]>(() => {
   const q = query.value.trim()
   const result: PaletteItem[] = []
+  for (const item of props.actions ?? []) {
+    if (item.label.includes(q)) result.push({ ...item, kind: 'action', badge: '本列' })
+  }
   const rowMatch = q.match(/^[:#]?(\d+)$/)
   if (rowMatch) {
     const num = Number(rowMatch[1])
@@ -166,7 +172,7 @@ const items = computed<PaletteItem[]>(() => {
         label: col.label,
         meta: [meta.subGroup, col.sourceColumnLetter, col.fullName]
           .filter(Boolean)
-          .join(' · '),
+          .join('，'),
         badge: visible ? '已顯示' : '加入並跳至',
         swatch: getColumnSwatchStyle(col, props.isDark),
       })
@@ -193,7 +199,8 @@ function moveActive(delta: number) {
 
 function execute(item: PaletteItem) {
   emit('update:open', false)
-  if (item.kind === 'jumpRow') emit('jumpRow', item.row)
+  if (item.kind === 'action') item.action()
+  else if (item.kind === 'jumpRow') emit('jumpRow', item.row)
   else if (item.kind === 'column') emit('jumpColumn', item.columnId)
   else if (item.kind === 'preset') emit('loadPreset', item.presetId)
 }

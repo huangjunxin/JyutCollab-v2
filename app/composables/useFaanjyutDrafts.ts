@@ -1,6 +1,18 @@
-import { computed, ref } from 'vue'
+import { computed, ref, reactive } from 'vue'
 import type { CellAddress, CellDraft, WorkspaceCell } from '~/types/faanjyut-workspace'
 import { faanJyutCellInputValue } from '~/utils/faanjyutFormat'
+
+export interface CommentDraft {
+  userId?: string
+  lexemeId: string
+  columnId?: string
+  label?: string
+  body: string
+}
+
+export function useCommentDrafts() {
+  return useState('fj-comment-drafts', () => new Map<string, CommentDraft>()).value
+}
 
 export const addressKey = (address: CellAddress) => `${address.lexemeId}:${address.columnId}`
 
@@ -20,7 +32,7 @@ export function useFaanjyutDrafts(options: {
   )
 
   const storageError = ref('')
-  const unsaved = new Set<string>()
+  const unsaved = reactive(new Set<string>())
   const prefix = () => 'faanjyut:drafts:' + options.getUserId() + ':'
 
   function storageFailed() {
@@ -101,5 +113,5 @@ export function useFaanjyutDrafts(options: {
     storageError.value = ''
   }
 
-  return { drafts, draftList, storageError, retryStorage, loadDrafts, persistDraft, forgetDraft, resetDrafts }
+  return { drafts, draftList, unsaved, storageError, retryStorage, loadDrafts, persistDraft, forgetDraft, resetDrafts }
 }

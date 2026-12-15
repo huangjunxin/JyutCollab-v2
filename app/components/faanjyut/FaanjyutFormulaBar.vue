@@ -70,7 +70,19 @@
 
       <div class="fj-fb-actions">
         <button v-if="isTheme && selected && !blockedReason" class="fj-fb-btn" @click="emit('begin', selected)">編輯詞場</button>
-        <span v-if="blockedReason" class="fj-count">{{ blockedReason }}</span>
+        <button v-if="currentText" type="button" class="fj-fb-btn" :aria-pressed="inspect" @mousedown.prevent @click="inspect = !inspect">檢查字形</button>
+        <UPopover v-if="blockedReason">
+          <button class="fj-fb-btn">{{ blockedReason }} ▾</button>
+          <template #content>
+            <div class="grid p-2 gap-2 text-sm">
+              <p v-if="sourceCell">原表位置 <strong>{{ sourceCell }}</strong></p>
+              <p v-else>{{ selectedRow?.sourceKey }} {{ selectedColumn?.fullName || selectedColumn?.label }}</p>
+              <button @click="emit('copyOriginal')">複製原文</button>
+              <button @click="emit('openDetail')">查看詞條</button>
+              <button v-if="writeEnabled" @click="emit('openComments')">寫批註</button>
+            </div>
+          </template>
+        </UPopover>
         <button v-if="blockedReason && writeEnabled" type="button" class="fj-fb-btn" @click="emit('nextEditable')">下一可寫格</button>
         <span
           v-if="isDefinition && senseInfo.warnings.length"
@@ -142,6 +154,8 @@
       </div>
     </div>
 
+    <FaanjyutGlyphInspector v-if="inspect && selected" :text="inspectText" :row-id="selected.lexemeId"
+      :ids-column="columns.find(c => c.sourceColumnLetter === 'M')?.id" />
     <div
       v-if="canEditSelected && !isTheme && (expanded || isEditingHere)"
       class="fj-fb-symbols"
@@ -156,9 +170,19 @@
       >
         {{ sym.label }}
       </button>
-      <span v-if="!isDefinition" class="fj-fb-ref-hint">{{ referenceText(selectedRow?.definitionRaw || '', currentText) }}</span>
+      <span v-if="activeSense" class="fj-fb-ref-hint">
+        <strong>{{ activeSense.symbol }} {{ senseText }}</strong>
+        <button class="fj-fb-sym-btn" @mousedown.prevent @click="pinnedSense = pinnedSense ? undefined : activeSense">
+          {{ pinnedSense ? '解除固定' : '固定此義' }}
+        </button>
+        <button v-if="!includeAll && visibleColumns.length < columns.length" class="fj-fb-sym-btn" @mousedown.prevent @click="includeAll = true">全行對照</button>
+        <span v-if="referenceError">全行載入失敗</span>
+        <button v-for="ref in matchingRefs" :key="ref.id" class="underline mx-1" :title="ref.raw"
+          @mousedown.prevent @click="jumpReference(ref.id)">{{ ref.label }} {{ ref.raw }}</button>
+      </span>
+      <span v-else-if="!isDefinition" class="fj-fb-ref-hint">{{ referenceText(selectedRow?.definitionRaw || '', currentText) }}</span>
       <span v-else class="fj-fb-ref-hint">
-        <span v-if="senseInfo.quotedSeparators">引文內 {{ senseInfo.quotedSeparators }} 個分隔符保留為原文 · </span>
+        <span v-if="senseInfo.quotedSeparators">引文內 {{ senseInfo.quotedSeparators }} 個分隔符保留為原文。</span>
         <span v-for="(sense, i) in senseInfo.senses" :key="i">{{ sense.index }}. {{ sense.text }}　</span>
         {{ fullRow ? '全行' : '可見列' }}圈號引用（{{ references.length }}）
         <button v-for="item in references" :key="item.id" class="underline mx-1" type="button"
@@ -181,12 +205,13 @@ import type {
 } from '~/types/faanjyut-workspace'
 import {
   getFaanjyutSenseWarnings, parseFaanjyutSenseReferences,
-  parseFaanjyutSenses,
+  parseFaanjyutSenses, senseReferenceSpans,
 } from '~shared/faanjyut-senses'
 import { isLanguageColumn } from '~/utils/faanjyutGrid'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 const props = defineProps<{
+  survey?: boolean
   selected: CellAddress | null
   selectedRow?: Omit<WorkspaceRow, 'cells'> & { cells?: WorkspaceRow['cells'] }
   selectedColumn?: WorkspaceColumn
@@ -195,6 +220,7 @@ const props = defineProps<{
   value: string
   editing: EditSession | null
   writeEnabled: boolean
+  sourceCell?: string
   blockedReason: string
   columns: WorkspaceColumn[]
   visibleColumns: WorkspaceColumn[]
@@ -205,6 +231,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   begin: [address: CellAddress]
   input: [value: string]
+  sense: [value: { row: string; symbol: string; columns: string[] } | null]
+  advance: []
   finish: [cancel?: boolean]
   nextEditable: []
   jumpRow: [row: number]
@@ -212,6 +240,7 @@ const emit = defineEmits<{
   editTab: [event: KeyboardEvent]
   markAbsent: []
   clearCell: []
+  copyOriginal: []
   openDetail: []
   openComments: []
   openHistory: []
@@ -260,10 +289,34 @@ const senseInfo = computed(() =>
     : { senses: [], warnings: [], quotedSeparators: 0 },
 )
 
+const inspect = ref(false)
+watch(() => props.selected, () => { inspect.value = false })
+const inspectText = computed(() => {
+  const range = props.editing?.cursor ?? [editorEl.value?.selectionStart, editorEl.value?.selectionEnd]
+  return currentText.value.slice(range[0], range[1]) || currentText.value
+})
+const pinnedSense = ref<ReturnType<typeof senseReferenceSpans>[number]>()
+const activeSense = computed(() => {
+  if (!isEditingHere.value || !isLanguageColumn(props.selectedColumn)) return
+  const cursor = props.editing?.cursor?.[0] ?? currentText.value.length
+  return pinnedSense.value ?? senseReferenceSpans(currentText.value).find(s => s.start <= cursor && s.end >= cursor)
+})
+const senseText = computed(() => {
+  const matches = parseFaanjyutSenses(props.selectedRow?.definitionRaw || '').senses
+    .filter(s => s.index === activeSense.value?.index)
+  return !matches.length ? '找不到對應義項' : matches.length > 1 ? '義項編號重複，請核對' : matches[0]!.text
+})
+const includeAll = ref(false)
+const referenceError = ref(false)
+watch(() => props.editing, () => {
+  pinnedSense.value = undefined
+  includeAll.value = false
+})
 const fullRow = shallowRef<WorkspaceRow>()
-watch(() => isDefinition.value && isEditingHere.value ? props.selected?.lexemeId : undefined, async (id, _, onCleanup) => {
+watch(() => (isDefinition.value || includeAll.value) && isEditingHere.value ? props.selected?.lexemeId : undefined, async (id, _, onCleanup) => {
   fullRow.value = undefined
   if (!id || props.visibleColumns.length === props.columns.length) return
+  referenceError.value = false
   const controller = new AbortController()
   onCleanup(() => controller.abort())
   try {
@@ -271,11 +324,16 @@ watch(() => isDefinition.value && isEditingHere.value ? props.selected?.lexemeId
       method: 'POST', body: { ids: [id], columnIds: props.columns.map(c => c.id) }, signal: controller.signal,
     })
     if (!controller.signal.aborted) fullRow.value = data.rows[0]
-  } catch {}
+  } catch {
+    if (!controller.signal.aborted) {
+      includeAll.value = false
+      referenceError.value = true
+    }
+  }
 }, { immediate: true })
 
 const references = computed(() => {
-  if (!isDefinition.value) return []
+  if (!isDefinition.value && !activeSense.value) return []
   const cells = { ...fullRow.value?.cells }
   for (const col of props.visibleColumns) cells[col.id] = props.selectedRow?.cells?.[col.id]
   return (fullRow.value ? props.columns : props.visibleColumns).flatMap(column => {
@@ -286,6 +344,15 @@ const references = computed(() => {
   })
 })
 
+const matchingRefs = computed(() => references.value.filter(item =>
+  item.id !== props.selected?.columnId && item.refs.includes(activeSense.value?.index ?? 0) &&
+  isLanguageColumn(props.columns.find(c => c.id === item.id))))
+watchEffect(() => {
+  const sense = activeSense.value
+  emit('sense', sense && props.selected ? {
+    row: props.selected.lexemeId, symbol: sense.symbol, columns: matchingRefs.value.map(r => r.id),
+  } : null)
+})
 const issues = computed(() => {
   if (!isEditingHere.value) return []
   if (isDefinition.value) return getFaanjyutSenseWarnings(currentText.value, references.value, props.editing?.baseValue)
@@ -345,6 +412,10 @@ function handleKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Enter') {
     e.preventDefault()
+    if (props.survey && (e.ctrlKey || e.metaKey)) {
+      emit('advance')
+      return
+    }
     emit('finish', false)
     editorEl.value?.blur()
   } else if (e.key === 'Escape') {

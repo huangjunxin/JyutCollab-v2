@@ -126,7 +126,7 @@
           <label class="fp-check">
             <input v-model="localHasComments" type="checkbox" /> 僅看含未解決批註
           </label>
-          <label class="fp-check">
+          <label v-if="!literal" class="fp-check">
             <input v-model="localRegex" type="checkbox" /> 正則表達式搜尋
           </label>
         </div>
@@ -160,6 +160,7 @@ const props = defineProps<{
   rowMark: string
   hasComments: boolean
   source: '' | 'platform' | 'import'
+  literal?: boolean
   regex: boolean
   sortBy: WorkspaceSortBy
   sortDir: 'asc' | 'desc'

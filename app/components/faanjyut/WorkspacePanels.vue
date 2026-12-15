@@ -39,6 +39,10 @@
       >
         {{ targetColumn.label }}
       </span>
+      <button v-if="!standalone && (tab === 'comments' || tab === 'phonetics')" type="button"
+        class="link ml-auto shrink-0" :aria-pressed="pinned" @click="emit('pin')">
+        {{ pinned ? '解除固定' : tab === 'phonetics' ? '固定此列' : '固定討論' }}
+      </button>
     </div>
 
     <div id="fj-panel-body" class="panel-body" :role="standalone ? undefined : 'tabpanel'" :aria-labelledby="standalone ? undefined : `fj-tab-${tab}`" tabindex="0">
@@ -70,12 +74,16 @@
             <div v-if="detail.links.length" class="sub-block">
               <div class="sub-title">關聯詞條</div>
               <div class="link-chips">
-                <button
-                  v-for="link in detail.links" :key="link.id" type="button" class="link-chip"
-                  :disabled="!link.toLexemeId" @click="link.toLexemeId && follow(link.toLexemeId)"
-                >
-                  {{ link.type || '關聯' }} · {{ link.targetRaw || link.targetKey || '未解析' }}
-                </button>
+                <template v-for="link in detail.links" :key="link.id">
+                  <button v-if="link.toLexemeId" type="button" class="link-chip" @click="follow(link.toLexemeId)">
+                    <small class="mr-2">{{ link.type || '關聯' }}</small>{{ link.targetRaw || link.targetKey || link.toLexemeId }}
+                  </button>
+                  <div v-else class="flex gap-2 items-center flex-wrap">
+                    <span>{{ link.targetRaw || link.targetKey || '未解析' }}</span>
+                    <button v-if="link.targetKey || link.targetRaw" class="link" @click="emit('copy', link.targetKey || link.targetRaw || '')">複製目標</button>
+                    <button v-if="writeEnabled" class="link" @click="askLink(link.targetRaw || link.targetKey || '未解析')">在本詞條提問</button>
+                  </div>
+                </template>
               </div>
             </div>
             <div v-if="detail.externalMaterials.length" class="sub-block">
@@ -120,10 +128,10 @@
           <template v-else>
             <div class="detail-title">{{ targetColumn.fullName || targetColumn.label }}</div>
             <div class="meta mb-2">
-              <span v-if="targetColumn.sourceColumnLetter">原表列 {{ targetColumn.sourceColumnLetter }} · </span>
+              <span v-if="targetColumn.sourceColumnLetter">原表列 {{ targetColumn.sourceColumnLetter }}</span>
               <span>{{ resolveFaanjyutColumnMeta(targetColumn).subGroup }}</span>
-              <span v-for="alias in resolveFaanjyutColumnMeta(targetColumn).aliases" :key="alias"> · {{ alias }}</span>
-              <span v-if="targetColumn.fullNameNote"> · {{ targetColumn.fullNameNote }}</span>
+              <span v-for="alias in resolveFaanjyutColumnMeta(targetColumn).aliases" :key="alias" class="ml-2">{{ alias }}</span>
+              <span v-if="targetColumn.fullNameNote" class="block">{{ targetColumn.fullNameNote }}</span>
             </div>
             <pre v-if="targetColumn.sourceMeta?.note" class="phonetics-note">{{ targetColumn.sourceMeta.note }}</pre>
             <p v-else class="muted">此列暫無音系備註</p>
@@ -133,13 +141,13 @@
         <template v-else-if="tab === 'trash'">
           <article v-for="row in trash" :key="row.id" class="record">
             <div>
-              {{ row.representativeChar?.display || row.sourceKey || row.id }} ·
+              <strong>{{ row.representativeChar?.display || row.sourceKey || row.id }}</strong>
               {{ row.definitionRaw || '—' }}
             </div>
             <div v-if="row.archive" class="meta">
-              {{ row.archive.reason }} · {{ row.archive.userDisplay || '未記錄操作人' }}
-              <span v-if="row.archive.createdAt"> · {{ formatFaanJyutDateTime(row.archive.createdAt) }}</span>
-              <span v-if="!row.archive.canRestore"> · 不可單獨還原</span>
+              <span class="mr-2">{{ row.archive.reason }}</span>{{ row.archive.userDisplay || '未記錄操作人' }}
+              <span v-if="row.archive.createdAt" class="ml-2">{{ formatFaanJyutDateTime(row.archive.createdAt) }}</span>
+              <span v-if="!row.archive.canRestore" class="block">不可單獨還原</span>
             </div>
             <button
               v-if="canRestoreRow && row.archive?.canRestore !== false"
@@ -167,10 +175,12 @@
         </template>
       </template>
       <div v-show="tab === 'comments' && !!target?.lexemeId">
-        <DiscussionPanel
+        <DiscussionPanel ref="discussion" :target-label="targetLexemeLabel"
           :active="open && tab === 'comments' && !!target?.lexemeId"
-          :target="target || { lexemeId: '' }" :columns="columns" :write-enabled="writeEnabled"
+          :target="target || { lexemeId: '' }" :columns="columns"
+          :write-enabled="writeEnabled && (!target?.columnId || !!targetColumn)"
           :standalone="standalone" :session-id="sessionId" :comment-event="commentEvent"
+          @posted="(id, column, comment) => emit('posted', id, column, comment)"
           @changed="(id, column) => emit('changed', id, column)" @navigate="emit('navigate', $event)"
         />
       </div>
@@ -212,6 +222,7 @@ const props = defineProps<{
   open: boolean
   tab: PanelTab
   target?: Target | null
+  pinned?: boolean
   targetLexemeLabel?: string
   columns: WorkspaceColumn[]
   writeEnabled?: boolean
@@ -221,9 +232,13 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  copy: [value: string]
+  pin: []
+  askLink: []
   'update:open': [boolean]
   'update:tab': [PanelTab]
   navigate: [{ lexemeId: string; columnId: string }]
+  posted: [lexemeId: string, columnId: string | undefined, commentId: string]
   changed: [lexemeId: string, columnId?: string]
   restore: [
     {
@@ -237,6 +252,12 @@ const emit = defineEmits<{
   undoSplit: [string]
 }>()
 
+const discussion = ref<InstanceType<typeof DiscussionPanel>>()
+async function askLink(text: string) {
+  emit('askLink')
+  await nextTick()
+  discussion.value?.ask(text)
+}
 const { user } = useAuth()
 const canRestoreRow = computed(
   () => props.writeEnabled && user.value?.role === 'admin',
@@ -389,7 +410,7 @@ async function loadMoreTrash() {
   }
 }
 
-defineExpose({ reload: load })
+defineExpose({ reload: load, showComment: (id: string) => discussion.value?.showComment(id) })
 </script>
 
 <style scoped>

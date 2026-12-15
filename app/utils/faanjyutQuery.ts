@@ -16,8 +16,10 @@ export function workspaceQuery(params: Record<string, unknown> = {}) {
   }
   return {
     q: value('q').trim(),
-    scope: choice('scope', ['all', 'headword', 'definition', 'phonetic', 'key']),
-    regex: value('regex') === 'true',
+    scope: choice('scope', ['all', 'headword', 'definition', 'phonetic', 'literal', 'key']),
+    left: value('left'), right: value('right'),
+    compare: choice('compare', ['all', 'both', 'missing', 'absent', 'left', 'right']),
+    regex: value('scope') !== 'literal' && value('regex') === 'true',
     columns: value('cellFilter') ? value('columns') : '',
     cellFilter: choice('cellFilter', ['', 'null', 'normal', 'absent', 'cleared']),
     match: choice('match', ['any', 'all']),

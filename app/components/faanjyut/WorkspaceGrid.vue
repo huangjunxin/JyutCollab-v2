@@ -161,7 +161,7 @@
           @keydown.shift.f10.prevent.stop="openRowMenu(item.id, $event)"
           @keydown.context-menu.prevent.stop="openRowMenu(item.id, $event)"
         >
-          <span>{{ item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : '' }}{{ item.row?.unresolvedCount ? ' · ' + item.row.unresolvedCount : '' }}</span>
+          <span>{{ item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : '' }}<sup v-if="item.row?.unresolvedCount" class="ml-1 text-warning">{{ item.row.unresolvedCount }}</sup></span>
           <span
             v-if="item.row?.links?.length"
             class="fj-row-link-dot"
@@ -176,7 +176,7 @@
           role="gridcell"
           :aria-colindex="column.index + 2"
           :aria-selected="isSelected(item.id, column.column.id) || isInSelectionRange(item.id, column.column.id)"
-          :aria-label="column.column.label + ' · ' + (item.row ? displayValue(item.row.cells[column.column.id]) || '未填' : '載入中')"
+          :aria-label="column.column.label + '，' + (item.row ? displayValue(item.row.cells[column.column.id]) || '未填' : '載入中')"
           :title="presenceTitle(item.id, column.column.id)"
           :aria-readonly="
             !column.column.canEdit ||
@@ -238,6 +238,8 @@
               }}</template>
             </span>
 
+            <span v-if="sense?.row === item.id && sense.columns.includes(column.column.id)"
+              class="absolute bottom-0 left-0 px-1 bg-default text-primary font-bold pointer-events-none">{{ sense.symbol }}</span>
             <span
               v-if="pending[`${item.id}:${column.column.id}`]"
               class="fj-badge-bottom-right fj-badge-saving"
@@ -293,7 +295,7 @@
               remoteFor(item.id, column.column.id)
                 .map(
                   (p) =>
-                    `${p.name || p.displayName || '協作者'}${p.editing?.lexemeId === item.id && p.editing?.columnId === column.column.id ? ' · 編輯中' : ''}`,
+                    `${p.name || p.displayName || '協作者'}${p.editing?.lexemeId === item.id && p.editing?.columnId === column.column.id ? '正在編輯' : ''}`,
                 )
                 .join('、')
             "
@@ -337,6 +339,8 @@
         :style="{ left: `${hoverPeek.x}px`, top: `${hoverPeek.y}px` }"
       >
         <button type="button" class="float-right underline" @click="peekPinned ? clearPeek() : (peekPinned = true)">{{ peekPinned ? '關閉' : '固定' }}</button>
+        <button v-if="peekPinned" type="button" class="mr-3 underline" @click="inspectPeek">檢查字形</button>
+        <FaanjyutGlyphInspector v-if="peekText" :text="peekText" :row-id="hoverPeek.rowId" :ids-column="idsColumn" />
         <div class="fj-hover-peek-title">{{ hoverPeek.title }}</div>
         <ol v-if="hoverPeek.senses?.length" class="fj-hover-peek-list">
           <li v-for="s in hoverPeek.senses" :key="s.index" :value="s.index">
@@ -371,6 +375,9 @@ import { getColumnCellStyle, getColumnHeaderStyle } from '~/utils/faanjyutColor'
 type LayoutColumn = ReturnType<typeof layoutColumns>['items'][number]
 
 const props = defineProps<{
+  sense?: { row: string; symbol: string; columns: string[] } | null
+  idsColumn?: string
+  survey?: boolean
   ids: string[]
   rows: WorkspaceRow[]
   columns: WorkspaceColumn[]
@@ -406,6 +413,7 @@ const emit = defineEmits<{
   setRange: [range: CellRange | null]
   begin: [address: CellAddress, replacement?: string]
   input: [value: string]
+  advance: []
   finish: [cancel?: boolean]
   navigate: [dx: number, dy: number, extendRange?: boolean]
   editTab: [event: KeyboardEvent]
@@ -432,7 +440,7 @@ function hiddenMatch(id: string) {
 }
 function rowTitle(item: { id: string; row?: WorkspaceRow }) {
   return [item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
-    item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未解決批註' : ''].filter(Boolean).join(' · ')
+    item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未解決批註' : ''].filter(Boolean).join('，')
 }
 function locateHidden(lexemeId: string) {
   const columnId = hiddenMatch(lexemeId)
@@ -456,6 +464,7 @@ const scrollingIndicator = ref('')
 const hoverPeek = ref<{
   x: number
   y: number
+  rowId: string
   title: string
   text: string
   senses?: Array<{ index: number; text: string }>
@@ -632,7 +641,7 @@ const selectionSummary = computed(() => {
   const cell = row?.cells[columnId]
   const lock = peerLock(lexemeId, columnId)
   const state = !row ? '載入中' : cell?.state === 'absent' ? '無此詞' : cell?.state === 'cleared' ? '已清空' : valueOf(cell) || '未填'
-  return state + (lock ? ' · ' + (lock.name || '協作者') + ' 正在編輯' : '') + ' · 第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行 · ' + (props.columns.find(c => c.id === columnId)?.label ?? '')
+  return state + (lock ? '，' + (lock.name || '協作者') + ' 正在編輯' : '') + '，第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行，' + (props.columns.find(c => c.id === columnId)?.label ?? '')
 })
 
 const domId = (address: CellAddress) => `fj-${address.lexemeId}-${address.columnId}`
@@ -680,7 +689,7 @@ function presenceTitle(id: string, columnId: string) {
   const lock = peerLock(id, columnId)
   const names = remoteFor(id, columnId).map(p => p.name || p.displayName || '協作者')
   if (lock) names.unshift((lock.name || '協作者') + ' 持有編輯權')
-  return names.length ? [rowMap.value.get(id)?.sourceKey, ...names].filter(Boolean).join(' · ') : ''
+  return names.length ? [rowMap.value.get(id)?.sourceKey, ...names].filter(Boolean).join('，') : ''
 }
 const visibleRange = computed(() => {
   const rh = rowHeight.value
@@ -717,7 +726,7 @@ const personColor = (id: string) =>
 
 function columnTitle(column: WorkspaceColumn) {
   const meta = resolveFaanjyutColumnMeta(column)
-  return [...new Set([column.sourceColumnLetter, column.label, column.fullName, column.rawLabel, ...meta.aliases].filter(Boolean))].join(' · ')
+  return [...new Set([column.sourceColumnLetter, column.label, column.fullName, column.rawLabel, ...meta.aliases].filter(Boolean))].join('，')
 }
 
 function headingStyle(item: LayoutColumn) {
@@ -1002,7 +1011,8 @@ function showPeek(row: WorkspaceRow | undefined, column: WorkspaceColumn, target
     hoverPeek.value = {
       x: Math.max(6, Math.min(rect.left, window.innerWidth - 380)),
       y: Math.max(6, Math.min(rect.bottom + 2, window.innerHeight - 240)),
-      title: `${row.representativeChar?.display || row.sourceKey || ''} · ${column.label}`,
+      rowId: row.id,
+      title: `${row.representativeChar?.display || row.sourceKey || ''}（${column.label}）`,
       text: val,
       senses: parsed && parsed.length > 1 ? parsed : undefined,
     }
@@ -1019,7 +1029,12 @@ function deferPeekClose() {
   if (hoverPeek.value) peekTimer = setTimeout(clearPeek, 180)
 }
 
+const peekText = ref('')
+function inspectPeek() {
+  peekText.value = peekText.value ? '' : window.getSelection()?.toString() || hoverPeek.value?.text || ''
+}
 function clearPeek() {
+  peekText.value = ''
   peekPinned.value = false
   clearTimeout(peekTimer)
   peekTimer = undefined
@@ -1049,7 +1064,7 @@ function onScroll() {
   const topRow = props.ids[topIndex] ? rowMap.value.get(props.ids[topIndex]!) : undefined
   if (dy >= rh && dy >= dx && props.ids.length) {
     const label = topRow?.representativeChar?.display || topRow?.sourceKey || ''
-    showIndicator('第 ' + (topIndex + 1) + ' / ' + props.ids.length.toLocaleString() + ' 行 · ' + label)
+    showIndicator('第 ' + (topIndex + 1) + ' / ' + props.ids.length.toLocaleString() + ' 行，' + label)
   }
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
@@ -1338,6 +1353,10 @@ function onEditorKey(event: KeyboardEvent, lexemeId: string, columnId: string) {
   }
   if (event.key === 'Enter') {
     event.preventDefault()
+    if (props.survey && (event.ctrlKey || event.metaKey)) {
+      emit('advance')
+      return
+    }
     emit('finish', false)
     void nextTick(focusGrid)
   } else if (event.key === 'Escape') {

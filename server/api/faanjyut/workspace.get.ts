@@ -25,10 +25,14 @@ const ColumnFilterRuleSchema = z.object({
 const Query = z.object({
   q: z.string().trim().max(100).optional(),
   scope: z
-    .enum(['all', 'definition', 'headword', 'phonetic', 'key'])
+    .enum(['all', 'definition', 'headword', 'phonetic', 'literal', 'key'])
     .default('all'),
   regex: z.union([z.literal('true'), z.literal('false')]).optional(),
   columns: z.string().optional(),
+  fill: z.string().optional(),
+  left: z.string().optional(),
+  right: z.string().optional(),
+  compare: z.enum(['all', 'both', 'missing', 'absent', 'left', 'right']).default('all'),
   cellFilter: z.enum(['null', 'normal', 'absent', 'cleared']).optional(),
   match: z.enum(['any', 'all']).default('any'),
   columnFilters: z.string().max(4000).optional(),
@@ -140,7 +144,7 @@ async function computeFilledCounts(docs: any[]) {
   return filledCountsCache
 }
 
-async function buildCellStateMap(candidateIds: string[], targetColumns: any[]) {
+async function buildCellStateMap(candidateIds: string[], targetColumns: any[], distinguishNotes = false) {
   const selectedIds = targetColumns.map((column) => column.id)
   const domesticColumns = targetColumns.filter(
     (c) => c.sourceRole === 'domestic' && c.dialectId,
@@ -163,6 +167,7 @@ async function buildCellStateMap(candidateIds: string[], targetColumns: any[]) {
           _id: 0,
           lexemeId: 1,
           columnId: 1,
+          hasText: { $gt: [{ $strLenCP: { $ifNull: ['$raw', ''] } }, 0] },
           state: {
             $switch: {
               branches: [
@@ -207,7 +212,7 @@ async function buildCellStateMap(candidateIds: string[], targetColumns: any[]) {
       colMap = new Map()
       stateByLexeme.set(cell.lexemeId, colMap)
     }
-    colMap.set(cell.columnId, cell.state)
+    colMap.set(cell.columnId, distinguishNotes && cell.state === 'normal' && !cell.hasText ? 'note' : cell.state)
   }
   for (const entry of domesticEntries) {
     const colId = columnIdByDialect.get(entry.dialectName)
@@ -218,7 +223,7 @@ async function buildCellStateMap(candidateIds: string[], targetColumns: any[]) {
       stateByLexeme.set(entry.lexemeId, colMap)
     }
     const existingState = colMap.get(colId)
-    if (!existingState || existingState === 'null') {
+    if (!existingState || existingState === 'null' || existingState === 'note') {
       colMap.set(colId, 'normal')
     }
   }
@@ -247,7 +252,7 @@ export default defineEventHandler(async (event) => {
   const needsPreferences = includeWorkspace || (!!query.cellFilter && query.columns === undefined)
   const needsColumns =
     includeWorkspace || query.view === 'columns' ||
-    !!query.cellFilter ||
+    !!query.fill || !!query.left || !!query.cellFilter ||
     parsedColumnFilters.length > 0 ||
     !!query.rowMark ||
     !!query.q || query.sortBy === 'completeness'
@@ -307,9 +312,11 @@ export default defineEventHandler(async (event) => {
   const selectedColumns = docs.filter((c) => selected.includes(c.id)) as any[]
 
   const conditions: any[] = []
-  if (query.q) {
-    const regex = compileSafeRegex(query.q, query.regex === 'true')
-    if (query.scope === 'all') {
+  const literal = query.scope === 'literal'
+  const scope = literal ? 'phonetic' : query.scope
+  const regex = query.q && (literal ? buildSearchRegex(query.q, { flags: '' }) : compileSafeRegex(query.q, query.regex === 'true'))
+  if (regex) {
+    if (scope === 'all') {
       conditions.push({ id: { $in: await searchIdsWithRegex(regex) } })
     } else {
       const fields: Record<string, string[]> = {
@@ -331,30 +338,30 @@ export default defineEventHandler(async (event) => {
           Lexeme,
           {
             'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
-            $or: fields[query.scope]!.map((field) => ({ [field]: { $regex: regex } })),
+            $or: fields[scope]!.map((field) => ({ [field]: { $regex: regex } })),
           },
           'id',
         ),
-        query.scope === 'headword' || query.scope === 'phonetic'
+        scope === 'headword' || scope === 'phonetic'
           ? boundedDistinct(
               Entry,
               {
                 sourceBook: FAANJYUT_SOURCE_BOOK,
-                [query.scope === 'headword' ? 'headword.display' : 'phonetic.original']: {
+                [scope === 'headword' ? 'headword.display' : 'phonetic.original']: {
                   $regex: regex,
                 },
               },
               'lexemeId',
             )
           : [],
-        query.scope === 'headword' || query.scope === 'phonetic'
+        scope === 'headword' || scope === 'phonetic'
           ? boundedDistinct(
               FaanJyutCellState,
               {
                 columnId: {
                   $in: docs
                     .filter((column) =>
-                      query.scope === 'headword'
+                      scope === 'headword'
                         ? ['J', 'K', 'DQ'].includes(column.sourceColumnLetter ?? '')
                         : ['domestic', 'external'].includes(column.sourceRole) ||
                           column.sourceColumnLetter === 'A',
@@ -495,6 +502,28 @@ export default defineEventHandler(async (event) => {
     }
   }
 
+  const { fill, left, right, compare } = query
+  if (fill || (left && right && compare !== 'all')) {
+    const ids = new Set([fill, left, right].filter(Boolean))
+    const targets = docs.filter(c => ids.has(c.id) && ['domestic', 'external'].includes(c.sourceRole))
+    if (targets.length !== ids.size) throw createError({ statusCode: 400, message: '請重新選擇地名列' })
+    const states = await buildCellStateMap(rows.map(r => r.id), targets, true)
+    rows = rows.filter(row => {
+      const state = (id: string) => states.get(row.id)?.get(id) ?? 'null'
+      if (fill && state(fill) !== 'null') return false
+      if (!left || !right) return true
+      const a = state(left), b = state(right)
+      switch (compare) {
+        case 'both': return a === 'normal' && b === 'normal'
+        case 'missing': return (a === 'null') !== (b === 'null')
+        case 'absent': return a === 'absent' || b === 'absent'
+        case 'left': return a === 'normal' && b === 'null'
+        case 'right': return b === 'normal' && a === 'null'
+        default: return true
+      }
+    })
+  }
+
   if (query.sortBy === 'completeness' && rows.length > 1) {
     const states = await buildCellStateMap(rows.map(r => r.id), docs.filter(c => ['domestic', 'external'].includes(c.sourceRole)))
     const score = new Map([...states].map(([id, cells]) =>
@@ -503,13 +532,12 @@ export default defineEventHandler(async (event) => {
   }
 
   const matchColumns: Record<string, string[]> = {}
-  if (query.q && query.scope !== 'key' && rows.length) {
-    const regex = compileSafeRegex(query.q, query.regex === 'true')
+  if (regex && scope !== 'key' && rows.length) {
     const candidates = columns.filter(c => {
       const letter = c.sourceColumnLetter ?? ''
-      if (query.scope === 'definition') return letter === 'CZ'
-      if (query.scope === 'headword') return ['J', 'K', 'DQ'].includes(letter)
-      if (query.scope === 'phonetic') return letter === 'A' || ['domestic', 'external'].includes(c.sourceRole)
+      if (scope === 'definition') return letter === 'CZ'
+      if (scope === 'headword') return ['J', 'K', 'DQ'].includes(letter)
+      if (scope === 'phonetic') return letter === 'A' || ['domestic', 'external'].includes(c.sourceRole)
       return true
     })
     const lexemeId = { $in: rows.map(r => r.id) }
@@ -520,18 +548,39 @@ export default defineEventHandler(async (event) => {
         'status.flags.explicitlyAbsent': { $ne: true },
         'status.flags.explicitlyCleared': { $ne: true },
       }).select('lexemeId columnId').lean(),
-      query.scope === 'all' || query.scope === 'phonetic'
+      scope === 'all' || scope === 'phonetic'
         ? Entry.find({ lexemeId, sourceBook: FAANJYUT_SOURCE_BOOK, 'phonetic.original': regex })
             .select('lexemeId dialect.name').lean()
         : [],
     ])
+    const shadowed = new Set<string>()
+    if (literal && entries.length) {
+      const overrides = await FaanJyutCellState.find({
+        lexemeId: { $in: entries.flatMap(e => e.lexemeId ? [e.lexemeId] : []) },
+        columnId: { $in: candidates.filter(c => c.sourceRole === 'domestic').map(c => c.id) },
+        $or: [{ raw: { $type: 'string', $ne: '' } }, { 'status.flags.explicitlyAbsent': true }, { 'status.flags.explicitlyCleared': true }],
+        'status.flags.restoredNull': { $ne: true },
+      }).select('lexemeId columnId').lean()
+      for (const cell of overrides) shadowed.add(cell.lexemeId + ':' + cell.columnId)
+    }
     const byDialect = new Map(candidates.filter(c => c.sourceRole === 'domestic').map(c => [c.dialectId, c.id]))
     for (const m of matches) (matchColumns[m.lexemeId] ??= []).push(m.columnId)
     for (const entry of entries) {
       const col = byDialect.get(entry.dialect?.name)
-      if (!col || !entry.lexemeId) continue
+      if (!col || !entry.lexemeId || shadowed.has(entry.lexemeId + ':' + col)) continue
       const ids = matchColumns[entry.lexemeId] ??= []
       if (!ids.includes(col)) ids.push(col)
+    }
+    if (literal) {
+      const composite = candidates.find(c => c.sourceColumnLetter === 'A')
+      if (composite) {
+        const linked = await Lexeme.find({ id: lexemeId, 'meta.compositePronunciation.raw': regex }).select('id').lean()
+        for (const row of linked) {
+          const ids = matchColumns[row.id] ??= []
+          if (!ids.includes(composite.id)) ids.push(composite.id)
+        }
+      }
+      rows = rows.filter(row => matchColumns[row.id]?.length)
     }
   }
 

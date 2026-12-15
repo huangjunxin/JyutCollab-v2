@@ -26,7 +26,7 @@
         type="button"
         class="fj-m-icon-btn"
         aria-label="列管理"
-        @click="columnsSheetOpen = true"
+        v-if="!task" @click="columnsSheetOpen = true"
       >
         列
       </button>
@@ -59,14 +59,14 @@
         網格
       </button>
       <button class="fj-m-chip" type="button" @click="emit('reconnect')">{{ syncLabel }}</button>
-      <span class="fj-m-count">{{ totalRows.toLocaleString() }} 行 · {{ visibleColumns.length }} 列</span>
+      <span class="fj-m-count">{{ totalRows.toLocaleString() }} 行 <span class="ml-2">{{ visibleColumns.length }} 列</span></span>
       <button
         v-if="draftCount > 0"
         type="button"
         class="fj-m-chip warn"
         @click="emit('openDrafts')"
       >
-        草稿 {{ draftCount }}
+        未完成 {{ draftCount }}
       </button>
       <button type="button" class="fj-m-chip" @click="emit('openActivity')">
         最近修改
@@ -76,19 +76,19 @@
     <div v-if="viewMode === 'cards'" ref="cardScrollEl" class="fj-m-cards">
       <button v-if="windowStart" class="fj-m-load-more" :disabled="loading" @click="emit('jump', windowStart)">上一批詞條</button>
       <article v-for="(row, idx) in rows" :key="row.id" :data-row="row.id" class="fj-m-card" :class="{ current: selected?.lexemeId === row.id || rowTarget === row.id }">
-        <span v-if="row.id === selected?.lexemeId" class="sr-only" aria-live="polite">{{ columns.find(c => c.id === selected?.columnId)?.label }} · {{ cellDisplay(row.cells[selected.columnId]) }}</span>
+        <span v-if="row.id === selected?.lexemeId" class="sr-only" aria-live="polite">{{ columns.find(c => c.id === selected?.columnId)?.label }}，{{ cellDisplay(row.cells[selected.columnId]) }}</span>
         <header class="fj-m-card-head">
           <button
             type="button"
             class="fj-m-headword jc-headword-rare-font" :class="{ 'ring-1': isCurrent(row, 'K') }"
             @click="openHeader(row, 'K')"
           >
-            {{ row.representativeChar?.display || row.representativeChar?.raw || '·' }}
+            {{ row.representativeChar?.display || row.representativeChar?.raw || '—' }}
           </button>
           <button type="button" class="fj-m-pron" :class="{ 'ring-1': isCurrent(row, 'A') }" @click="openHeader(row, 'A')">
             {{ row.compositePronunciation?.display || row.compositePronunciation?.raw || '綜合音' }}
           </button>
-          <button type="button" class="fj-m-key" @click="emit('openDetail', row.id)">#{{ windowStart + idx + 1 }} · {{ row.sourceKey }} · 詳情</button>
+          <button type="button" class="fj-m-key" @click="emit('openDetail', row.id)"><span>#{{ windowStart + idx + 1 }}</span> <strong>{{ row.sourceKey }}</strong> 詳情</button>
           <button
             v-if="isAdmin && writeEnabled"
             type="button"
@@ -198,6 +198,14 @@
             </div>
 
             <div class="fj-m-sheet-actions">
+              <template v-if="sheetCol.id === fillColumn && editing">
+                <button class="fj-m-action-btn primary" @click="emit('advance')">儲存並下一格</button>
+                <button class="fj-m-action-btn" @click="emit('skip')">暫跳</button>
+              </template>
+              <template v-else-if="!fillColumn && isLanguageColumn(sheetCol)">
+                <button v-if="sheetCol.canEdit && writeEnabled" class="fj-m-action-btn" @click="closeSheet(); emit('survey', sheetCol.id)">補錄此列</button>
+                <button class="fj-m-action-btn" @click="closeSheet(); emit('compare', sheetCol.id)">與另一地比較</button>
+              </template>
               <button
                 v-if="editing && isLanguageColumn(sheetCol)"
                 type="button"
@@ -259,6 +267,7 @@
                 <option value="headword">字頭</option>
                 <option value="definition">釋義</option>
                 <option value="phonetic">方音</option>
+                <option value="literal">方音（嚴格原文）</option>
                 <option value="key">詞條鍵</option>
               </select>
             </label>
@@ -329,6 +338,8 @@ import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 type Query = ReturnType<typeof workspaceQuery>
 const props = defineProps<{
+  task: boolean
+  fillColumn: string
   editing: EditSession | null
   selected: CellAddress | null
   syncLabel: string
@@ -364,6 +375,10 @@ const emit = defineEmits<{
   begin: [address: CellAddress]
   input: [value: string]
   finish: []
+  advance: []
+  skip: []
+  survey: [id: string]
+  compare: [id: string]
   park: []
   reconnect: []
   openDetail: [lexemeId: string]
@@ -409,6 +424,7 @@ function openHeader(row: WorkspaceRow, letter: string) {
 const prioritized = computed(() => props.visibleColumns.filter(c => !['K', 'A'].includes(c.sourceColumnLetter || ''))
   .sort((a, b) => Number(b.canEdit) - Number(a.canEdit)))
 function columnsFor(id: string) {
+  if (props.task) return props.visibleColumns.filter(c => !['K', 'A'].includes(c.sourceColumnLetter || ''))
   const selected = props.selected?.lexemeId === id ? props.selected.columnId : undefined
   const hits = props.matchColumns[id] ?? []
   const rank = (col: WorkspaceColumn) => col.id === selected ? 0 : hits.includes(col.id) ? 1 : 2
@@ -417,7 +433,7 @@ function columnsFor(id: string) {
 }
 
 const sheetTitle = computed(() =>
-  sheetCol.value ? `${sheetCol.value.label} · ${props.editing ? '編輯' : '查看'}` : '編輯格',
+  sheetCol.value ? `${props.editing ? '編輯' : '查看'}${sheetCol.value.label}` : '編輯格',
 )
 
 function swatchStyle(col: WorkspaceColumn) {

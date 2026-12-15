@@ -51,11 +51,11 @@ export default defineEventHandler(async (event) => {
       lexemeId: { $in: ids },
       columnId: { $in: columnIds },
     })
-      .select('lexemeId columnId raw status.flags version')
+      .select('lexemeId columnId raw status.flags version source.sourceCell')
       .lean(),
     columnIds.length
       ? Entry.find({ lexemeId: { $in: ids }, sourceBook: FAANJYUT_SOURCE_BOOK })
-          .select('lexemeId dialect.name phonetic.original')
+          .select('lexemeId dialect.name phonetic.original meta.sourceCell')
           .lean()
       : [],
     ids.length

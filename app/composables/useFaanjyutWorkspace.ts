@@ -70,7 +70,17 @@ export function useFaanjyutWorkspace(viewport?: {
   const coverageTotal = ref(0)
   const matchColumns = shallowRef<Record<string, string[]>>({})
   const temporaryColumns = ref<string[]>([])
-  const matrixColumns = computed(() => [...new Set([...preferences.value.matrixColumns, ...temporaryColumns.value])])
+  const fillColumn = ref('')
+  const taskColumns = computed(() => {
+    const pair = query.left && query.right ? [query.left, query.right] : []
+    if (!pair.length && !fillColumn.value) return []
+    const context = ['K', 'CZ'].flatMap(letter => columns.value.filter(c => c.sourceColumnLetter === letter).map(c => c.id))
+    return [...new Set([...context, ...pair, fillColumn.value].filter(Boolean))]
+  })
+  const matrixColumns = computed(() => [...new Set([
+    ...(taskColumns.value.length ? taskColumns.value : preferences.value.matrixColumns), ...temporaryColumns.value,
+  ])])
+  const fillResults = reactive(new Map<string, 'saved' | 'other'>())
   const rowIndex = computed(() => new Map(rows.value.map(row => [row.id, row])))
   const columnIndex = computed(() => new Map(columns.value.map(col => [col.id, col])))
   const saving = new Map<string, Promise<boolean>>()
@@ -254,7 +264,7 @@ export function useFaanjyutWorkspace(viewport?: {
   }
 
   function patchCells(changes: Array<CellAddress & { value: string; version?: number; state?: string }>) {
-    if (query.q || query.cellFilter || query.columnFilters.length || query.theme || query.rowMark || query.sortBy !== 'matrixOrder') {
+    if (query.left || query.q || query.cellFilter || query.columnFilters.length || query.theme || query.rowMark || query.sortBy !== 'matrixOrder') {
       for (const change of changes) {
         if (change.version !== undefined && change.version !== (getCell(change)?.version ?? 0)) {
           staleRows.value.add(change.lexemeId)
@@ -268,6 +278,10 @@ export function useFaanjyutWorkspace(viewport?: {
       const state = change.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
       const delta = { raw: value, state, ...(version === undefined ? {} : { version }) }
       if (version !== undefined) {
+        if (columnId === fillColumn.value) {
+          if (state === 'null') fillResults.delete(lexemeId)
+          else fillResults.set(lexemeId, pending.value[addressKey(change)] ? 'saved' : 'other')
+        }
         const cells = currentCells.get(lexemeId) ?? new Map<string, WorkspaceCell>()
         cells.set(columnId, delta)
         currentCells.set(lexemeId, cells)
@@ -363,6 +377,7 @@ export function useFaanjyutWorkspace(viewport?: {
       >('/api/faanjyut/workspace', {
         query: {
           ...queryParams(query),
+          fill: fillColumn.value || undefined,
           columns:
             query.cellFilter && (preferencesLoaded || query.columns)
             ? filterColumns.value.join(',')
@@ -419,7 +434,7 @@ export function useFaanjyutWorkspace(viewport?: {
       queryFailed.value = true
 
       error.value = extractFaanJyutError(cause)
-      if (preferencesLoaded) error.value += ' · 保留上次結果'
+      if (preferencesLoaded) error.value += '。仍顯示上次的 ' + orderedIds.value.length + ' 行'
       resultsStale.value = true
     } finally {
       if (generation === queryGeneration) loading.value = false
@@ -1000,6 +1015,8 @@ export function useFaanjyutWorkspace(viewport?: {
     preferencesLoaded = false
 
     Object.assign(query, workspaceQuery())
+    fillColumn.value = ''
+    fillResults.clear()
     temporaryColumns.value = []
     matchColumns.value = {}
     resultsStale.value = false
@@ -1055,6 +1072,7 @@ export function useFaanjyutWorkspace(viewport?: {
     sessionId,
     filterColumns, lastQuery, storageError, retryStorage, preferenceError, queryFailed, staleRows, hits,
     ...batch,
+    fillColumn, fillResults, taskColumns, unsaved: draftStore.unsaved,
     sameCell,
     addressKey,
     cellValue,
