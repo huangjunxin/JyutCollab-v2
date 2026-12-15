@@ -18,6 +18,7 @@
       :aria-activedescendant="activeDescendantId"
       aria-controls="fj-matrix-grid"
       aria-label="字表鍵盤輸入，Enter 編輯，方向鍵移動"
+      @focus="selectInitialCell"
       @keydown="onGridKey"
       @input="proxyInput"
       @compositionstart="composing = true"
@@ -104,7 +105,8 @@
               class="fj-pin"
               :class="{ active: rawFrozenSet.has(item.column.id) }"
               :aria-pressed="rawFrozenSet.has(item.column.id)"
-              :aria-label="rawFrozenSet.has(item.column.id) ? '取消凍結' : '凍結此列'"
+              :aria-label="(rawFrozenSet.has(item.column.id) ? '取消凍結' : '凍結') + item.column.label"
+                @keydown.shift.f10.prevent.stop="columnKeyMenu(item.column, $event)"
               :title="rawFrozenSet.has(item.column.id) ? '取消凍結' : '凍結此列'"
               @dblclick.stop
               @click.stop="emit('toggleFreeze', item.column.id)"
@@ -137,7 +139,7 @@
         role="row"
         :aria-rowindex="item.index + 2"
         class="fj-grid-row"
-        :class="{ 'fj-grid-selected-row': selected?.lexemeId === item.id }"
+        :class="{ 'fj-grid-selected-row': selected?.lexemeId === item.id || rowTarget === item.id }"
         :style="{
           top: `${totalHeaderHeight + item.index * rowHeight}px`,
           height: `${rowHeight}px`,
@@ -158,7 +160,7 @@
           @keydown.shift.f10.prevent.stop="openRowMenu(item.id, $event)"
           @keydown.context-menu.prevent.stop="openRowMenu(item.id, $event)"
         >
-          <span>{{ item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : item.row?.unresolvedCount ? '●' : '' }}</span>
+          <span>{{ item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : '' }}{{ item.row?.unresolvedCount ? ' · ' + item.row.unresolvedCount : '' }}</span>
           <span
             v-if="item.row?.links?.length"
             class="fj-row-link-dot"
@@ -174,7 +176,7 @@
           :aria-colindex="column.index + 2"
           :aria-selected="isSelected(item.id, column.column.id) || isInSelectionRange(item.id, column.column.id)"
           :aria-label="column.column.label + ' · ' + (item.row ? displayValue(item.row.cells[column.column.id]) || '未填' : '載入中')"
-          :title="remoteFor(item.id, column.column.id).map(p => p.name || p.displayName).join('、')"
+          :title="presenceTitle(item.id, column.column.id)"
           :aria-readonly="
             !column.column.canEdit ||
             !writeEnabled ||
@@ -197,6 +199,9 @@
           <template v-if="isEditing(item.id, column.column.id)">
             <textarea
               ref="editor"
+          @select="rememberSelection($event, editing)"
+          @keyup="rememberSelection($event, editing)"
+          @pointerup="rememberSelection($event, editing)"
               class="fj-grid-editor"
               :data-edit-token="editing?.token"
               :value="editValue"
@@ -220,12 +225,12 @@
               :class="valueAlignmentClass(column.column)"
               :style="{ WebkitLineClamp: density === 'comfortable' ? 3 : density === 'ultra' ? 1 : 2, lineHeight: density === 'compact' ? '16px' : '18px' }"
             >
-              <template v-if="column.column.sourceColumnLetter === 'CZ'">
+              <template v-if="column.column.sourceColumnLetter === 'CZ' && item.row.cells[column.column.id]?.state === 'normal'">
                 <span
                   v-for="sense in definitionSenses(item.row.cells[column.column.id])"
                   :key="sense.key"
                   class="fj-sense"
-                >{{ sense.text }}</span>
+                ><span v-if="sense.more" class="fj-sense-more">+{{ sense.more }}</span>{{ sense.text }}</span>
               </template>
               <template v-else>{{
                 displayValue(item.row.cells[column.column.id])
@@ -264,7 +269,7 @@
             <span
               v-if="isFillHandleCell(item.id, column.column.id)"
               class="fj-fill-handle"
-              title="拖曳延續最接近的邊界行"
+              title="拖曳至選區外填充"
               @pointerdown.stop.prevent="startFillDrag(item.id, column.column.id)"
             />
           </template>
@@ -298,17 +303,13 @@
                   remoteFor(item.id, column.column.id)[0]!.userId,
                 ),
               }"
-            >{{ remoteFor(item.id, column.column.id)[0]?.name || '協作者' }}{{
-              remoteFor(item.id, column.column.id).length > 1
-                ? ` +${remoteFor(item.id, column.column.id).length - 1}`
-                : ''
-            }}</span>
+            >{{ remoteFor(item.id, column.column.id).length }}</span>
           </span>
         </div>
       </div>
     </div>
 
-    <div v-if="!ids.length" class="fj-grid-empty">
+    <div v-if="!ids.length && !failed" class="fj-grid-empty">
       {{ loading ? '載入中…' : '沒有符合條件的詞條' }}
     </div>
 
@@ -316,14 +317,25 @@
       {{ scrollingIndicator }}
     </div>
 
+    <UModal :open="!!fillChoice" title="向選區外填充" @update:open="open => { if (!open) fillChoice = null }">
+      <template #body>
+        <div class="flex flex-wrap gap-2">
+          <button class="fj-button" @click="fillChoice = null">取消</button>
+          <button class="fj-button" @click="fillChoice?.(false)">延續邊界行</button>
+          <button class="fj-button fj-primary" @click="fillChoice?.(true)">重複原選區序列</button>
+        </div>
+      </template>
+    </UModal>
     <Teleport to="body">
       <div
         v-if="hoverPeek"
         class="fj-hover-peek"
         @mouseenter="holdPeek"
-        @mouseleave="clearPeek"
+        @mouseleave="deferPeekClose"
+        @keydown.esc.stop="clearPeek(); focusGrid()"
         :style="{ left: `${hoverPeek.x}px`, top: `${hoverPeek.y}px` }"
       >
+        <button type="button" class="float-right underline" @click="peekPinned ? clearPeek() : (peekPinned = true)">{{ peekPinned ? '關閉' : '固定' }}</button>
         <div class="fj-hover-peek-title">{{ hoverPeek.title }}</div>
         <ol v-if="hoverPeek.senses?.length" class="fj-hover-peek-list">
           <li v-for="s in hoverPeek.senses" :key="s.index" :value="s.index">
@@ -337,8 +349,9 @@
 </template>
 
 <script setup lang="ts">
+import { rememberSelection, focusEditor } from '~/utils/faanjyutInput'
 import type {
-  CellAddress,
+  CellAddress, EditSession,
   CellDraft,
   CellRange,
   WorkspaceCell,
@@ -363,8 +376,9 @@ const props = defineProps<{
   widths: Record<string, number>
   frozenColumnIds: string[]
   selected: CellAddress | null
+  rowTarget?: string
   selectionRange: CellRange | null
-  editing: (CellAddress & { token?: string }) | null
+  editing: EditSession | null
   editValue: string
   pending: Record<string, boolean>
   drafts: Record<string, CellDraft>
@@ -374,6 +388,7 @@ const props = defineProps<{
   acquiring: string | null
   writeEnabled: boolean
   loading: boolean
+  failed: boolean
   density: WorkspaceDensity
   showGroupHeaders: boolean
   isDark: boolean
@@ -403,7 +418,7 @@ const emit = defineEmits<{
   toggleFreeze: [id: string]
   comments: [address: CellAddress]
   copy: [address: CellAddress]
-  pasteMatrix: [start: CellAddress, matrix: string[][]]
+  pasteMatrix: [start: CellAddress, matrix: string[][], text: string]
   batchEdit: [items: Array<{ lexemeId: string; columnId: string; value: string }>]
   openSearch: []
   openJump: []
@@ -416,7 +431,7 @@ function hiddenMatch(id: string) {
 }
 function rowTitle(item: { id: string; row?: WorkspaceRow }) {
   return [item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
-    item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未解決整行批註' : ''].filter(Boolean).join(' · ')
+    item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未解決批註' : ''].filter(Boolean).join(' · ')
 }
 function locateHidden(lexemeId: string) {
   const columnId = hiddenMatch(lexemeId)
@@ -580,7 +595,7 @@ function isInSelectionRange(lexemeId: string, columnId: string): boolean {
 }
 
 function isFillHandleCell(lexemeId: string, columnId: string): boolean {
-  if (!props.writeEnabled || props.editing) return false
+  if (!props.writeEnabled || props.editing || !rowMap.value.has(lexemeId) || props.pending[`${lexemeId}:${columnId}`] || peerLock(lexemeId, columnId)) return false
   const b = rangeBounds.value
   if (b) {
     return (
@@ -597,10 +612,14 @@ function isFillHandleCell(lexemeId: string, columnId: string): boolean {
 
 const selectionSummary = computed(() => {
   const bounds = rangeBounds.value
-  if (bounds) return '已選第 ' + (bounds.rMin + 1) + ' 至 ' + (bounds.rMax + 1) + ' 行，第 ' + (bounds.cMin + 1) + ' 至 ' + (bounds.cMax + 1) + ' 列'
+  if (bounds) return '已選 ' + (bounds.rMax - bounds.rMin + 1) * (bounds.cMax - bounds.cMin + 1) + ' 格，第 ' + (bounds.rMin + 1) + ' 至 ' + (bounds.rMax + 1) + ' 行，第 ' + (bounds.cMin + 1) + ' 至 ' + (bounds.cMax + 1) + ' 列'
   if (!props.selected) return ''
   const { lexemeId, columnId } = props.selected
-  return '第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行 · ' + (props.columns.find(c => c.id === columnId)?.label ?? '')
+  const row = rowMap.value.get(lexemeId)
+  const cell = row?.cells[columnId]
+  const lock = peerLock(lexemeId, columnId)
+  const state = !row ? '載入中' : cell?.state === 'absent' ? '無此詞' : cell?.state === 'cleared' ? '已清空' : valueOf(cell) || '未填'
+  return state + (lock ? ' · ' + (lock.name || '協作者') + ' 正在編輯' : '') + ' · 第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行 · ' + (props.columns.find(c => c.id === columnId)?.label ?? '')
 })
 
 const domId = (address: CellAddress) => `fj-${address.lexemeId}-${address.columnId}`
@@ -630,9 +649,11 @@ const definitionSenses = (cell?: WorkspaceCell) => {
   const value = valueOf(cell)
   if (!value || value === '_') return []
   const senses = parseFaanjyutSenses(value).senses
+  const limit = props.density === 'ultra' ? 1 : props.density === 'comfortable' ? 3 : 2
   const numbered = senses.length > 1 || /\{\d+\}/.test(value)
-  return senses.map((sense, index) => ({
+  return senses.slice(0, limit).map((sense, index) => ({
     key: index,
+    more: index === limit - 1 ? senses.length - limit : 0,
     text: `${numbered ? `${sense.index}. ` : ''}${sense.text}`,
   }))
 }
@@ -642,6 +663,12 @@ const peerLock = (id: string, columnId: string) => {
   return lock && lock.sessionId !== props.sessionId ? lock : undefined
 }
 
+function presenceTitle(id: string, columnId: string) {
+  const lock = peerLock(id, columnId)
+  const names = remoteFor(id, columnId).map(p => p.name || p.displayName || '協作者')
+  if (lock) names.unshift((lock.name || '協作者') + ' 持有編輯權')
+  return names.length ? [rowMap.value.get(id)?.sourceKey, ...names].filter(Boolean).join(' · ') : ''
+}
 const visibleRange = computed(() => {
   const rh = rowHeight.value
   return {
@@ -783,6 +810,13 @@ function cellClasses(
   }
 }
 
+async function selectInitialCell() {
+  await nextTick()
+  const lexemeId = props.ids[visibleRange.value.start]
+  const columnId = props.columns[0]?.id
+  if (!props.selected && !props.rowTarget && lexemeId && columnId) emit('select', { lexemeId, columnId }, false)
+}
+
 function focusGrid() {
   inputProxy.value?.focus({ preventScroll: true })
 }
@@ -840,6 +874,8 @@ function fillPreview(id: string, columnId: string) {
   return (row >= end && row < (bounds?.rMin ?? start)) || (row <= end && row > (bounds?.rMax ?? start))
 }
 
+const fillChoice = shallowRef<((repeat: boolean) => void) | null>(null)
+
 function startFillDrag(lexemeId: string, columnId: string) {
   fillDragColumnId.value = columnId
   fillTargetLexemeId.value = lexemeId
@@ -853,16 +889,31 @@ function startFillDrag(lexemeId: string, columnId: string) {
     window.removeEventListener('pointerup', onEnd)
     window.removeEventListener('pointercancel', cancel)
   }
-  const onEnd = () => {
+  const order = props.ids
+  const onEnd = async () => {
     const end = props.ids.indexOf(fillTargetLexemeId.value ?? '')
     cancel()
     if (end < 0 || from < 0 || (end >= from && end <= to)) return
-    const source = rowMap.value.get(props.ids[end < from ? from : to]!)
-    if (!source) return
-    const ids = end < from ? props.ids.slice(end, from) : props.ids.slice(to + 1, end + 1)
-    emit('batchEdit', ids.flatMap(id => cols.map(col => ({
-      lexemeId: id, columnId: col.id, value: valueOf(source.cells[col.id]),
-    }))))
+    const sourceIds = order.slice(from, to + 1)
+    const ids = end < from ? order.slice(end, from) : order.slice(to + 1, end + 1)
+    try {
+      const snapshot = await readGridRows(sourceIds, cols.map(c => c.id), props.rows)
+      if (order !== props.ids) return
+      const fill = (repeat: boolean) => {
+        fillChoice.value = null
+        if (order !== props.ids) return
+        emit('batchEdit', ids.flatMap((lexemeId, i) => {
+          const offset = end < from ? i - ids.length : i
+          const index = repeat ? ((offset % sourceIds.length) + sourceIds.length) % sourceIds.length : end < from ? 0 : sourceIds.length - 1
+          const source = snapshot.get(sourceIds[index]!)!
+          return cols.map(col => ({ lexemeId, columnId: col.id, value: valueOf(source.cells[col.id]) }))
+        }))
+      }
+      if (sourceIds.length > 1) fillChoice.value = fill
+      else fill(false)
+    } catch (e) {
+      toast.add({ title: e instanceof Error ? e.message : '未能載入來源行', color: 'error' })
+    }
   }
   window.addEventListener('pointerup', onEnd)
   window.addEventListener('pointercancel', cancel)
@@ -919,15 +970,19 @@ function onColDrop(targetColumnId: string) {
 }
 
 function schedulePeek(row: WorkspaceRow | undefined, column: WorkspaceColumn, event: MouseEvent) {
+  if (!peekPinned.value) showPeek(row, column, event.currentTarget as HTMLElement, false)
+}
+const peekPinned = ref(false)
+function showPeek(row: WorkspaceRow | undefined, column: WorkspaceColumn, target: HTMLElement, pin: boolean) {
   clearPeek()
   if (!row || props.editing) return
   const cell = row.cells[column.id]
   const val = valueOf(cell)
   if (!val || val === '_') return
-  const target = event.currentTarget as HTMLElement
   const content = target.querySelector<HTMLElement>('.fj-grid-value')
-  if (!content || (content.scrollHeight <= content.clientHeight && content.scrollWidth <= content.clientWidth)) return
+  if (!content || (!pin && !content.querySelector('.fj-sense-more') && content.scrollHeight <= content.clientHeight && content.scrollWidth <= content.clientWidth)) return
   const rect = target.getBoundingClientRect()
+  peekPinned.value = pin
   peekTimer = setTimeout(() => {
     const parsed =
       column.sourceColumnLetter === 'CZ' ? parseFaanjyutSenses(val).senses : undefined
@@ -938,7 +993,7 @@ function schedulePeek(row: WorkspaceRow | undefined, column: WorkspaceColumn, ev
       text: val,
       senses: parsed && parsed.length > 1 ? parsed : undefined,
     }
-  }, 380)
+  }, pin ? 0 : 380)
 }
 
 function holdPeek() {
@@ -946,32 +1001,42 @@ function holdPeek() {
 }
 
 function deferPeekClose() {
+  if (peekPinned.value) return
   clearTimeout(peekTimer)
   if (hoverPeek.value) peekTimer = setTimeout(clearPeek, 180)
 }
 
 function clearPeek() {
+  peekPinned.value = false
   clearTimeout(peekTimer)
   peekTimer = undefined
   hoverPeek.value = null
 }
 
+function showIndicator(value: string) {
+  scrollingIndicator.value = value
+  clearTimeout(scrollPillTimer)
+  scrollPillTimer = setTimeout(() => { scrollingIndicator.value = '' }, 450)
+}
+
 function onScroll() {
   if (!viewport.value) return
   clearPeek()
+  const dx = Math.abs(scrollLeft.value - viewport.value.scrollLeft)
+  const dy = Math.abs(scrollTop.value - viewport.value.scrollTop)
   scrollLeft.value = viewport.value.scrollLeft
-  if (scrollTop.value === viewport.value.scrollTop) return
+  if (dx >= 60 && dx > dy) {
+    const visible = layout.value.filter(c => !c.frozen && c.left + c.width > scrollLeft.value + gutterWidth && c.left < scrollLeft.value + viewportWidth.value)
+    if (visible.length) showIndicator(visible[0]!.column.label + ' — ' + visible.at(-1)!.column.label)
+  }
+  if (!dy) return
   scrollTop.value = viewport.value.scrollTop
   const rh = rowHeight.value
   const topIndex = Math.max(0, Math.min(props.ids.length - 1, Math.floor(scrollTop.value / rh)))
   const topRow = props.ids[topIndex] ? rowMap.value.get(props.ids[topIndex]!) : undefined
-  if (props.ids.length > 0) {
+  if (dy >= rh && dy >= dx && props.ids.length) {
     const label = topRow?.representativeChar?.display || topRow?.sourceKey || ''
-    scrollingIndicator.value = `第 ${topIndex + 1} / ${props.ids.length.toLocaleString()} 行${label ? ` · ${label}` : ''}`
-    clearTimeout(scrollPillTimer)
-    scrollPillTimer = setTimeout(() => {
-      scrollingIndicator.value = ''
-    }, 900)
+    showIndicator('第 ' + (topIndex + 1) + ' / ' + props.ids.length.toLocaleString() + ' 行 · ' + label)
   }
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
@@ -1059,6 +1124,11 @@ async function jumpEdge(dx: number, dy: number, extendRange = false) {
   }
 }
 
+function columnKeyMenu(column: WorkspaceColumn, event: KeyboardEvent) {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  emit('columnMenu', column, new MouseEvent('contextmenu', { clientX: rect.left, clientY: rect.bottom }))
+}
+
 function onGridKey(event: KeyboardEvent) {
   if (event.isComposing || composing.value) return
   const mod = event.ctrlKey || event.metaKey
@@ -1094,6 +1164,12 @@ function onGridKey(event: KeyboardEvent) {
     emit('copy', props.selected)
     return
   }
+  if (event.shiftKey && event.key === 'F10' && props.selected && event.altKey) {
+    event.preventDefault()
+    const rect = document.getElementById(domId(props.selected))?.getBoundingClientRect()
+    emit('rowMenu', props.selected.lexemeId, new MouseEvent('contextmenu', { clientX: rect?.left, clientY: rect?.top }))
+    return
+  }
   if (event.shiftKey && event.key === 'F10' && props.selected) {
     event.preventDefault()
     const cellEl = document.getElementById(domId(props.selected))
@@ -1104,7 +1180,19 @@ function onGridKey(event: KeyboardEvent) {
     }))
     return
   }
+  if (event.altKey && event.key === 'Enter' && props.selected) {
+    event.preventDefault()
+    const { lexemeId, columnId } = props.selected
+    const el = document.getElementById(domId(props.selected))
+    const col = props.columns.find(c => c.id === columnId)
+    if (el && col) showPeek(rowMap.value.get(lexemeId), col, el, true)
+    return
+  }
   if (event.key === 'Escape') {
+    if (hoverPeek.value) {
+      clearPeek()
+      return
+    }
     if (props.selectionRange) {
       event.preventDefault()
       emit('setRange', null)
@@ -1205,7 +1293,7 @@ function proxyPaste(event: ClipboardEvent) {
   event.preventDefault()
   const matrix = parseGridText(text)
   if (matrix.length > 1 || (matrix[0]?.length ?? 0) > 1 || rangeBounds.value) {
-    emit('pasteMatrix', props.selected, matrix)
+    emit('pasteMatrix', props.selected, matrix, text)
   } else {
     beginCell(props.selected, matrix[0]?.[0] ?? '')
   }
@@ -1268,6 +1356,7 @@ function flushDeferredComposition(el?: HTMLTextAreaElement) {
 
 function editorBlur(event: FocusEvent, lexemeId: string, columnId: string) {
   if (!matchesEditor(event, lexemeId, columnId)) return
+  rememberSelection(event, props.editing)
   const related = event.relatedTarget as HTMLElement | null
   if (related?.closest('.fj-formula-bar')) return
   if (composing.value) {
@@ -1358,7 +1447,8 @@ watch(rowHeight, async (height, old) => {
   if (!viewport.value) return
   viewport.value.scrollTop = anchor * height
   onScroll()
-  emit('viewport', Math.floor(anchor))
+  if (props.editing) reveal(props.editing)
+  else emit('viewport', Math.floor(anchor))
 })
 
 watch(
@@ -1386,10 +1476,7 @@ watch(
     fitEditor()
     const input = editor.value[0]
     if (document.activeElement?.matches('.fj-fb-input, .fj-fb-textarea')) return
-    input?.focus({ preventScroll: true })
-    if (input instanceof HTMLTextAreaElement) {
-      input.setSelectionRange(input.value.length, input.value.length)
-    }
+    focusEditor(input, address)
   },
 )
 
@@ -1427,7 +1514,12 @@ defineExpose({
   visibleRange,
   suspended,
   scrollLeft,
-  restoreScroll(x: number) { if (viewport.value) viewport.value.scrollLeft = x },
+  getOffset: () => scrollTop.value % rowHeight.value,
+  restoreScroll(x: number, offset: number) {
+    if (!viewport.value) return
+    viewport.value.scrollLeft = x
+    viewport.value.scrollTop += offset
+  },
   reveal,
   focusGrid,
   viewportWidth,
@@ -1578,6 +1670,12 @@ defineExpose({
 }
 .fj-sense {
   display: block;
+}
+.fj-sense-more {
+  float: right;
+  font-size: 11px;
+  font-weight: 600;
+  margin-left: 4px;
 }
 .fj-grid-number {
   position: sticky;
@@ -1769,9 +1867,12 @@ defineExpose({
   50% { opacity: 0.75; }
 }
 .fj-scroll-pill {
-  position: fixed;
-  right: 18px;
-  bottom: 42px;
+  position: sticky;
+  left: 12px;
+  bottom: 12px;
+  width: fit-content;
+  max-width: 90%;
+  margin-top: -30px;
   padding: 4px 10px;
   background: #0f172a;
   color: #ffffff;

@@ -20,6 +20,7 @@ export function useFaanjyutDrafts(options: {
   )
 
   const storageError = ref('')
+  const unsaved = new Set<string>()
   const prefix = () => 'faanjyut:drafts:' + options.getUserId() + ':'
 
   function storageFailed() {
@@ -27,8 +28,26 @@ export function useFaanjyutDrafts(options: {
     options.onStorageError(storageError.value)
   }
 
+  function flush(key: string) {
+    try {
+      const entry = drafts.value[key]
+      if (entry) localStorage.setItem(prefix() + key, JSON.stringify(entry))
+      else localStorage.removeItem(prefix() + key)
+      unsaved.delete(key)
+      if (!unsaved.size) storageError.value = ''
+    } catch {
+      unsaved.add(key)
+      storageFailed()
+    }
+  }
+
+  function retryStorage() {
+    if (unsaved.size) unsaved.forEach(flush)
+    else loadDrafts()
+  }
+
   function loadDrafts() {
-    if (!options.getUserId() || typeof localStorage === 'undefined') return
+    if (!options.getUserId() || typeof window === 'undefined' && typeof localStorage === 'undefined') return
     const loaded: Record<string, CellDraft> = {}
     try {
       const key = prefix()
@@ -47,7 +66,13 @@ export function useFaanjyutDrafts(options: {
         }
         localStorage.removeItem(key.slice(0, -1))
       }
+      for (const key of unsaved) {
+        const entry = drafts.value[key]
+        if (entry) loaded[key] = entry
+        else delete loaded[key]
+      }
       drafts.value = loaded
+      if (!unsaved.size) storageError.value = ''
     } catch {
       storageFailed()
     }
@@ -55,33 +80,26 @@ export function useFaanjyutDrafts(options: {
 
   function persistDraft(draft: CellDraft) {
     const { lexemeId, columnId, value, baseValue, baseVersion, baseState, restoreNull, updatedAt,
-      error, mutationId, sourceKey, representativeChar, definitionSnippet } = draft
+      error, cursor, conflict, mutationId, sourceKey, representativeChar, definitionSnippet } = draft
     const key = addressKey(draft)
     const entry = { lexemeId, columnId, value, baseValue, baseVersion, baseState, restoreNull, updatedAt,
-      error, mutationId, sourceKey, representativeChar, definitionSnippet }
+      error, cursor, conflict, mutationId, sourceKey, representativeChar, definitionSnippet }
     drafts.value[key] = entry
-    try {
-      localStorage.setItem(prefix() + key, JSON.stringify(entry))
-    } catch {
-      storageFailed()
-    }
+    flush(key)
   }
 
   function forgetDraft(address: CellAddress) {
     const key = addressKey(address)
     if (!drafts.value[key]) return
     delete drafts.value[key]
-    try {
-      localStorage.removeItem(prefix() + key)
-    } catch {
-      storageFailed()
-    }
+    flush(key)
   }
 
   function resetDrafts() {
     drafts.value = {}
+    unsaved.clear()
     storageError.value = ''
   }
 
-  return { drafts, draftList, storageError, loadDrafts, persistDraft, forgetDraft, resetDrafts }
+  return { drafts, draftList, storageError, retryStorage, loadDrafts, persistDraft, forgetDraft, resetDrafts }
 }

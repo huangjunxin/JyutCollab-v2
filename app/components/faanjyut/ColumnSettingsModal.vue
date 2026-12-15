@@ -3,13 +3,14 @@
     <template #content>
       <div class="dialog">
         <h2>列設定與代表色</h2>
+        <p v-if="column?.rawLabel" class="text-sm">原表名　{{ column.rawLabel }}</p>
         <div class="grid2">
           <label>
-            列標題
+            表頭顯示
             <input v-model.trim="label" class="field" maxlength="100" />
           </label>
           <label>
-            簡稱 / 副標題
+            簡稱
             <input v-model.trim="shortLabel" class="field" maxlength="100" />
           </label>
         </div>
@@ -36,7 +37,7 @@
         </div>
 
         <div class="preview-box">
-          <div class="preview-title">亮色／暗色代表色預覽</div>
+          <div class="preview-title">表頭對比度　亮色 {{ ratio(previewLightHeader) }} · 暗色 {{ ratio(previewDarkHeader) }}</div>
           <div class="preview-row">
             <div class="preview-col">
               <div class="preview-cell head" :style="previewLightHeader">{{ label || '表頭' }}</div>
@@ -99,6 +100,7 @@ const error = ref('')
 const saving = ref(false)
 
 const previewColumn = computed<WorkspaceColumn>(() => ({
+  ...props.column,
   id: props.column?.id || '',
   label: label.value,
   sourceRole: props.column?.sourceRole || 'domestic',

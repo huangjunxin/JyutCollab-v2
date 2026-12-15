@@ -67,9 +67,12 @@ type Part = { same: boolean; old: string; local: string; selected: boolean }
 const parts = ref<Part[]>([])
 const changes = computed(() => parts.value.filter(p => !p.same))
 
-watch(() => [props.draft, props.current], () => {
-  result.value = ''
-  chosen.value = false
+watch(() => [props.draft, props.current] as const, (_, previous) => {
+  const prior = previous?.[0]
+  if (prior?.lexemeId !== props.draft.lexemeId || prior.columnId !== props.draft.columnId) {
+    result.value = ''
+    chosen.value = false
+  }
   const list: Part[] = []
   for (const segment of diffStrings(props.current, props.draft.value)) {
     const same = segment.type === 'equal'

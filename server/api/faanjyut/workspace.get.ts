@@ -42,7 +42,7 @@ const Query = z.object({
     .default('matrixOrder'),
   sortDir: z.enum(['asc', 'desc']).default('asc'),
   trash: z.union([z.literal('true'), z.literal('false')]).optional(),
-  view: z.enum(['workspace', 'rows', 'status']).default('workspace'),
+  view: z.enum(['workspace', 'rows', 'status', 'columns']).default('workspace'),
 })
 
 function compileSafeRegex(pattern: string, isRegex: boolean): RegExp {
@@ -246,7 +246,7 @@ export default defineEventHandler(async (event) => {
   const includeWorkspace = query.view === 'workspace'
   const needsPreferences = includeWorkspace || (!!query.cellFilter && query.columns === undefined)
   const needsColumns =
-    includeWorkspace ||
+    includeWorkspace || query.view === 'columns' ||
     !!query.cellFilter ||
     parsedColumnFilters.length > 0 ||
     !!query.rowMark ||
@@ -265,6 +265,7 @@ export default defineEventHandler(async (event) => {
 
   const filledCounts = includeWorkspace ? await computeFilledCounts(docs) : undefined
   const columns = workspaceColumns(docs, user, filledCounts?.counts)
+  if (query.view === 'columns') return { success: true, data: { columns, writeEnabled } }
   const leading = ['CZ', 'K', 'A', 'I'].flatMap((letter) =>
     columns.filter((c) => c.sourceColumnLetter === letter).map((c) => c.id),
   )

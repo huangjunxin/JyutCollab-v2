@@ -105,6 +105,7 @@ export interface WriteWorkspaceCellArgs {
   /** 是否直接投影到 Lexeme.meta（theme.post.ts 由外層一次寫入時可設 false） */
   updateLexemeMeta?: boolean
   /** 是否發送 cell.changed SSE 事件 */
+  operationId?: string
   emitEvent?: boolean
 }
 
@@ -259,6 +260,7 @@ export async function writeWorkspaceCell(
   const nextVersion = current.version + 1
   await db.collection('faanjyut_cell_history').insertOne(
     {
+      ...(args.operationId ? { operationId: args.operationId } : {}),
       lexemeId: lexeme.id,
       columnId: column.id,
       userId: user.id,

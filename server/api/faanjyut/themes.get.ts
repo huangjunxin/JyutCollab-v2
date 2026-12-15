@@ -13,14 +13,14 @@ export default defineEventHandler((event) => {
     for (const mid of top.children) {
       options.push({
         value: mid.value,
-        label: mid.value,
+        label: [top.value, mid.value].join(' › '),
         level: 2,
         parentValue: top.value,
       })
       for (const leaf of mid.children)
         options.push({
           value: leaf,
-          label: leaf,
+          label: [top.value, mid.value, leaf].join(' › '),
           level: 3,
           parentValue: mid.value,
         })

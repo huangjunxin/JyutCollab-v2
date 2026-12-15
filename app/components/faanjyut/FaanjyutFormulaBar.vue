@@ -9,7 +9,7 @@
           title="跳至目前篩選及排序中的行號 (Ctrl+G)"
           @click="openJump"
         >
-          {{ rowIndex > 0 ? `#${rowIndex}` : '#—' }}
+          結果行 {{ rowIndex > 0 ? `#${rowIndex}` : '#—' }}
         </button>
         <input
           v-else
@@ -20,7 +20,7 @@
           :max="totalRows || 1"
           class="fj-fb-jump-input"
           aria-label="輸入目前結果的行號"
-          @keydown.enter.prevent="submitJump"
+          @keydown.enter.prevent="!$event.isComposing && submitJump()"
           @keydown.esc.prevent="jumping = false"
           @blur="jumping = false"
         />
@@ -52,6 +52,9 @@
       <div class="fj-fb-input-wrap">
         <textarea
           ref="editorEl"
+          @select="rememberSelection($event, editing)"
+          @keyup="rememberSelection($event, editing)"
+          @pointerup="rememberSelection($event, editing)"
           :value="currentText"
           :class="expanded ? 'fj-fb-textarea' : 'fj-fb-input'"
           :readonly="!canEditSelected"
@@ -66,6 +69,9 @@
       </div>
 
       <div class="fj-fb-actions">
+        <button v-if="isTheme && selected && !blockedReason" class="fj-fb-btn" @click="emit('begin', selected)">編輯詞場</button>
+        <span v-if="blockedReason" class="fj-count">{{ blockedReason }}</span>
+        <button v-if="blockedReason && writeEnabled" type="button" class="fj-fb-btn" @click="emit('nextEditable')">下一可寫格</button>
         <span
           v-if="isDefinition && senseInfo.warnings.length"
           class="fj-fb-warn"
@@ -142,15 +148,18 @@
     >
       <span class="fj-fb-sym-label">符號</span>
       <button
-        v-for="sym in symbolButtons"
-        :key="sym.label"
+        v-for="(sym, i) in symbolButtons"
+        :key="i"
         type="button"
         class="fj-fb-sym-btn"
-        @mousedown.prevent @click="insertSymbol(sym.insert, sym.cursorOffset)"
+        :title="sym.hint || sym.label" @mousedown.prevent @click="insertSymbol(sym.label)"
       >
         {{ sym.label }}
       </button>
-      <span v-if="isDefinition" class="fj-fb-ref-hint">
+      <span v-if="!isDefinition" class="fj-fb-ref-hint">{{ referenceText(selectedRow?.definitionRaw || '', currentText) }}</span>
+      <span v-else class="fj-fb-ref-hint">
+        <span v-if="senseInfo.quotedSeparators">引文內 {{ senseInfo.quotedSeparators }} 個分隔符保留為原文 · </span>
+        <span v-for="(sense, i) in senseInfo.senses" :key="i">{{ sense.index }}. {{ sense.text }}　</span>
         {{ fullRow ? '全行' : '可見列' }}圈號引用（{{ references.length }}）
         <button v-for="item in references" :key="item.id" class="underline mx-1" type="button"
           :title="item.raw" @mousedown.prevent @click="jumpReference(item.id)">
@@ -163,6 +172,7 @@
 </template>
 
 <script setup lang="ts">
+import { rememberSelection, focusEditor, insertAtSelection, senseSymbols, referenceText } from '~/utils/faanjyutInput'
 import type {
   CellAddress,
   EditSession,
@@ -185,6 +195,7 @@ const props = defineProps<{
   value: string
   editing: EditSession | null
   writeEnabled: boolean
+  blockedReason: string
   columns: WorkspaceColumn[]
   visibleColumns: WorkspaceColumn[]
   commentCount?: number
@@ -195,6 +206,7 @@ const emit = defineEmits<{
   begin: [address: CellAddress]
   input: [value: string]
   finish: [cancel?: boolean]
+  nextEditable: []
   jumpRow: [row: number]
   reference: [address: CellAddress]
   editTab: [event: KeyboardEvent]
@@ -229,7 +241,7 @@ const isDefinition = computed(
 )
 
 const canEditSelected = computed(
-  () => !!props.selected && props.writeEnabled && !!props.selectedColumn?.canEdit,
+  () => !!props.selected && props.writeEnabled && !props.blockedReason && !!props.selectedColumn?.canEdit && !isTheme.value,
 )
 
 const currentText = computed(() =>
@@ -245,7 +257,7 @@ const columnSwatch = computed(() =>
 const senseInfo = computed(() =>
   isDefinition.value
     ? parseFaanjyutSenses(currentText.value)
-    : { senses: [], warnings: [] },
+    : { senses: [], warnings: [], quotedSeparators: 0 },
 )
 
 const fullRow = shallowRef<WorkspaceRow>()
@@ -285,34 +297,7 @@ function jumpReference(columnId: string) {
   if (props.selected) emit('reference', { lexemeId: props.selected.lexemeId, columnId })
 }
 
-const symbolButtons = computed(() => {
-  if (isDefinition.value) {
-    return [
-      { label: '{1}', insert: '{1}', cursorOffset: 0 },
-      { label: '$', insert: '$', cursorOffset: 0 },
-      { label: '～', insert: '～', cursorOffset: 0 },
-      { label: '｜', insert: '｜', cursorOffset: 0 },
-      { label: '『』', insert: '『』', cursorOffset: -1 },
-      { label: '〔〕', insert: '〔〕', cursorOffset: -1 },
-      { label: '[]', insert: '[]', cursorOffset: -1 },
-      { label: '（）', insert: '（）', cursorOffset: -1 },
-      { label: '⟨꞉⟩', insert: '⟨꞉⟩', cursorOffset: -1 },
-      { label: '«»', insert: '«»', cursorOffset: -1 },
-      { label: '〖〗', insert: '〖〗', cursorOffset: -1 },
-    ]
-  }
-  return [
-    { label: '①', insert: '①', cursorOffset: 0 },
-    { label: '②', insert: '②', cursorOffset: 0 },
-    { label: '③', insert: '③', cursorOffset: 0 },
-    { label: '④', insert: '④', cursorOffset: 0 },
-    { label: '⑤', insert: '⑤', cursorOffset: 0 },
-    { label: '*', insert: '*', cursorOffset: 0 },
-    { label: "'", insert: "'", cursorOffset: 0 },
-    { label: '/', insert: '/', cursorOffset: 0 },
-    { label: ';', insert: ';', cursorOffset: 0 },
-  ]
-})
+const symbolButtons = computed(() => senseSymbols(isDefinition.value ? currentText.value : props.selectedRow?.definitionRaw || '', isDefinition.value))
 
 function openJump() {
   jumpText.value = props.rowIndex > 0 ? String(props.rowIndex) : ''
@@ -325,11 +310,13 @@ function openJump() {
 
 function submitJump() {
   const n = Number(jumpText.value)
-  jumping.value = false
+  jumping.value = !Number.isInteger(n) || n < 1 || n > props.totalRows
+  if (jumping.value) jumpInput.value?.select()
   emit('jumpRow', n)
 }
 
 function handleFocus() {
+  if (isEditingHere.value && props.editing?.cursor) focusEditor(editorEl.value, props.editing)
   if (props.selected && canEditSelected.value && !isEditingHere.value) {
     emit('begin', props.selected)
   }
@@ -353,7 +340,7 @@ function handleKeydown(e: KeyboardEvent) {
   if (e.key === 'Enter' && (e.altKey || e.shiftKey)) {
     e.preventDefault()
     expanded.value = true
-    insertSymbol('\n', 0)
+    insertSymbol('\n')
     return
   }
   if (e.key === 'Enter') {
@@ -368,28 +355,16 @@ function handleKeydown(e: KeyboardEvent) {
 }
 
 function handleBlur(e: FocusEvent) {
+  rememberSelection(e, props.editing)
   const next = e.relatedTarget as HTMLElement | null
   if (next?.closest('.fj-fb-sym-btn, .fj-grid-editor')) return
   if (isEditingHere.value) emit('finish', false)
 }
 
-function insertSymbol(text: string, cursorOffset: number) {
+function insertSymbol(text: string) {
   if (!props.selected || !canEditSelected.value) return
   if (!isEditingHere.value) emit('begin', props.selected)
-  const active = document.activeElement
-  const el = active instanceof HTMLTextAreaElement && active.matches('.fj-grid-editor') ? active : editorEl.value
-  const base = currentText.value
-  const start = el?.selectionStart ?? base.length
-  const end = el?.selectionEnd ?? base.length
-  const nextVal = base.slice(0, start) + text + base.slice(end)
-  emit('input', nextVal)
-  void nextTick(() => {
-    const target = el
-    if (!target) return
-    target.focus()
-    const pos = start + text.length + cursorOffset
-    target.setSelectionRange(pos, pos)
-  })
+  insertAtSelection(props.editing, editorEl.value, text)
 }
 
 watch(

@@ -18,6 +18,7 @@ export function workspaceQuery(params: Record<string, unknown> = {}) {
     q: value('q').trim(),
     scope: choice('scope', ['all', 'headword', 'definition', 'phonetic', 'key']),
     regex: value('regex') === 'true',
+    columns: value('cellFilter') ? value('columns') : '',
     cellFilter: choice('cellFilter', ['', 'null', 'normal', 'absent', 'cleared']),
     match: choice('match', ['any', 'all']),
     columnFilters,

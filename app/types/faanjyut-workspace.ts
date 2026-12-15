@@ -141,6 +141,8 @@ export interface CellDraft extends CellAddress {
   baseState?: string
   restoreNull?: boolean
   error?: string
+  cursor?: [number, number]
+  conflict?: boolean
   mutationId?: string
   sourceKey?: string
   representativeChar?: string
@@ -162,6 +164,7 @@ export type CellWrite = CellAddress & {
 }
 
 export type SavedCell = CellAddress & {
+  previousVersion?: number
   previousValue: string
   previousState: string
   state: string

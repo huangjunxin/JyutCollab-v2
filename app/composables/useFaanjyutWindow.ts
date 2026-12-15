@@ -15,6 +15,7 @@ export function useFaanjyutWindow(options: {
   matrixColumns: Ref<string[]>; drafts: Ref<Record<string, CellDraft>>; pending: Ref<Record<string, boolean>>; selected: Ref<CellAddress | null>
   currentCells: Map<string, Map<string, WorkspaceCell>>; getRevision: () => number; getLeaseRevision: () => number
   applyLeaseSnapshot: (ids: string[], columns: string[], leases: CellLease[], revision: number) => void
+  updateMetadata: (row: WorkspaceRow, columnId: string, cell: WorkspaceCell) => void
   patchCell: (address: CellAddress, value: string) => void; syncSelectionSnapshots: (address: CellAddress | null) => void
 }) {
   const { orderedIds, rows, windowStart, loading, loadingWindow, error, matrixColumns, drafts, pending, selected, currentCells, getRevision, getLeaseRevision, applyLeaseSnapshot, patchCell, syncSelectionSnapshots } = options
@@ -144,6 +145,7 @@ export function useFaanjyutWindow(options: {
               const cell = cached.get(columnId)
               if (cell && (cell.version ?? 0) > (row.cells[columnId]?.version ?? 0)) {
                 row.cells[columnId] = { ...row.cells[columnId], ...cell }
+                options.updateMetadata(row, columnId, cell)
               }
             }
           }

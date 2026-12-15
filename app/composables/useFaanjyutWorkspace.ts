@@ -38,7 +38,11 @@ export function useFaanjyutWorkspace(viewport?: {
   const loading = ref(false)
   const loadingWindow = ref(false)
   const error = ref('')
+  const preferenceError = ref('')
+  const staleRows = ref(new Set<string>())
+  const queryFailed = ref(false)
   const writeEnabled = ref(false)
+  const canWrite = computed(() => writeEnabled.value && !queryFailed.value && !loading.value && !loadingWindow.value)
   const orderChanged = ref(false)
   const selected = ref<CellAddress | null>(null)
   const selectionRange = ref<CellRange | null>(null)
@@ -48,7 +52,7 @@ export function useFaanjyutWorkspace(viewport?: {
   const acquiring = ref<string | null>(null)
   const pending = ref<Record<string, boolean>>({})
   const conflicts = ref<EditSession | null>(null)
-  const warnings = ref<{ draft: EditSession; messages: string[] } | null>(null)
+  const warnings = ref<{ draft: EditSession; messages: string[]; issues?: (CellAddress & { message: string })[] } | null>(null)
   const preferences = ref<WorkspacePreferences>({
     matrixColumns: [],
     widths: {},
@@ -59,7 +63,9 @@ export function useFaanjyutWorkspace(viewport?: {
     showGroupHeaders: true,
   })
   const query = reactive(workspaceQuery())
-  let appliedQuery = workspaceQuery()
+  const lastQuery = shallowRef(workspaceQuery())
+  const filterColumns = computed(() => query.columns ? query.columns.split(',') : preferences.value.matrixColumns)
+
   const resultsStale = ref(false)
   const coverageTotal = ref(0)
   const matchColumns = shallowRef<Record<string, string[]>>({})
@@ -100,14 +106,14 @@ export function useFaanjyutWorkspace(viewport?: {
   const draftStore = useFaanjyutDrafts({
     getUserId: () => user.value?.id,
     onStorageError: (message) => {
-      error.value = message
+      toast.add({ title: message, color: 'warning', id: 'fj-storage' })
     },
   })
-  const { drafts, draftList, storageError, persistDraft, forgetDraft, loadDrafts, resetDrafts } = draftStore
+  const { drafts, draftList, storageError, retryStorage, persistDraft, forgetDraft, loadDrafts, resetDrafts } = draftStore
 
   function enrichDraftContext(draft: CellDraft): CellDraft {
     const row =
-      rows.value.find((item) => item.id === draft.lexemeId) ??
+      rowIndex.value.get(draft.lexemeId) ??
       rowCache.get(draft.lexemeId)
     const sourceKey = draft.sourceKey || row?.sourceKey || (selectedRowMeta.value?.id === draft.lexemeId ? selectedRowMeta.value.sourceKey : undefined)
     const representativeChar =
@@ -135,11 +141,35 @@ export function useFaanjyutWorkspace(viewport?: {
     persistDraft(enrichDraftContext(draft))
   }
 
+  async function syncColumns() {
+    const generation = queryGeneration
+    try {
+      const { data } = await $fetch<Envelope<{ columns: WorkspaceColumn[]; writeEnabled: boolean }>>('/api/faanjyut/workspace', { query: { view: 'columns' } })
+      if (generation !== queryGeneration) return
+      const counts = columnIndex.value
+      columns.value = data.columns.map(column => ({ ...column, filledCount: counts.get(column.id)?.filledCount }))
+      writeEnabled.value = data.writeEnabled
+      await parkInvalidEditor()
+      const ids = preferences.value.matrixColumns.filter(id => columnIndex.value.has(id))
+      if (ids.length !== preferences.value.matrixColumns.length) await changeColumns(ids)
+    } catch (cause) {
+      error.value = extractFaanJyutError(cause)
+    }
+  }
+
+  async function parkInvalidEditor() {
+    const edit = editing.value
+    if (edit && (!writeEnabled.value || !columnIndex.value.get(edit.columnId)?.canEdit || !orderedIds.value.includes(edit.lexemeId))) {
+      await parkDraft()
+      toast.add({ title: '此格已移除或轉為唯讀，修改已保留在草稿箱', color: 'warning' })
+    }
+  }
+
   async function syncWorkspace() {
     if (!preferencesLoaded || loading.value) return
     const anchor = viewport?.currentAnchor() ?? selected.value?.lexemeId ?? rows.value[0]?.id
     await refresh(anchor, true, true)
-    if (!error.value && !loading.value) await viewport?.scrollToAnchor(anchor)
+    if (!error.value && !loading.value) await viewport?.scrollToAnchor(anchor && orderedIds.value.includes(anchor) ? anchor : rows.value[0]?.id)
   }
 
   const collaboration = useFaanjyutCollaboration({
@@ -168,7 +198,7 @@ export function useFaanjyutWorkspace(viewport?: {
       ++rowRevision
       orderChanged.value = true
     },
-    onColumnsChanged: syncWorkspace,
+    onColumnsChanged: syncColumns,
     onCommentChanged: (lexemeId, columnId) => {
       void syncRowCommentCount(lexemeId, columnId)
     },
@@ -213,10 +243,24 @@ export function useFaanjyutWorkspace(viewport?: {
     selectedCellSnapshot.value = getCell(address)
   }
 
+  function updateMetadata(row: WorkspaceRow, columnId: string, cell: WorkspaceCell) {
+    const letter = columnIndex.value.get(columnId)?.sourceColumnLetter
+    const raw = cell.state === 'normal' ? cell.raw ?? '' : ''
+    if (letter === 'CZ') row.definitionRaw = raw
+    if (letter === 'K') row.representativeChar = { raw, display: raw }
+    if (letter === 'A') row.compositePronunciation = { raw, display: raw }
+    const level = { DI: 'level1', DJ: 'level2', DK: 'level3' }[letter ?? '']
+    if (level) row.theme = { ...row.theme, [level]: raw }
+  }
+
   function patchCells(changes: Array<CellAddress & { value: string; version?: number; state?: string }>) {
-    if (changes.some(c => c.version !== undefined && c.version !== (getCell(c)?.version ?? 0)) &&
-        (query.q || query.cellFilter || query.columnFilters.length || query.theme || query.rowMark || query.sortBy !== 'matrixOrder')) {
-      resultsStale.value = true
+    if (query.q || query.cellFilter || query.columnFilters.length || query.theme || query.rowMark || query.sortBy !== 'matrixOrder') {
+      for (const change of changes) {
+        if (change.version !== undefined && change.version !== (getCell(change)?.version ?? 0)) {
+          staleRows.value.add(change.lexemeId)
+          resultsStale.value = true
+        }
+      }
     }
     const changed = new Map<string, WorkspaceRow>()
     for (const change of changes) {
@@ -232,13 +276,7 @@ export function useFaanjyutWorkspace(viewport?: {
       if (!old) continue
       const row = changed.get(lexemeId) ?? { ...old, cells: { ...old.cells } }
       row.cells[columnId] = { ...row.cells[columnId], ...delta }
-      const letter = columnIndex.value.get(columnId)?.sourceColumnLetter
-      const raw = state === 'normal' ? value : ''
-      if (letter === 'CZ') row.definitionRaw = raw
-      if (letter === 'K') row.representativeChar = { raw, display: raw }
-      if (letter === 'A') row.compositePronunciation = { raw, display: raw }
-      const level = { DI: 'level1', DJ: 'level2', DK: 'level3' }[letter ?? '']
-      if (level) row.theme = { ...row.theme, [level]: raw }
+      updateMetadata(row, columnId, delta)
       changed.set(lexemeId, row)
     }
     if (!changed.size) return
@@ -252,21 +290,20 @@ export function useFaanjyutWorkspace(viewport?: {
   }
 
   function applyConfirmedChanges(changes: WorkspaceCellChange[]) {
-    for (const change of changes) {
-      if (change.version > (getCell(change)?.version ?? -1)) {
-        patchCell(change, change.value, change.version, change.state ?? (change.value === '' ? 'cleared' : undefined))
-      }
-    }
+    patchCells(changes.filter(change => change.version > (getCell(change)?.version ?? -1)))
   }
 
   const { rowCache, cacheRow, waitWindow, resetWindow, cancelWindowRequest, currentWindowTarget, loadWindow, loadViewport } = useFaanjyutWindow({
     orderedIds, rows, windowStart, loading, loadingWindow, error, matrixColumns, drafts, pending, selected, currentCells,
     getRevision: () => rowRevision, getLeaseRevision: () => collaboration.getLeaseRevision(),
-    applyLeaseSnapshot, patchCell, syncSelectionSnapshots,
+    applyLeaseSnapshot, patchCell, syncSelectionSnapshots, updateMetadata,
   })
 
   async function syncRowCommentCount(lexemeId: string, columnId?: string) {
-    if (query.hasComments) resultsStale.value = true
+    if (query.hasComments) {
+      staleRows.value.add(lexemeId)
+      resultsStale.value = true
+    }
     if (columnId && !matrixColumns.value.includes(columnId)) return
     const generation = queryGeneration
     await waitWindow()
@@ -327,26 +364,35 @@ export function useFaanjyutWorkspace(viewport?: {
         query: {
           ...queryParams(query),
           columns:
-            query.cellFilter && preferencesLoaded
-              ? matrixColumns.value.join(',')
+            query.cellFilter && (preferencesLoaded || query.columns)
+            ? filterColumns.value.join(',')
               : undefined,
           view: preferencesLoaded && !includeColumns ? 'rows' : undefined,
         },
       })
       if (generation !== queryGeneration) return
-      appliedQuery = workspaceQuery(queryParams(query))
+
+      lastQuery.value = workspaceQuery(queryParams(query))
+      staleRows.value.clear()
+      queryFailed.value = false
       resultsStale.value = false
       matchColumns.value = res.data.matchColumns ?? {}
       coverageTotal.value = res.data.coverageTotal ?? coverageTotal.value
       if (res.data.columns) columns.value = res.data.columns
       selectionRange.value = null
+      const oldPosition = anchorId ? orderedIds.value.indexOf(anchorId) : 0
       orderedIds.value = res.data.orderedIds
+      writeEnabled.value = res.data.writeEnabled
+      if (background) await parkInvalidEditor()
+      if (anchorId && !orderedIds.value.includes(anchorId)) {
+        anchorId = orderedIds.value[Math.max(0, Math.min(oldPosition, orderedIds.value.length - 1))]
+        if (anchorId) toast.add({ title: '原行已離開結果，已定位至鄰近行' })
+      }
       if (selected.value && !editing.value && !orderedIds.value.includes(selected.value.lexemeId)) {
         selected.value = null
         syncSelectionSnapshots(null)
         publishSelection()
       }
-      writeEnabled.value = res.data.writeEnabled
       if (!preferencesLoaded && res.data.preferences) {
         preferences.value = {
           ...preferences.value,
@@ -370,7 +416,8 @@ export function useFaanjyutWorkspace(viewport?: {
       )
     } catch (cause) {
       if (generation !== queryGeneration) return
-      Object.assign(query, workspaceQuery(queryParams(appliedQuery)))
+      queryFailed.value = true
+
       error.value = extractFaanJyutError(cause)
       if (preferencesLoaded) error.value += ' · 保留上次結果'
       resultsStale.value = true
@@ -387,7 +434,9 @@ export function useFaanjyutWorkspace(viewport?: {
         method: 'PUT',
         body: preferences.value,
       })
+      preferenceError.value = ''
     } catch (cause) {
+      preferenceError.value = extractFaanJyutError(cause)
       toast.add({
         title: '偏好設定未儲存',
         description: extractFaanJyutError(cause),
@@ -434,11 +483,11 @@ export function useFaanjyutWorkspace(viewport?: {
     await finish()
     if (generation !== queryGeneration) return
     selectionRange.value = null
-    const previousIds = matrixColumns.value
+    const previousIds = preferences.value.matrixColumns
     preferences.value.matrixColumns = ids
     temporaryColumns.value = temporaryColumns.value.filter(id => !ids.includes(id))
-    const filterChanged = query.cellFilter && (previousIds.length !== matrixColumns.value.length ||
-      matrixColumns.value.some(id => !previousIds.includes(id)))
+    const filterChanged = query.cellFilter && (!!query.columns || previousIds.length !== ids.length ||
+      ids.some(id => !previousIds.includes(id)))
     preferences.value.frozenColumnIds = (
       frozenIds ?? preferences.value.frozenColumnIds
     ).filter((id) => ids.includes(id))
@@ -447,7 +496,10 @@ export function useFaanjyutWorkspace(viewport?: {
       syncSelectionSnapshots(selected.value)
     }
     queuePreferences()
-    if (filterChanged) await refresh(selected.value?.lexemeId ?? rows.value[0]?.id)
+    if (filterChanged) {
+      query.columns = ''
+      await refresh(selected.value?.lexemeId ?? rows.value[0]?.id)
+    }
     else await loadWindow(target)
   }
 
@@ -492,7 +544,7 @@ export function useFaanjyutWorkspace(viewport?: {
       patchCell(session, data.value, data.version, state)
       if (changed && dirty && (data.value !== session.value || session.restoreNull !== undefined)) {
         conflicts.value = { ...session }
-        persistEnrichedDraft({ ...session, error: '此格已有後續修改，請比較兩個版本。' })
+        persistEnrichedDraft({ ...session, conflict: true, error: '此格已有後續修改，請比較兩個版本。' })
         if (editing.value === session) editing.value = null
         await release(session)
         return false
@@ -507,6 +559,11 @@ export function useFaanjyutWorkspace(viewport?: {
       const owner = cause?.data?.data?.owner
       if (owner?.sessionId && owner?.expiresAt) updateLease({ lexemeId, columnId, ...owner }, 'acquire')
       const message = owner?.name ? owner.name + ' 正在編輯此格' : extractFaanJyutError(cause)
+      if (editing.value === session && !owner && (!navigator.onLine || !cause?.response && !cause?.statusCode && !cause?.status)) {
+        session.ready = undefined
+        toast.add({ title: '離線編輯，文字會儲存在本機', color: 'warning' })
+        return false
+      }
       if (editing.value === session) editing.value = null
       if (needsSave(session)) persistEnrichedDraft({ ...session, error: message })
       toast.add({ title: message, color: 'warning' })
@@ -525,7 +582,7 @@ export function useFaanjyutWorkspace(viewport?: {
     const key = addressKey(address)
     const peer = locks.value[key]
     const col = columnIndex.value.get(address.columnId)
-    if (!writeEnabled.value || !col?.canEdit || (peer && peer.sessionId !== sessionId.value)) {
+    if (!canWrite.value || !col?.canEdit || (peer && peer.sessionId !== sessionId.value)) {
       toast.add({ title: peer ? (peer.name || '協作者') + ' 正在編輯此格' : '此格只讀', color: 'warning' })
       return
     }
@@ -547,6 +604,7 @@ export function useFaanjyutWorkspace(viewport?: {
     if (generation !== editGeneration || warnings.value || pending.value[key]) return
     const { lexemeId, columnId } = address
     selected.value = { lexemeId, columnId }
+    selectionRange.value = null
     syncSelectionSnapshots(selected.value)
     publishSelection()
     const current = getCell(address)
@@ -554,9 +612,13 @@ export function useFaanjyutWorkspace(viewport?: {
     const baseValue = expected?.value ?? previous?.baseValue ?? cellValue(current)
     const baseVersion = expected?.version ?? previous?.baseVersion ?? current?.version ?? 0
     const value = replacement ?? previous?.value ?? baseValue
+    if (previous && !restore && !expected) {
+      toast.add({ title: replacement === undefined ? '繼續本機草稿' : '輸入將取代草稿，按 Esc 還原原稿', color: 'info' })
+    }
     editing.value = {
       lexemeId, columnId, token: '', expiresAt: '', baseValue, baseVersion, value,
       baseState: current?.state ?? previous?.baseState ?? 'null',
+      cursor: replacement === undefined ? previous?.cursor : undefined,
       originalDraft: previous, updatedAt: Date.now(), restoreNull: expected ? expected.restoreNull : replacement === undefined ? previous?.restoreNull : undefined,
       mutationId: restore && !expected ? previous?.mutationId : undefined,
     }
@@ -633,7 +695,7 @@ export function useFaanjyutWorkspace(viewport?: {
         savedDraft && savedDraft.mutationId !== mutationId ? savedDraft : draft
       if (details?.warnings?.length) {
         persistEnrichedDraft({ ...retained, error: '請檢查義項引用。' })
-        warnings.value = { draft, messages: details.warnings }
+        warnings.value = { draft, messages: details.warnings, issues: details.issues }
       } else {
         persistEnrichedDraft({ ...retained, error: extractFaanJyutError(cause) })
         if (
@@ -644,6 +706,7 @@ export function useFaanjyutWorkspace(viewport?: {
         ) {
           try {
             await loadCurrent(session)
+            persistEnrichedDraft({ ...retained, conflict: true, error: '請比較新版本與草稿。' })
             conflicts.value = retained as EditSession
           } catch {
             error.value = '未能載入目前值，草稿已保留。'
@@ -711,23 +774,28 @@ export function useFaanjyutWorkspace(viewport?: {
     }
   }
 
-  async function confirmWarnings(accept: boolean) {
+  async function confirmWarnings(accept: boolean, resume = true) {
     const dialog = warnings.value
     if (!dialog) return
     warnings.value = null
     if (accept) return saveSession(dialog.draft, dialog.messages)
     await release(dialog.draft)
     applyRemote(dialog.draft)
-    await begin(dialog.draft, undefined, true)
+    if (resume) await begin(dialog.draft, undefined, true)
   }
 
   const batch = useFaanjyutBatch({
-    rows, orderedIds, columnIndex, drafts, pending, sessionId, writeEnabled, error,
+    rows, orderedIds, columnIndex, drafts, pending, sessionId, writeEnabled: canWrite, error, locks,
     finish, awaitPendingSaves, applyRemote, patchCells,
   })
 
   async function retryDraft(draft: CellDraft) {
     if (!navigator.onLine || pending.value[addressKey(draft)] || editing.value) return false
+    const lock = locks.value[addressKey(draft)]
+    if (lock && lock.sessionId !== sessionId.value) {
+      persistEnrichedDraft({ ...draft, error: (lock.name || '協作者') + ' 正在編輯此格' })
+      return false
+    }
     await begin(draft, undefined, true)
     return sameCell(editing.value, draft) && await finish()
   }
@@ -787,12 +855,14 @@ export function useFaanjyutWorkspace(viewport?: {
     if (Math.min(r1, r2, c1, c2) < 0) return stats
     const selectedCols = cols.slice(Math.min(c1, c2), Math.max(c1, c2) + 1)
     stats.total = (Math.abs(r2 - r1) + 1) * selectedCols.length
-    for (let r = Math.min(r1, r2); r <= Math.max(r1, r2); r++) {
-      const row = rowIndex.value.get(ids[r]!)
-      if (!row) {
-        stats.missing += selectedCols.length
-        continue
-      }
+    stats.missing = stats.total
+    const top = Math.min(r1, r2)
+    const bottom = Math.max(r1, r2)
+    for (let i = 0; i < rows.value.length; i++) {
+      const position = windowStart.value + i
+      if (position < top || position > bottom) continue
+      const row = rows.value[i]!
+      stats.missing -= selectedCols.length
       for (const col of selectedCols) {
         const cell = row.cells[col.id]
         if (cell?.state === 'absent') stats.absent++
@@ -809,7 +879,7 @@ export function useFaanjyutWorkspace(viewport?: {
     acquiring.value = null
     if (!sameCell(editing.value, address)) void finish()
     const prev = selected.value
-    selected.value = address
+    selected.value = { lexemeId: address.lexemeId, columnId: address.columnId }
     if (extendRange && prev) {
       selectionRange.value = {
         anchor: selectionRange.value?.anchor ?? prev,
@@ -837,8 +907,9 @@ export function useFaanjyutWorkspace(viewport?: {
   const hits = computed<CellAddress[]>(() => {
     const first = matrixColumns.value[0]
     if (!query.q || !first) return []
-    const rank = new Map(matrixColumns.value.map((id, index) => [id, index]))
+    const rank = new Map(preferences.value.matrixColumns.map((id, index) => [id, index]))
     return orderedIds.value.flatMap(lexemeId => {
+      if (staleRows.value.has(lexemeId)) return []
       const ids = matchColumns.value[lexemeId] ?? [first]
       return [...ids].sort((a, b) => (rank.get(a) ?? Infinity) - (rank.get(b) ?? Infinity))
         .map(columnId => ({ lexemeId, columnId }))
@@ -846,13 +917,21 @@ export function useFaanjyutWorkspace(viewport?: {
   })
 
   function isCellSearchHit(row: WorkspaceRow, column: WorkspaceColumn) {
-    return !!query.q && !!matchColumns.value[row.id]?.includes(column.id)
+    return !!query.q && !staleRows.value.has(row.id) && !!matchColumns.value[row.id]?.includes(column.id)
   }
 
   function findNextHit(direction: 1 | -1) {
     const list = hits.value
     if (!list.length) return null
     const index = list.findIndex(hit => sameCell(hit, selected.value))
+    if (index < 0 && selected.value) {
+      const row = orderedIds.value.indexOf(selected.value.lexemeId)
+      if (row >= 0) {
+        const ranks = new Map(orderedIds.value.map((id, i) => [id, i]))
+        const ordered = direction === 1 ? list : [...list].reverse()
+        return ordered.find(cell => (ranks.get(cell.lexemeId)! - row) * direction > 0) ?? ordered[0]!
+      }
+    }
     const start = index < 0 && direction < 0 ? 0 : index
     return list[(start + direction + list.length) % list.length]!
   }
@@ -917,13 +996,17 @@ export function useFaanjyutWorkspace(viewport?: {
       density: 'compact',
       showGroupHeaders: true,
     }
+    lastQuery.value = workspaceQuery()
     preferencesLoaded = false
-    appliedQuery = workspaceQuery()
+
     Object.assign(query, workspaceQuery())
     temporaryColumns.value = []
     matchColumns.value = {}
     resultsStale.value = false
     coverageTotal.value = 0
+    staleRows.value.clear()
+    preferenceError.value = ''
+    queryFailed.value = false
     batch.reset()
     saving.clear()
     currentCells.clear()
@@ -946,7 +1029,7 @@ export function useFaanjyutWorkspace(viewport?: {
     error,
     connected,
     orderChanged,
-    writeEnabled,
+    writeEnabled, canWrite,
     selected,
     selectionRange,
     selectionStats,
@@ -970,7 +1053,7 @@ export function useFaanjyutWorkspace(viewport?: {
     reconnect: collaboration.reconnect,
     query,
     sessionId,
-    storageError,
+    filterColumns, lastQuery, storageError, retryStorage, preferenceError, queryFailed, staleRows, hits,
     ...batch,
     sameCell,
     addressKey,

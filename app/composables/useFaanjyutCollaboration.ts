@@ -28,7 +28,7 @@ export function useFaanjyutCollaboration(options: {
   const people = shallowRef<WorkspacePresence[]>([])
   const locks = ref<Record<string, CellLease>>({})
   const sessionId = ref('')
-  const commentEvent = ref<{ seq: number; lexemeId: string; columnId?: string } | null>(null)
+  const commentEvent = ref<{ seq: number; lexemeId: string; columnId?: string; commentId?: string } | null>(null)
 
   const onlineCount = computed(
     () => new Set(people.value.map((p) => p.userId)).size,
@@ -196,9 +196,8 @@ export function useFaanjyutCollaboration(options: {
   async function tick() {
     if (!active || ticking) return
     if (isStreamClosed()) {
-      stopHeartbeat()
       connected.value = false
-      return
+      if (!document.hidden) openEventStream(generation)
     }
     ticking = true
     try {
@@ -233,7 +232,7 @@ export function useFaanjyutCollaboration(options: {
     events.onerror = () => {
       if (active && currentGen === generation) {
         connected.value = false
-        if (isStreamClosed()) stopHeartbeat()
+        initial = false
       }
     }
     events.onmessage = (event) => {
@@ -310,11 +309,13 @@ export function useFaanjyutCollaboration(options: {
         payload &&
         typeof payload.lexemeId === 'string'
       ) {
+        if (payload.sessionId === sessionId.value) return
         const colId = typeof payload.columnId === 'string' ? payload.columnId : undefined
         commentEvent.value = {
           seq: (commentEvent.value?.seq ?? 0) + 1,
           lexemeId: payload.lexemeId,
           columnId: colId,
+          commentId: payload.commentId,
         }
         if (payload.countChanged !== false) options.onCommentChanged(payload.lexemeId, colId)
       } else if (

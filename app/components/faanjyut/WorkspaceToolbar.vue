@@ -13,7 +13,7 @@
       </button>
 
       <button
-        v-for="preset in presets"
+        v-for="preset in quickPresets"
         :key="preset.id"
         type="button"
         class="preset"
@@ -23,6 +23,19 @@
         {{ preset.name }}<span v-if="preset.id === currentPresetId && dirty"> *</span>
       </button>
 
+      <UPopover v-if="presets.length > quickPresets.length">
+        <button type="button" class="tool">全部視圖（{{ presets.length }}）</button>
+        <template #content="{ close }">
+          <div class="popover">
+            <input v-model="presetSearch" class="field" type="search" placeholder="搜尋視圖" aria-label="搜尋視圖" />
+            <div class="max-h-64 overflow-auto flex flex-col">
+              <button v-for="preset in filteredPresets" :key="preset.id" type="button" class="tool text-left"
+                @click="emit('loadPreset', preset.id); close()">{{ preset.name }}</button>
+              <p v-if="!filteredPresets.length">沒有符合的視圖</p>
+            </div>
+          </div>
+        </template>
+      </UPopover>
       <UPopover
         :open="nameOpen && nameAction === 'create'"
         @update:open="$event ? openName('create') : (nameOpen = false)"
@@ -168,7 +181,7 @@
                 :class="{ active: editableOnly }"
                 @click="editableOnly = !editableOnly"
               >
-                我可編輯
+                我可編輯（{{ editableCount }}）
               </button>
             </div>
           </div>
@@ -221,8 +234,8 @@
 
             <div class="selected-pane">
               <div class="selected-head">
-                <span>已選列順序（拖曳排序）</span>
-                <span class="group-count">{{ draft.length }}</span>
+                <span>已選列順序（拖曳或方向鍵）</span>
+                <span class="group-count">{{ draft.length }}/250 · 凍結 {{ draftFrozen.length }}/50</span>
               </div>
               <div class="selected-list">
                 <div
@@ -237,7 +250,14 @@
                   @drop.prevent="dropSelected(col.id)"
                   @dragend="dragSourceId = null; dragOverId = null"
                 >
-                  <span class="drag-grip">⋮⋮</span>
+                  <button type="button" class="drag-grip" :aria-label="'移動' + col.label"
+                  @keydown.left.prevent="shiftColumn(col.id, -1)" @keydown.right.prevent="shiftColumn(col.id, 1)"
+                  @keydown.up.prevent="shiftColumn(col.id, -1)" @keydown.down.prevent="shiftColumn(col.id, 1)"
+                  @click="moving = moving === col.id ? '' : col.id">⋮⋮</button>
+                <select v-if="moving === col.id" aria-label="移到哪一列之前" class="max-w-28" @change="moveBefore(col.id, ($event.target as HTMLSelectElement).value)">
+                  <option value="" disabled selected>移至列前</option>
+                  <option v-for="target in selectedColumnObjects" :key="target.id" :disabled="target.id === col.id" :value="target.id">{{ target.label }}</option>
+                </select>
                   <span class="col-swatch" :style="swatchStyle(col)" />
                   <span class="selected-name truncate">{{ col.label }}</span>
                   <button
@@ -327,6 +347,7 @@ const pickerTrigger = ref<HTMLButtonElement | null>(null)
 const pickerOpen = ref(false)
 const query = ref('')
 const editableOnly = ref(false)
+const editableCount = computed(() => props.columns.filter(column => column.canEdit).length)
 const roleFilter = ref<'all' | 'visible' | 'meta' | 'domestic' | 'external'>('all')
 const draft = ref<string[]>([])
 const draftFrozen = ref<string[]>([])
@@ -355,6 +376,12 @@ const currentUserPreset = computed(() =>
   props.presets.find((p) => p.id === props.currentPresetId),
 )
 
+const presetSearch = ref('')
+const filteredPresets = computed(() => props.presets.filter(p => p.name.toLowerCase().includes(presetSearch.value.trim().toLowerCase())))
+const quickPresets = computed(() => {
+  const others = props.presets.filter(p => p.id !== props.currentPresetId)
+  return currentUserPreset.value ? [currentUserPreset.value, ...others.slice(0, 2)] : others.slice(0, 3)
+})
 const builtinPresets = computed(() => builtinViews(props.columns))
 
 const groupedTree = computed(() => {
@@ -486,6 +513,18 @@ function toggleFrozen(id: string) {
   draftFrozen.value = draftFrozen.value.includes(id)
     ? draftFrozen.value.filter((value) => value !== id)
     : [...draftFrozen.value, id]
+}
+
+const moving = ref('')
+function moveBefore(id: string, target: string) {
+  draft.value = reorderBefore(draft.value, id, target)
+  moving.value = ''
+}
+function shiftColumn(id: string, step: number) {
+  const target = draft.value[draft.value.indexOf(id) + step]
+  if (!target) return
+  if (step < 0) moveBefore(id, target)
+  else moveBefore(target, id)
 }
 
 function moveToTop(id: string) {

@@ -75,24 +75,25 @@
 
     <div v-if="viewMode === 'cards'" ref="cardScrollEl" class="fj-m-cards">
       <button v-if="windowStart" class="fj-m-load-more" :disabled="loading" @click="emit('jump', windowStart)">上一批詞條</button>
-      <article v-for="(row, idx) in rows" :key="row.id" :data-row="row.id" class="fj-m-card" :class="{ current: selected?.lexemeId === row.id }">
+      <article v-for="(row, idx) in rows" :key="row.id" :data-row="row.id" class="fj-m-card" :class="{ current: selected?.lexemeId === row.id || rowTarget === row.id }">
+        <span v-if="row.id === selected?.lexemeId" class="sr-only" aria-live="polite">{{ columns.find(c => c.id === selected?.columnId)?.label }} · {{ cellDisplay(row.cells[selected.columnId]) }}</span>
         <header class="fj-m-card-head">
           <button
             type="button"
-            class="fj-m-headword jc-headword-rare-font"
-            @click="emit('openDetail', row.id)"
+            class="fj-m-headword jc-headword-rare-font" :class="{ 'ring-1': isCurrent(row, 'K') }"
+            @click="openHeader(row, 'K')"
           >
             {{ row.representativeChar?.display || row.representativeChar?.raw || '·' }}
           </button>
-          <span class="fj-m-pron">
-            {{ row.compositePronunciation?.display || row.compositePronunciation?.raw || '' }}
-          </span>
-          <span class="fj-m-key">#{{ windowStart + idx + 1 }} · {{ row.sourceKey }}</span>
+          <button type="button" class="fj-m-pron" :class="{ 'ring-1': isCurrent(row, 'A') }" @click="openHeader(row, 'A')">
+            {{ row.compositePronunciation?.display || row.compositePronunciation?.raw || '綜合音' }}
+          </button>
+          <button type="button" class="fj-m-key" @click="emit('openDetail', row.id)">#{{ windowStart + idx + 1 }} · {{ row.sourceKey }} · 詳情</button>
           <button
             v-if="isAdmin && writeEnabled"
             type="button"
             class="fj-m-more"
-            aria-label="詞條操作"
+            :aria-label="(row.representativeChar?.display || row.sourceKey) + ' 詞條操作'"
             @click="emit('openRowMenu', row.id, $event)"
           >
             ⋯
@@ -131,14 +132,14 @@
               </span>
             </span>
           </button>
-          <button v-if="visibleColumns.length > 12" type="button" class="fj-m-chip" @click="expandedColumns.has(row.id) ? expandedColumns.delete(row.id) : expandedColumns.add(row.id)">
-            {{ expandedColumns.has(row.id) ? '收起' : '顯示全部 ' + visibleColumns.length + ' 列' }}
+          <button v-if="prioritized.length > 12" type="button" class="fj-m-chip" @click="expandedColumns.has(row.id) ? expandedColumns.delete(row.id) : expandedColumns.add(row.id)">
+            {{ expandedColumns.has(row.id) ? '收起' : '另有 ' + (prioritized.length - 12) + ' 列' }}
           </button>
         </div>
       </article>
 
       <div v-if="!rows.length" class="fj-m-empty">
-        {{ loading ? '載入中…' : '沒有符合條件的詞條' }}
+        {{ error ? '載入失敗' : loading ? '載入中…' : '沒有符合條件的詞條' }}
       </div>
 
       <div v-if="totalRows > windowStart + rows.length" class="fj-m-pager">
@@ -166,6 +167,9 @@
           <div class="fj-m-sheet-body">
             <textarea
               ref="inputEl"
+          @select="rememberSelection($event, editing)"
+          @keyup="rememberSelection($event, editing)"
+          @pointerup="rememberSelection($event, editing)"
               :value="sheetValue"
               @input="emit('input', ($event.target as HTMLTextAreaElement).value)"
               class="fj-m-sheet-input"
@@ -176,16 +180,16 @@
 
             <div v-if="editing" class="fj-m-sym-row">
               <button
-                v-for="sym in ['①', '②', '③', '④', '*', '\'', '/', ';', '～', '｜']"
-                :key="sym"
+                v-for="(sym, i) in symbols" :key="i" :title="sym.hint || sym.label"
                 type="button"
                 class="fj-m-sym-btn"
-                @mousedown.prevent @click="insertSymbol(sym)"
+                @mousedown.prevent @click="insertAtSelection(editing, inputEl, sym.label)"
               >
-                {{ sym }}
+                {{ sym.label }}
               </button>
             </div>
 
+            <span v-if="!definitionMode" class="text-xs">{{ referenceText(sheetRow.definitionRaw || '', sheetValue) }}</span>
             <div v-if="sheetCol.sourceMeta?.note" class="fj-m-phonetics">
               <button type="button" class="fj-m-phon-toggle" @click="showSheetPhon = !showSheetPhon">
                 {{ showSheetPhon ? '▾ 收合本點音系備註' : '▸ 展開本點音系備註' }}
@@ -309,6 +313,7 @@
 </template>
 
 <script setup lang="ts">
+import { rememberSelection, focusEditor, insertAtSelection, senseSymbols, referenceText } from '~/utils/faanjyutInput'
 import type {
   EditSession,
   CellAddress,
@@ -327,6 +332,9 @@ const props = defineProps<{
   editing: EditSession | null
   selected: CellAddress | null
   syncLabel: string
+  matchColumns: Record<string, string[]>
+  rowTarget?: string
+  error: string
   rows: WorkspaceRow[]
   columns: WorkspaceColumn[]
   visibleColumns: WorkspaceColumn[]
@@ -384,18 +392,32 @@ const sheetValue = computed(() => props.editing?.value ?? faanJyutCellInputValue
 const showSheetPhon = ref(false)
 const cardScrollEl = ref<HTMLElement>()
 
-const prioritized = computed(() => [...props.visibleColumns].sort((a, b) => Number(b.canEdit) - Number(a.canEdit)))
+const definitionMode = computed(() => sheetCol.value?.sourceColumnLetter === 'CZ')
+const symbols = computed(() => senseSymbols(definitionMode.value ? sheetValue.value : sheetRow.value?.definitionRaw || '', definitionMode.value))
+watch(inputEl, el => focusEditor(el, props.editing), { flush: 'post' })
+
+function isCurrent(row: WorkspaceRow, letter: string) {
+  return row.id === props.selected?.lexemeId && props.columns.some(c => c.sourceColumnLetter === letter && c.id === props.selected?.columnId)
+}
+
+function openHeader(row: WorkspaceRow, letter: string) {
+  const col = props.visibleColumns.find(c => c.sourceColumnLetter === letter)
+  if (col) openCellSheet(row, col)
+  else emit('openDetail', row.id)
+}
+
+const prioritized = computed(() => props.visibleColumns.filter(c => !['K', 'A'].includes(c.sourceColumnLetter || ''))
+  .sort((a, b) => Number(b.canEdit) - Number(a.canEdit)))
 function columnsFor(id: string) {
-  if (expandedColumns.value.has(id)) return props.visibleColumns
-  const list = prioritized.value.slice(0, 12)
-  const selected = props.selected
-  const current = selected?.lexemeId === id && props.visibleColumns.find(c => c.id === selected.columnId)
-  if (current && !list.includes(current)) list.unshift(current)
-  return list
+  const selected = props.selected?.lexemeId === id ? props.selected.columnId : undefined
+  const hits = props.matchColumns[id] ?? []
+  const rank = (col: WorkspaceColumn) => col.id === selected ? 0 : hits.includes(col.id) ? 1 : 2
+  const list = [...prioritized.value].sort((a, b) => rank(a) - rank(b))
+  return expandedColumns.value.has(id) ? list : list.slice(0, 12)
 }
 
 const sheetTitle = computed(() =>
-  sheetCol.value ? `${sheetCol.value.label} · 編輯` : '編輯格',
+  sheetCol.value ? `${sheetCol.value.label} · ${props.editing ? '編輯' : '查看'}` : '編輯格',
 )
 
 function swatchStyle(col: WorkspaceColumn) {
@@ -433,14 +455,6 @@ function closeSheet() {
   if (props.editing) emit('park')
 }
 
-function insertSymbol(symbol: string) {
-  const el = inputEl.value
-  if (!el) return
-  el.setRangeText(symbol, el.selectionStart, el.selectionEnd, 'end')
-  emit('input', el.value)
-  el.focus()
-}
-
 function toggleCol(id: string) {
   emit('toggleColumn', id)
 }
@@ -450,7 +464,9 @@ function cards() {
 }
 
 function reveal(id: string) {
-  cards().find(card => card.dataset.row === id)?.scrollIntoView({ block: 'start' })
+  const container = cardScrollEl.value
+  const card = cards().find(item => item.dataset.row === id)
+  if (container && card) container.scrollTop += card.getBoundingClientRect().top - container.getBoundingClientRect().top
 }
 
 function getAnchor() {
@@ -668,7 +684,7 @@ defineExpose({ reveal, getAnchor })
   color: var(--fj-ink);
   display: flex;
   flex-direction: column;
-  max-height: 85vh;
+  max-height: 85dvh;
 }
 .fj-m-sheet-head {
   display: flex;
@@ -728,6 +744,8 @@ defineExpose({ reveal, getAnchor })
   overflow: auto;
 }
 .fj-m-sheet-actions {
+  flex-shrink: 0;
+  padding-bottom: env(safe-area-inset-bottom);
   display: flex;
   flex-wrap: wrap;
   gap: 8px;

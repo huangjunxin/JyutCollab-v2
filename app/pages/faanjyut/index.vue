@@ -7,6 +7,9 @@
         :selected="selected"
         :editing="editing"
         :sync-label="syncStatus.label"
+      :match-columns="matchColumns"
+      :row-target="unmappedRow?.id"
+      :error="error"
         @reconnect="refreshAtAnchor"
         @select="select"
         @begin="beginCell"
@@ -24,7 +27,7 @@
         :cell-filter="query.cellFilter"
         :has-active-filters="activeFilterChips.length > 0 || !!query.q || !!query.cellFilter"
         :loading="loading || loadingWindow"
-        :write-enabled="writeEnabled"
+        :write-enabled="canWrite"
         :is-admin="isAdmin"
         :can-create="canCreateLexeme"
         :draft-count="draftList.length"
@@ -119,10 +122,11 @@
             placeholder="搜尋字頭、釋義、方音… (Ctrl+F)"
             aria-label="篩選字表"
             maxlength="100"
-            @keydown.esc="searchText = query.q; searchScope = query.scope"
+            @keydown.esc="cancelSearch"
           />
           <button class="fj-button fj-primary" type="submit">篩選</button>
-          <template v-if="query.q">
+          <template v-if="query.q && !queryFailed">
+              <span aria-live="polite" class="fj-count">{{ hitPosition }}/{{ hits.length }} {{ query.scope === 'key' ? '行' : '個命中' }} · {{ orderedIds.length }} 行</span>
             <button type="button" class="fj-button" title="上一個命中格" @click="jumpSearchHit(-1)">
               ‹
             </button>
@@ -254,11 +258,19 @@
       </div>
 
       <div v-if="resultsStale && !error" class="fj-notice-banner">
-        <span>資料已變更，篩選及排序待更新。</span>
+        <span>{{ staleRows.size ? staleRows.size + ' 行有變更，' : '' }}篩選及排序待更新。</span>
         <button type="button" class="fj-link" @click="refreshAtAnchor">重新套用</button>
       </div>
-      <div v-if="query.q && hiddenHit" class="fj-notice-banner">
+      <div v-if="unmappedRow" class="fj-notice-banner" role="status">
+        <span>{{ unmappedRow.cell }} 未對應至現有列，已定位至第 {{ orderedIds.indexOf(unmappedRow.id) + 1 }} 行</span>
+        <button class="fj-link" @click="openMobileDetail(unmappedRow.id)">查看詞條</button>
+      </div>
+      <div v-if="query.q && hiddenHit && !queryFailed" class="fj-notice-banner">
         <button type="button" class="fj-link" @click="locate(hiddenHit)">查看隱藏列命中 · {{ columns.find(c => c.id === hiddenHit?.columnId)?.label }}</button>
+      </div>
+      <div v-if="referenceDraft && drafts[addressKey(referenceDraft)] && !workspace.sameCell(referenceDraft, editing)" class="fj-notice-banner">
+        <button class="fj-link" @click="restoreDraft(drafts[addressKey(referenceDraft)]!)">返回原稿 · {{ draftLabel(drafts[addressKey(referenceDraft)]!) }}</button>
+        <button class="fj-link" @click="referenceDraft = null">收起</button>
       </div>
       <div v-if="orderChanged" class="fj-notice-banner">
         <span>其他協作者已調整詞條行序或新增詞條。</span>
@@ -266,15 +278,25 @@
       </div>
 
       <div v-if="previousView" class="fj-notice-banner">
-        <span>已臨時調整篩選與顯示列以定位詞條。</span>
+        <span>已定位詞條。</span>
         <button type="button" class="fj-link" @click="returnToView">返回原來的視圖</button>
         <button type="button" class="fj-link" @click="keepView">留在此視圖</button>
       </div>
 
+      <div v-if="storageError" class="fj-error" role="alert">
+        <span>{{ storageError }}</span>
+        <button type="button" @click="copyDrafts">複製全部草稿</button>
+        <button type="button" @click="retryStorage">重試寫入本機</button>
+      </div>
+      <div v-if="preferenceError" class="fj-error" role="alert">
+        <span>視圖未儲存 · {{ preferenceError }}</span>
+        <button type="button" @click="workspace.savePreferences()">重試儲存視圖</button>
+      </div>
       <div v-if="error" role="alert" class="fj-error">
         <span>{{ error }}</span>
         <button type="button" @click="refreshAtAnchor">重試</button>
-        <button type="button" aria-label="關閉提示" @click="error = ''">×</button>
+        <button v-if="queryFailed && columns.length" type="button" @click="restoreQuery">恢復上次條件</button>
+        <button v-if="!queryFailed" type="button" aria-label="關閉提示" @click="error = ''">×</button>
       </div>
 
       <FaanjyutFormulaBar
@@ -287,7 +309,9 @@
         :total-rows="orderedIds.length"
         :value="selectedValue"
         :editing="editing"
-        :write-enabled="writeEnabled && !batchBusy && !!selectedRow && !error && (!selected || !locks[addressKey(selected)] || locks[addressKey(selected)]?.sessionId === sessionId)"
+        :write-enabled="writeEnabled"
+        :blocked-reason="blockedReason"
+        @next-editable="editTab()"
         :columns="columns"
         :visible-columns="visibleColumns"
         :comment-count="selected ? getCell(selected)?.commentCount : 0"
@@ -317,6 +341,8 @@
             :frozen-column-ids="preferences.frozenColumnIds"
             :selected="selected"
             :selection-range="selectionRange"
+            :row-target="unmappedRow?.id"
+            :failed="!!error"
             :editing="editing"
             :edit-value="editing?.value || ''"
             :pending="pending"
@@ -325,7 +351,7 @@
             :locks="locks"
             :session-id="sessionId"
             :acquiring="acquiring"
-            :write-enabled="writeEnabled"
+            :write-enabled="canWrite"
             :loading="loading || loadingWindow"
             :density="preferences.density"
             :show-group-headers="preferences.showGroupHeaders"
@@ -372,7 +398,9 @@
             </span>
             <span v-if="grid?.suspended" class="text-warning">空間不足，暫停凍結</span>
             <span v-if="selectionStats.total > 1" aria-live="polite">
-              · 已選 {{ selectionStats.total }} 格（有值 {{ selectionStats.normal }} · 未填 {{ selectionStats.empty }} · 無此詞 {{ selectionStats.absent }} · 已清空 {{ selectionStats.cleared }} · 待載入 {{ selectionStats.missing }}）
+              · 已選 {{ selectionStats.total }} 格
+            <button v-if="selectionStats.missing" class="fj-link" :disabled="copying || loadingWindow" @click="inspectRange">統計完整選區</button>
+            <template v-else>（有值 {{ selectionStats.normal }} · 未填 {{ selectionStats.empty }} · 無此詞 {{ selectionStats.absent }} · 已清空 {{ selectionStats.cleared }}）</template>
             </span>
             <span v-else-if="selectedRow?.sourceKey">
               · {{ selectedRow.sourceKey }}
@@ -382,7 +410,7 @@
               <button v-if="canRedo" type="button" class="fj-link" @click="redo">重做</button>
               <UPopover>
                 <button class="fj-link" type="button">圖例</button>
-                <template #content><div class="p-3 text-xs">點擊列標題選整列 · 空格 未填 · _ 無此詞 · ∅ 已清空 · 灰條 載入中<br>黃框 搜尋命中 · ↗ 隱藏列命中 · 黃角 未解決批註 · 灰角 已解決</div></template>
+                <template #content><div class="p-3 text-xs">點擊列標題選整列 · 空格 未填 · _ 無此詞 · ∅ 已清空 · 灰條 載入中<br>無此詞複製為 _ 並視為已調查，未填和已清空均複製為空白<br>Alt+Enter 固定預覽 · Alt+Shift+F10 行選單<br>黃框 搜尋命中 · ↗ 隱藏列命中 · 黃角 未解決批註 · 灰角 已解決</div></template>
               </UPopover>
               <span class="fj-count">Ctrl+K 跳列</span>
             </span>
@@ -393,10 +421,11 @@
           ref="panels"
           v-model:open="panelOpen"
           v-model:tab="panelTab"
-          :write-enabled="writeEnabled"
+          :write-enabled="canWrite"
           :target="selected"
           :target-lexeme-label="selectedRow?.representativeChar?.display || selectedRow?.sourceKey"
           :columns="columns"
+          :session-id="sessionId"
           :comment-event="commentEvent"
           :is-dark="isDark"
           @navigate="locate"
@@ -412,6 +441,7 @@
       :x="ctxPos.x"
       :y="ctxPos.y"
       :items="ctxItems"
+      :title="ctxTitle"
     />
 
     <FaanjyutCommandPalette
@@ -429,13 +459,14 @@
     <FaanjyutColumnSettingsModal
       v-model:open="columnSettingsOpen"
       :column="settingsColumn"
-      :write-enabled="writeEnabled"
+      :write-enabled="canWrite"
       @saved="refreshAtAnchor"
     />
     <FaanjyutRowOperationsModal
       v-model:open="rowOperationOpen"
       :action="rowAction"
       :lexeme-id="rowTarget"
+      :original-order="query.sortBy === 'matrixOrder' && query.sortDir === 'asc'"
       :columns="columns"
       @committed="rowsChanged"
       @history="showHistory"
@@ -460,11 +491,28 @@
       {{ copying ? '正在載入選區…' : batchProgress }}
       <button v-if="batchProgress" class="fj-link" @click="stopBatch">完成這批後停止</button>
     </div>
+    <UModal :open="!!pasteChoice" title="如何貼上多行文字？" @update:open="v => { if (!v) pasteChoice = null }">
+      <template #body><pre class="whitespace-pre-wrap max-h-64 overflow-auto">{{ pasteChoice?.text }}</pre></template>
+      <template #footer>
+        <button class="fj-button" @click="pasteChoice = null">取消</button>
+        <button class="fj-button" @click="choosePaste(true)">貼入一格</button>
+        <button class="fj-button fj-primary" @click="choosePaste(false)">分成 {{ pasteChoice?.matrix.length }} 行</button>
+      </template>
+    </UModal>
     <UModal :open="!!batchPrompt" :title="batchPrompt?.title" @update:open="v => { if (!v) answerBatch(false) }">
       <template #body>
-        <pre class="max-h-[55vh] overflow-auto whitespace-pre-wrap text-xs">{{ batchPrompt?.lines.join('\n') }}</pre>
+        <div v-if="batchPrompt" class="max-h-[55vh] overflow-auto text-xs whitespace-pre-wrap">
+          <div v-for="(line, i) in batchPrompt.lines" :key="i">
+            <button v-if="batchPrompt.targets?.[i]" class="fj-link" @click="jumpBatch(batchPrompt.targets[i]!)">{{ line }}</button>
+            <span v-else>{{ line }}</span>
+          </div>
+        </div>
+        <div v-if="batchPrompt?.retry" class="flex flex-wrap gap-2 mt-2">
+          <button v-for="reason in retryReasons" :key="reason" class="fj-link" @click="retrySkipped(reason)">{{ reason === '有本機草稿' ? '另行寫入，保留本機草稿' : '重試 · ' + reason }}</button>
+        </div>
       </template>
       <template #footer>
+        <button v-if="batchPrompt?.source" class="fj-button" @click="copyText(batchPrompt.source)">複製原文</button>
         <button class="fj-button" @click="copyText(batchPrompt?.lines.join('\n') || '')">複製清單</button>
         <button class="fj-button" @click="answerBatch(false)">{{ batchPrompt?.action ? '取消' : '關閉' }}</button>
         <button v-if="batchPrompt?.action" class="fj-button fj-primary" @click="answerBatch(true)">{{ batchPrompt.action }}</button>
@@ -485,7 +533,7 @@
               全部重試儲存
             </button>
           </div>
-          <button v-if="draftList.length" class="fj-link" @click="copyText(draftList.map(d => [draftLabel(d),d.value].join('\t')).join('\n'))">複製全部草稿</button>
+          <button v-if="draftList.length" class="fj-link" @click="copyDrafts">複製全部草稿</button>
           <p v-if="!draftList.length" class="fj-count">沒有未儲存的草稿</p>
           <article
             v-for="draft in draftList"
@@ -507,24 +555,24 @@
             <p v-if="draft.definitionSnippet" class="fj-count truncate mt-1">
               {{ draft.definitionSnippet }}
             </p>
-            <span class="fj-count">{{ new Date(draft.updatedAt).toLocaleString('zh-HK') }} · {{ pending[addressKey(draft)] ? '儲存中' : workspace.sameCell(editing, draft) ? '編輯中' : draft.error ? '需處理' : '本機草稿' }}</span>
+            <span class="fj-count">{{ draftTime(draft.updatedAt) }} · {{ pending[addressKey(draft)] ? '儲存中' : workspace.sameCell(editing, draft) ? '編輯中' : draft.conflict ? '需合併' : draft.error ? '待重試' : '本機草稿' }}</span>
             <pre>{{ draft.value || '（清空）' }}</pre>
             <p v-if="draft.error" class="text-red-600 dark:text-red-400 text-xs mb-2">
               {{ draft.error }}
             </p>
-            <div v-if="!pending[addressKey(draft)] && !workspace.sameCell(editing, draft) && !retrying" class="flex gap-2">
+            <div class="flex gap-2 flex-wrap">
+              <button type="button" class="fj-button" @click="copyText(draft.value)">複製</button>
+              <template v-if="!pending[addressKey(draft)] && !workspace.sameCell(editing, draft) && !retrying">
               <button type="button" class="fj-button fj-primary" @click="retrySingleDraft(draft)">
                 重試儲存
               </button>
               <button type="button" class="fj-button" @click="restoreDraft(draft)">
                 定位並編輯
               </button>
-              <button type="button" class="fj-button" @click="copyText(draft.value)">
-                複製
-              </button>
               <button type="button" class="fj-button" @click="discardDraft(draft)">
                 捨棄
               </button>
+              </template>
             </div>
           </article>
         </div>
@@ -546,14 +594,15 @@
       :open="!!warnings"
       title="請檢查義項引用"
       :ui="{ content: 'rounded-none' }"
-      @update:open="(v) => { if (!v) confirmWarnings(false) }"
+      @update:open="(v) => { if (!v) returnToWarning() }"
     >
       <template #content>
         <div v-if="warnings" class="fj-dialog">
           <h2>請檢查義項引用</h2>
           <ul class="list-disc pl-5 text-sm space-y-1">
             <li v-for="(warning, index) in warnings.messages" :key="index">
-              {{ warningText(warning) }}
+              <button v-if="warnings.issues?.[index]" class="fj-link" @click="openReference(warnings.issues[index]!)">{{ warningText(warning) }}</button>
+              <span v-else>{{ warningText(warning) }}</span>
             </li>
           </ul>
           <div class="flex gap-2 mt-4 justify-end">
@@ -573,7 +622,7 @@
 <script setup lang="ts">
 import type {
   CellAddress,
-  CellDraft,
+  CellDraft, CellRange, WorkspacePreferences,
   ColumnFilterRule,
   WorkspaceColumn,
   WorkspaceDensity,
@@ -587,7 +636,8 @@ import { useAgentPageContext } from '~/composables/useAgentPageContext'
 import { useMobileBreakpoint } from '~/composables/useMobileBreakpoint'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
-import { copyGridText, isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
+import { useFaanjyutClipboard } from '~/composables/useFaanjyutClipboard'
+import { isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
 import { builtinViews, frozenSpace, minimumViewport } from '~/utils/faanjyutView'
 import { workspaceQuery, queryParams } from '~/utils/faanjyutQuery'
 
@@ -615,7 +665,7 @@ const {
   error,
   connected,
   orderChanged,
-  writeEnabled,
+  writeEnabled, canWrite, filterColumns, lastQuery, hits, staleRows, queryFailed, preferenceError, retryStorage,
   selected,
   selectionRange,
   selectionStats,
@@ -647,7 +697,7 @@ const {
   loadViewport,
   syncRowCommentCount,
   applyConfirmedChanges,
-  changeColumns,
+  changeColumns: applyColumns,
   queuePreferences,
   begin,
   select,
@@ -656,7 +706,7 @@ const {
   finish,
   awaitPendingSaves,
   updateValue,
-  batchEdit, batchPrompt, batchBusy, batchProgress, answerBatch, stopBatch, storageError,
+  batchEdit, batchPrompt, retryReasons, retrySkipped, batchBusy, batchProgress, answerBatch, stopBatch, storageError,
   retryDraft,
   retryAllDrafts,
   navigateCell,
@@ -681,7 +731,8 @@ const grid = ref<{
   reveal: (address: CellAddress) => void
   getAnchor: () => string | undefined
   scrollLeft: number
-  restoreScroll: (x: number) => void
+  getOffset: () => number
+  restoreScroll: (x: number, offset: number) => void
   viewportWidth: number
   suspended: boolean
   visibleRange: { start: number; end: number }
@@ -701,6 +752,7 @@ const hiddenHit = computed(() => {
   if (!query.q) return
   const shown = new Set(matrixColumns.value)
   for (const id of orderedIds.value) {
+    if (staleRows.value.has(id)) continue
     const columnId = matchColumns.value[id]?.find(col => !shown.has(col))
     if (columnId) return { lexemeId: id, columnId }
   }
@@ -731,10 +783,11 @@ let themeOptionsRequest: Promise<WorkspaceThemeOption[]> | undefined
 const lastCreatedLexemeId = ref<string | null>(null)
 const conflictBase = ref({ version: 0, value: '' })
 const merging = ref(false)
-const copying = ref(false)
+const { copying, copyText, copyCell, inspectRange, pasteChoice, choosePaste, pasteMatrix } = useFaanjyutClipboard(workspace, beginCell)
 const retrying = ref(false)
 
 const ctxOpen = ref(false)
+const ctxTitle = ref('')
 const ctxPos = ref({ x: 0, y: 0 })
 const ctxItems = ref<ContextMenuItem[]>([])
 
@@ -760,6 +813,15 @@ const selectedRowIndex = computed(() =>
 const selectedColumn = computed(() =>
   columns.value.find((col) => col.id === selected.value?.columnId),
 )
+const blockedReason = computed(() => {
+  if (!selected.value || editing.value) return ''
+  if (!writeEnabled.value) return '字表暫停寫入'
+  if (queryFailed.value) return '請先更新結果'
+  if (!canWrite.value || batchBusy.value || !rows.value.some(row => row.id === selected.value?.lexemeId)) return '等候資料載入'
+  if (!selectedColumn.value?.canEdit) return '此列唯讀'
+  const lock = locks.value[addressKey(selected.value)]
+  return lock && lock.sessionId !== sessionId.value ? (lock.name || '協作者') + ' 正在編輯' : ''
+})
 const selectedValue = computed(() =>
   selected.value ? cellValue(getCell(selected.value)) : '',
 )
@@ -785,29 +847,18 @@ const presetDirty = computed(
 )
 
 const syncStatus = computed(() => {
-  if (storageError.value) return { tone: 'warn', label: '本機儲存失敗', title: storageError.value }
-  if ((draftList.value.length && !pendingCount.value) || draftList.value.some(d => d.error) || !connected.value) {
-    return {
-      tone: 'warn',
-      label: !connected.value
-        ? `重連中${draftList.value.length ? ` · ${draftList.value.length} 草稿` : ''}`
-        : `${draftList.value.length} 草稿待存`,
-      title: '協作連線異常或有未儲存草稿',
-    }
-  }
-  if (pendingCount.value > 0) {
-    return {
-      tone: 'busy',
-      label: `儲存中 (${pendingCount.value})`,
-      title: '正在儲存修改',
-    }
-  }
-  return {
-    tone: 'ok',
-    label: '已同步',
-    title: '協作連線正常，全部變更已同步',
-  }
+  const saving = pendingCount.value
+  const local = draftList.value.filter(d => !pending.value[addressKey(d)]).length
+  const status = [connected.value ? '已連線' : '重連中']
+  if (!writeEnabled.value) status.push('唯讀')
+  if (saving) status.push('儲存中 ' + saving)
+  if (local) status.push('本機草稿 ' + local)
+  if (storageError.value) status.push('本機寫入失敗')
+  const label = status.join(' · ')
+  return { tone: storageError.value || local || !connected.value ? 'warn' : saving ? 'busy' : 'ok', label, title: storageError.value || label }
 })
+
+const hitPosition = computed(() => hits.value.findIndex(cell => workspace.sameCell(cell, selected.value)) + 1)
 
 const activeFilterChips = computed(() => {
   const chips: Array<{ key: string; label: string; remove: () => void }> = []
@@ -827,7 +878,7 @@ const activeFilterChips = computed(() => {
     const stateMap = { null: '未填', normal: '有值', absent: '無此詞', cleared: '已清空' }
     chips.push({
       key: 'cellFilter',
-      label: `${query.match === 'any' ? '任一列' : '全部列'}: ${stateMap[query.cellFilter]}`,
+      label: `${query.match === 'any' ? '任一列' : '全部列'}: ${stateMap[query.cellFilter]}（${filterColumns.value.length} 列）`,
       remove: () => {
         query.cellFilter = ''
         void syncUrlAndRefresh()
@@ -893,7 +944,7 @@ const activeFilterChips = computed(() => {
       composite: '綜合音',
       headword: '代表字',
       updatedAt: '最近修改',
-      completeness: '完整度',
+      completeness: '有讀音列數',
     }
     chips.push({
       key: 'sort',
@@ -932,11 +983,15 @@ let pageActive = false
 let pageGeneration = 0
 let activeUserId: string | undefined
 
-const previousView = ref<{
+const previousView = shallowRef<{
   params: Record<string, string>
   anchor?: string
   selection: CellAddress | null
   left: number
+  offset: number
+  range: CellRange | null
+  order: string[]
+  layout: Omit<WorkspacePreferences, 'presets'>
 } | null>(null)
 
 watch(conflicts, (c) => {
@@ -967,6 +1022,7 @@ async function followPeer(person: WorkspacePresence) {
 
 function resetLocalState() {
   previousView.value = null
+  referenceDraft.value = null
   searchScope.value = 'all'
   mobileMode.value = 'cards'
   searchText.value = ''
@@ -990,16 +1046,19 @@ function currentAnchor() {
 
 async function scrollToAnchor(anchor?: string) {
   await nextTick()
-  const index = Math.max(0, anchor ? orderedIds.value.indexOf(anchor) : 0)
+  const index = anchor && orderedIds.value.includes(anchor) ? orderedIds.value.indexOf(anchor) : windowStart.value
   grid.value?.scrollToRow(index)
   const id = orderedIds.value[index]
   if (id) mobile.value?.reveal(id)
 }
 
 async function refreshAtAnchor() {
+  const retryQuery = queryFailed.value
   reconnect()
   const anchor = currentAnchor()
   await refresh(anchor, true)
+  if (error.value || loading.value) return
+  if (retryQuery) await router.replace({ query: queryParams(query) })
   await scrollToAnchor(anchor)
 }
 
@@ -1008,9 +1067,22 @@ function syncSearch() {
   searchScope.value = query.scope
 }
 
+function cancelSearch(event: KeyboardEvent) {
+  if (event.isComposing) return
+  if (searchText.value !== query.q || searchScope.value !== query.scope) syncSearch()
+  else grid.value?.focusGrid()
+}
+
+async function restoreQuery() {
+  Object.assign(query, workspaceQuery(queryParams(lastQuery.value)))
+  syncSearch()
+  await syncUrlAndRefresh()
+}
+
 async function syncUrlAndRefresh() {
+  if (!query.cellFilter) query.columns = ''
   await refresh()
-  if (error.value) syncSearch()
+  if (error.value || loading.value) return
   await router.replace({ query: queryParams(query) })
   await scrollToAnchor()
 }
@@ -1032,7 +1104,7 @@ async function applyAdvancedFilter(payload: {
   sortBy: WorkspaceSortBy
   sortDir: 'asc' | 'desc'
 }) {
-  Object.assign(query, payload)
+  Object.assign(query, payload, { q: searchText.value.trim(), scope: searchScope.value })
   await syncUrlAndRefresh()
 }
 
@@ -1044,7 +1116,11 @@ async function resetFilters() {
 
 async function jumpSearchHit(direction: 1 | -1) {
   const hit = findNextHit(direction)
-  if (hit) await locate(hit)
+  if (!hit) return
+  if (hitPosition.value && (direction === 1 ? hitPosition.value === hits.value.length : hitPosition.value === 1)) {
+    toast.add({ title: direction === 1 ? '已回到首個命中格' : '已跳至最後一個命中格' })
+  }
+  await locate(hit)
 }
 
 async function jumpToRowNumber(target: number) {
@@ -1068,6 +1144,15 @@ async function jumpToColumn(columnId: string) {
   if (lexemeId) await locate({ lexemeId, columnId })
 }
 
+function rememberView() {
+  const { matrixColumns, frozenColumnIds, currentPresetId, density, widths, showGroupHeaders } = preferences.value
+  previousView.value ??= {
+    params: queryParams(query), anchor: currentAnchor(), selection: selected.value,
+    left: grid.value?.scrollLeft ?? 0, offset: grid.value?.getOffset() ?? 0, range: selectionRange.value, order: orderedIds.value,
+    layout: { matrixColumns: [...matrixColumns], frozenColumnIds: [...frozenColumnIds], currentPresetId, density, widths: { ...widths }, showGroupHeaders },
+  }
+}
+
 async function locate(address: CellAddress) {
   if (!columns.value.some(c => c.id === address.columnId)) {
     toast.add({ title: '此列已移除', color: 'warning' })
@@ -1076,24 +1161,26 @@ async function locate(address: CellAddress) {
   await finish()
   const missing = !orderedIds.value.includes(address.lexemeId)
   const hidden = !matrixColumns.value.includes(address.columnId)
-  if (missing || hidden) {
-    previousView.value ??= {
-      params: queryParams(query), anchor: currentAnchor(),
-      selection: selected.value, left: grid.value?.scrollLeft ?? 0,
+  if (missing) {
+    try {
+      await readGridRows([address.lexemeId], [address.columnId], [])
+    } catch (cause) {
+      toast.add({ title: extractFaanJyutError(cause, '找不到詞條'), color: 'warning',
+        actions: [{ label: '回收站', onClick: () => openPanel('trash') }] })
+      return
     }
   }
+  if (missing || hidden) {
+    rememberView()
+  }
   if (hidden) temporaryColumns.value = [address.columnId]
-  if (missing || (hidden && query.cellFilter)) {
+  if (missing || queryFailed.value) {
     if (missing) {
       Object.assign(query, workspaceQuery())
       syncSearch()
     }
     await refresh(address.lexemeId)
     if (error.value) return
-    if (!missing && !orderedIds.value.includes(address.lexemeId)) {
-      query.cellFilter = ''
-      await refresh(address.lexemeId)
-    }
   }
   const index = orderedIds.value.indexOf(address.lexemeId)
   if (index < 0) {
@@ -1125,6 +1212,8 @@ async function returnToView() {
   if (!view) return
   await finish()
   temporaryColumns.value = []
+  Object.assign(preferences.value, view.layout)
+  queuePreferences()
   Object.assign(query, workspaceQuery(view.params))
   syncSearch()
   await refresh(view.anchor)
@@ -1136,15 +1225,18 @@ async function returnToView() {
   previousView.value = null
   await router.replace({ query: view.params })
   await scrollToAnchor(view.anchor)
-  grid.value?.restoreScroll(view.left)
+  grid.value?.restoreScroll(view.left, view.offset)
+  const range = view.range
+  if (range && view.order.length === orderedIds.value.length && view.order.every((id, i) => orderedIds.value[i] === id) && [range.anchor, range.focus].every(c => orderedIds.value.includes(c.lexemeId) && matrixColumns.value.includes(c.columnId))) {
+    setSelectionRange(range)
+  }
 }
 
 watch(cardsMode, async () => {
+  const anchor = editing.value?.lexemeId ?? currentAnchor()
   await nextTick()
-  if (selected.value) {
-    grid.value?.reveal(selected.value)
-    mobile.value?.reveal(selected.value.lexemeId)
-  }
+  if (anchor) await scrollToAnchor(anchor)
+  if (editing.value) grid.value?.reveal(editing.value)
 })
 
 async function beginCell(address: CellAddress, replacement?: string) {
@@ -1158,13 +1250,17 @@ async function beginCell(address: CellAddress, replacement?: string) {
     return
   }
   const column = columns.value.find((c) => c.id === address.columnId)
-  if (batchBusy.value || (resultsStale.value && error.value)) {
+  if (batchBusy.value || queryFailed.value) {
     toast.add({ title: '待資料更新後再編輯', color: 'warning' })
     return
   }
-  if (!rows.value.some(r => r.id === address.lexemeId) || loading.value || (loadingWindow.value && !getCell(address))) {
-    toast.add({ title: '請等候資料載入後再編輯', color: 'warning' })
-    return
+  if (loading.value) return
+  if (loadingWindow.value || !rows.value.some(r => r.id === address.lexemeId)) {
+    const index = orderedIds.value.indexOf(address.lexemeId)
+    if (index < 0) return
+    await select(address)
+    await loadWindow(index)
+    if (!workspace.sameCell(address, selected.value) || !rows.value.some(row => row.id === address.lexemeId)) return
   }
   if (
     column &&
@@ -1183,8 +1279,13 @@ async function beginCell(address: CellAddress, replacement?: string) {
   await begin(address, replacement)
 }
 
+const referenceDraft = ref<CellAddress | null>(null)
+
 async function openReference(address: CellAddress) {
+  const current = editing.value || warnings.value?.draft
+  if (current) referenceDraft.value = { lexemeId: current.lexemeId, columnId: current.columnId }
   if (editing.value) await parkDraft()
+  if (warnings.value) await confirmWarnings(false, false)
   await locate(address)
 }
 
@@ -1206,32 +1307,15 @@ async function saveCard() {
   if (!ok && !conflicts.value && !warnings.value) draftsOpen.value = true
 }
 
-async function pasteMatrix(start: CellAddress, matrix: string[][]) {
-  const cols = visibleColumns.value
-  const ids = orderedIds.value
-  const cells = getSelectedRangeCells()
-  if (matrix.length === 1 && matrix[0]?.length === 1) {
-    await batchEdit(cells.map(addr => ({ ...addr, value: matrix[0]![0]! })))
-    return
-  }
-  const first = cells[0] ?? start
-  const top = ids.indexOf(first.lexemeId)
-  const left = cols.findIndex(c => c.id === first.columnId)
-  if (top < 0 || left < 0) return
-  const items: Array<CellAddress & { value: string }> = []
-  const skipped: string[] = []
-  matrix.forEach((line, r) => line.forEach((value, c) => {
-    const lexemeId = ids[top + r]
-    const columnId = cols[left + c]?.id
-    if (!lexemeId || !columnId) skipped.push('來源 ' + (r + 1) + ' 行 ' + (c + 1) + ' 列 · 超出範圍 · ' + value)
-    else items.push({ lexemeId, columnId, value })
-  }))
-  await batchEdit(items, skipped)
+
+function jumpBatch(address: CellAddress) {
+  answerBatch(false)
+  void locate({ lexemeId: address.lexemeId, columnId: address.columnId })
 }
 
-function editTab(event: KeyboardEvent) {
+function editTab(event?: KeyboardEvent) {
   const cols = visibleColumns.value
-  const direction = event.shiftKey ? -1 : 1
+  const direction = event?.shiftKey ? -1 : 1
   const ids = orderedIds.value
   if (!cols.length || !ids.length) return
   let row = Math.max(0, ids.indexOf(selected.value?.lexemeId || ids[0]!))
@@ -1256,10 +1340,11 @@ function editTab(event: KeyboardEvent) {
     position += direction
   }
   if (position < 0 || position >= ids.length * cols.length) {
+    if (!event) toast.add({ title: '後面沒有可寫格' })
     void finish()
     return
   }
-  event.preventDefault()
+  event?.preventDefault()
   row = Math.floor(position / cols.length)
   col = position % cols.length
   const address = { lexemeId: ids[row]!, columnId: cols[col]!.id }
@@ -1272,7 +1357,18 @@ async function editAt(address: CellAddress, row: number) {
   if (workspace.sameCell(selected.value, address)) await beginCell(address)
 }
 
+let panelTrigger: HTMLElement | null = null
+watch(panelOpen, async open => {
+  if (open) return
+  await nextTick()
+  if (!pageActive || editing.value || document.querySelector('[role="dialog"]')) return
+  if (panelTrigger?.isConnected && panelTrigger !== document.body) panelTrigger.focus({ preventScroll: true })
+  else if (cardsMode.value && selected.value) mobile.value?.reveal(selected.value.lexemeId)
+  else grid.value?.focusGrid()
+})
+
 function openPanel(tab: typeof panelTab.value) {
+  if (!panelOpen.value) panelTrigger = document.activeElement as HTMLElement | null
   panelTab.value = tab
   panelOpen.value = true
   if (typeof window !== 'undefined' && window.innerWidth < 1360) {
@@ -1291,7 +1387,8 @@ async function showHistory(address: CellAddress) {
 }
 
 function openMobileDetail(lexemeId: string) {
-  void navigateTo(`/faanjyut/lexemes/${encodeURIComponent(lexemeId)}`)
+  const columnId = visibleColumns.value[0]?.id
+  if (columnId) void select({ lexemeId, columnId }).then(() => openPanel('detail'))
 }
 
 function showColumnSettings(column: WorkspaceColumn) {
@@ -1308,6 +1405,7 @@ function openRowOperation(action: RowAction, id: string) {
 }
 
 function openCellMenu(address: CellAddress, event: MouseEvent) {
+  ctxTitle.value = ''
   const col = columns.value.find((c) => c.id === address.columnId)
   const rangeCells = getSelectedRangeCells()
   const byId = new Map(columns.value.map(item => [item.id, item]))
@@ -1384,7 +1482,16 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
   ctxOpen.value = true
 }
 
+function filterColumn(columnId: string, state: ColumnFilterRule['state'], only = false) {
+  const rules = only ? [] : query.columnFilters.filter(rule => rule.columnId !== columnId)
+  if (rules.length >= 10) return toast.add({ title: '已達 10 個列條件，請先移除一項', color: 'warning' })
+  query.columnFilters = [...rules, { columnId, state }]
+  if (only) query.cellFilter = ''
+  void syncUrlAndRefresh()
+}
+
 function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
+  ctxTitle.value = column.label
   const isFrozen = preferences.value.frozenColumnIds.includes(column.id)
   ctxPos.value = { x: event.clientX, y: event.clientY }
   ctxItems.value = [
@@ -1403,19 +1510,15 @@ function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
     {
       key: 'filter-filled',
       label: '篩選：此列有值',
-      action: () => {
-        query.columnFilters = [...query.columnFilters.filter(r => r.columnId !== column.id), { columnId: column.id, state: 'normal' }]
-        void syncUrlAndRefresh()
-      },
+      action: () => filterColumn(column.id, 'normal'),
     },
     {
       key: 'filter-null',
       label: '篩選：此列未填',
-      action: () => {
-        query.columnFilters = [...query.columnFilters.filter(r => r.columnId !== column.id), { columnId: column.id, state: 'null' }]
-        void syncUrlAndRefresh()
-      },
+      action: () => filterColumn(column.id, 'null'),
     },
+    { key: 'only-normal', label: '只按此列有值', action: () => filterColumn(column.id, 'normal', true) },
+    { key: 'only-null', label: '只按此列未填', action: () => filterColumn(column.id, 'null', true) },
     { key: 'd2', divider: true },
     {
       key: 'phonetics',
@@ -1446,6 +1549,7 @@ function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
 
 function openRowMenu(id: string, event: MouseEvent) {
   const row = rows.value.find((r) => r.id === id)
+  ctxTitle.value = [row?.representativeChar?.display, row?.sourceKey || id].filter(Boolean).join(' · ')
   const colId = selected.value?.columnId || visibleColumns.value[0]?.id
   ctxPos.value = { x: event.clientX, y: event.clientY }
   ctxItems.value = [
@@ -1500,8 +1604,21 @@ function restoreRow(id: string) {
 }
 
 async function rowsChanged(result: { action: string; lexemeId: string; targetId?: string }) {
+  const moved = ['move', 'split', 'merge'].includes(result.action)
+  if (moved) {
+    rememberView()
+    const view = previousView.value
+    if (view?.anchor === result.lexemeId) {
+      const index = orderedIds.value.indexOf(result.lexemeId)
+      view.anchor = orderedIds.value[index + 1] ?? orderedIds.value[index - 1]
+    }
+  }
   await refreshAtAnchor()
-  if (result.action !== 'delete') await locateByLexemeId(result.targetId || result.lexemeId)
+  if (result.action !== 'delete') {
+    const target = ['merge', 'split'].includes(result.action) ? result.targetId : null
+    await locateByLexemeId(target || result.lexemeId)
+    if (moved && selectedRowIndex.value) toast.add({ title: '已定位至結果第 ' + selectedRowIndex.value + ' 行' })
+  }
   if (panelOpen.value && panelTab.value === 'trash') {
     await panels.value?.reload()
   }
@@ -1543,9 +1660,7 @@ function reorderColumns(nextVisibleIds: string[]) {
 function toggleColumnVisible(columnId: string) {
   if (temporaryColumns.value.includes(columnId)) {
     temporaryColumns.value = temporaryColumns.value.filter(id => id !== columnId)
-    void changeColumns(preferences.value.matrixColumns).then(() => {
-      if (query.cellFilter) void refreshAtAnchor()
-    })
+    void changeColumns(preferences.value.matrixColumns)
     return
   }
   const cur = preferences.value.matrixColumns
@@ -1583,6 +1698,14 @@ function toggleFreeze(id: string) {
   if (reason) return toast.add({ title: reason, color: 'warning' })
   preferences.value.frozenColumnIds = next
   queuePreferences()
+}
+
+async function changeColumns(ids: string[], frozen?: string[]) {
+  const hadSharedScope = !!query.columns
+  await applyColumns(ids, frozen)
+  if (hadSharedScope && !query.columns && !error.value && !previousView.value) {
+    await router.replace({ query: queryParams(query) })
+  }
 }
 
 async function applyToolbarSelection(cols: string[], frozenIds: string[]) {
@@ -1685,37 +1808,23 @@ async function resetColumns() {
   await changeColumns(defaultIds, freezeError(defaultIds, defaultFrozen) ? [] : defaultFrozen)
 }
 
-async function copyText(value: string) {
-  try {
-    await navigator.clipboard.writeText(value)
-    toast.add({ title: '已複製', color: 'success' })
-  } catch {
-    toast.add({ title: '瀏覽器拒絕剪貼簿寫入', color: 'warning' })
-  }
-}
-
-async function copyCell(address: CellAddress) {
-  if (copying.value) return
-  const cells = selectionRange.value ? getSelectedRangeCells() : [address]
-  const ids = [...new Set(cells.map(c => c.lexemeId))]
-  const cols = [...new Set(cells.map(c => c.columnId))]
-  copying.value = true
-  try {
-    const snapshot = await readGridRows(ids, cols, rows.value)
-    await copyText(copyGridText(snapshot, cells))
-  } catch (e) {
-    toast.add({ title: extractFaanJyutError(e, '未能複製整個選區'), color: 'error' })
-  } finally {
-    copying.value = false
-  }
-}
-
 function shareAddress(address: CellAddress) {
   const url = new URL('/faanjyut', location.origin)
   url.search = new URLSearchParams(queryParams(query)).toString()
+  if (query.cellFilter) url.searchParams.set('columns', filterColumns.value.join(','))
   url.searchParams.set('lexeme', address.lexemeId)
   url.searchParams.set('column', address.columnId)
   void copyText(url.href)
+}
+
+function copyDrafts() {
+  void copyText(draftList.value.map(d => [draftLabel(d), d.value].join('\t')).join('\n'))
+}
+
+function draftTime(time: number) {
+  const minutes = Math.floor((Date.now() - time) / 60_000)
+  const relative = minutes < 1 ? '剛剛' : minutes < 60 ? minutes + ' 分鐘前' : minutes < 1440 ? Math.floor(minutes / 60) + ' 小時前' : Math.floor(minutes / 1440) + ' 日前'
+  return relative + ' · ' + new Date(time).toLocaleString('zh-HK')
 }
 
 function draftLabel(draft: CellDraft) {
@@ -1738,7 +1847,7 @@ async function returnToWarning() {
   const draft = warnings.value?.draft
   if (!draft) return
   await locate(draft)
-  await confirmWarnings(false)
+  await confirmWarnings(false, workspace.sameCell(selected.value, draft))
 }
 
 async function restoreDraft(draft: CellDraft) {
@@ -1814,6 +1923,7 @@ function focusSearchInput() {
 function onGlobalKeydown(event: KeyboardEvent) {
   if (!pageActive || event.defaultPrevented || event.isComposing ||
       (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"], .panel, [contenteditable="true"]'))) return
+  if (event.target instanceof Element && event.target.closest('textarea, input:not(.fj-search), select')) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
     commandOpen.value = true
@@ -1829,6 +1939,11 @@ function onGlobalKeydown(event: KeyboardEvent) {
     }
   }
 }
+
+const unmappedRow = ref<{ id: string; cell: string } | null>(null)
+watch([selected, orderedIds], () => {
+  if (selected.value || !orderedIds.value.includes(unmappedRow.value?.id || '')) unmappedRow.value = null
+})
 
 function resolveColumnFromSourceCell(sourceCell: string): string | undefined {
   const cellPart = (sourceCell.includes('!') ? sourceCell.split('!').pop() : sourceCell) ?? ''
@@ -1849,6 +1964,11 @@ async function routeTarget() {
   const cellParam =
     typeof route.query.cell === 'string' ? route.query.cell.trim() : ''
 
+  if (lexemeId && route.query.comment && !columnId) {
+    await locateByLexemeId(lexemeId)
+    if (selected.value?.lexemeId === lexemeId) openPanel('comments')
+    return
+  }
   if (lexemeId && columnId) {
     navigating = true
     try {
@@ -1873,7 +1993,15 @@ async function routeTarget() {
       )
       if (res.data.lexemeId && targetColumnId) {
         await locate({ lexemeId: res.data.lexemeId, columnId: targetColumnId })
-      } else toast.add({ title: '找不到此原表格對應的列', color: 'warning' })
+      } else {
+        const id = res.data.lexemeId
+        await locateByLexemeId(id)
+        if (selected.value?.lexemeId === id) {
+          selected.value = null
+          unmappedRow.value = { id, cell: cellParam }
+          await scrollToAnchor(id)
+        }
+      }
     } catch (err) {
       toast.add({
         title: extractFaanJyutError(err, '找不到指定原表格'),
@@ -1941,6 +2069,14 @@ onActivated(() => {
 function leavePage() {
   pageActive = false
   ++pageGeneration
+  const view = previousView.value
+  if (view) {
+    Object.assign(preferences.value, view.layout)
+    temporaryColumns.value = []
+    previousView.value = null
+    queuePreferences()
+    initialized = false
+  }
   void deactivate()
 }
 
@@ -2198,6 +2334,9 @@ watch(
   color: var(--jc-accent);
   text-decoration: underline;
   cursor: pointer;
+}
+@media (min-width: 1024px) {
+  .fj-work-area { position: relative; container: fj-work / inline-size; }
 }
 .fj-work-area {
   display: flex;

@@ -81,6 +81,8 @@
                 {{ opt.label }}
               </option>
             </datalist>
+              <span v-if="selectedTheme" class="text-xs">第 {{ selectedTheme.level }} 級 · {{ selectedTheme.label }}</span>
+              <button v-if="themeFailed" type="button" class="fp-mini" @click="loadThemes">重試載入詞場</button>
           </label>
           <label>
             行標記 (I)
@@ -110,7 +112,7 @@
                 <option value="composite">綜合音</option>
                 <option value="headword">代表字</option>
                 <option value="updatedAt">最近修改</option>
-                <option value="completeness">填寫完整度</option>
+                <option value="completeness">全表方音有讀音列數（不含無此詞）</option>
               </select>
               <select v-model="localSortDir" class="fp-field w-16">
                 <option value="asc">升序</option>
@@ -185,6 +187,16 @@ const open = ref(false)
 const localRules = ref<ColumnFilterRule[]>([])
 const localLogic = ref<'and' | 'or'>('and')
 const themeSearch = ref('')
+const themeFailed = ref(false)
+const selectedTheme = computed(() => props.themeOptions.find(opt => opt.value === themeSearch.value.trim()))
+async function loadThemes() {
+  themeFailed.value = false
+  try {
+    await props.loadThemeOptions?.()
+  } catch {
+    themeFailed.value = true
+  }
+}
 const localRowMark = ref('')
 const localHasComments = ref(false)
 const localSource = ref<'' | 'platform' | 'import'>('')
@@ -214,7 +226,7 @@ watch(open, (isOpen) => {
   localRegex.value = props.regex
   localSortBy.value = props.sortBy
   localSortDir.value = props.sortDir
-  void props.loadThemeOptions?.().catch(() => {})
+  void loadThemes()
 })
 
 function addRule() {

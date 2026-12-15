@@ -64,5 +64,5 @@ export function copyGridText(rows: Map<string, WorkspaceRow>, cells: CellAddress
     }
     lines.at(-1)!.push(encodeGridText(faanJyutCellInputValue(rows.get(lexemeId)!.cells[columnId])))
   }
-  return lines.map(row => row.join('\t')).join('\n')
+  return lines.map(row => row.length === 1 && row[0] === '' ? '""' : row.join('\t')).join('\n')
 }

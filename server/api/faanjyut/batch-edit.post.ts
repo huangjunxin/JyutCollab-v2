@@ -12,6 +12,7 @@ import { writeWorkspaceCell } from '../../utils/faanjyut/cell-service'
 
 const Body = z.object({
   sessionId: z.string().min(1).max(128),
+  operationId: z.string().uuid().optional(),
   ackWarnings: z.array(z.string()).optional(),
   items: z
     .array(
@@ -86,7 +87,7 @@ export default defineEventHandler(async (event) => {
         const { lexemeId, columnId, value, baseVersion, restoreNull } = item
         const result = await writeWorkspaceCell({
           session, db, lexeme: byLexeme.get(lexemeId)!, column: byColumn.get(columnId)!,
-          rawValue: value, baseVersion, restoreNull, user, now, emitEvent: true,
+          rawValue: value, baseVersion, restoreNull, user, now, emitEvent: true, operationId: body.operationId,
         })
         if (result.changed) updated.push({ lexemeId, columnId, ...result })
       }
