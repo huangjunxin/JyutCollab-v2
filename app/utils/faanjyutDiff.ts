@@ -10,9 +10,19 @@ export function diffStrings(beforeText: string, afterText: string): DiffSegment[
   const a = Array.from(beforeText)
   const b = Array.from(afterText)
   if (a.length * b.length > 40000) {
+    let head = 0
+    let tail = 0
+    const length = Math.min(a.length, b.length)
+    while (head < length && a[head] === b[head]) head++
+    while (head + tail < length && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
     const result: DiffSegment[] = []
-    if (beforeText) result.push({ type: 'remove', text: beforeText })
-    if (afterText) result.push({ type: 'add', text: afterText })
+    if (head) result.push({ type: 'equal', text: a.slice(0, head).join('') })
+    if (head || tail) {
+      result.push(...diffStrings(a.slice(head, a.length - tail).join(''), b.slice(head, b.length - tail).join('')))
+    } else {
+      result.push({ type: 'remove', text: beforeText }, { type: 'add', text: afterText })
+    }
+    if (tail) result.push({ type: 'equal', text: a.slice(-tail).join('') })
     return result
   }
 

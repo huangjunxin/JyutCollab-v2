@@ -1,15 +1,26 @@
 <template>
   <div class="fj-workspace">
-    <template v-if="isMobile">
       <FaanjyutMobileWorkbench
+        v-if="isMobile"
+        ref="mobile"
+        v-model:view-mode="mobileMode"
+        :selected="selected"
+        :editing="editing"
+        :sync-label="syncStatus.label"
+        @reconnect="refreshAtAnchor"
+        @select="select"
+        @begin="beginCell"
+        @input="updateValue"
+        @finish="saveCard"
+        @park="parkDraft"
         :rows="rows"
         :columns="columns"
         :visible-columns="visibleColumns"
-        :visible-column-ids="preferences.matrixColumns"
+        :visible-column-ids="matrixColumns"
         :window-start="windowStart"
         :total-rows="orderedIds.length"
         :search-text="searchText"
-        :scope="query.scope"
+        :scope="searchScope"
         :cell-filter="query.cellFilter"
         :has-active-filters="activeFilterChips.length > 0 || !!query.q || !!query.cellFilter"
         :loading="loading || loadingWindow"
@@ -19,80 +30,19 @@
         :draft-count="draftList.length"
         :is-dark="isDark"
         @update:search-text="searchText = $event"
-        @update:scope="query.scope = $event as any"
-        @update:cell-filter="query.cellFilter = $event as any"
+        @filters="(scope, state) => { searchScope = scope; query.cellFilter = state; applySearch() }"
         @search="applySearch"
         @reset-filters="resetFilters"
-        @viewport="loadViewport"
-        @load-next-window="loadViewport(windowStart + rows.length + 10)"
+        @jump="jumpToRowNumber"
         @toggle-column="toggleColumnVisible"
-        @save-cell="saveMobileCell"
         @open-detail="openMobileDetail"
         @open-comments="showComments"
         @open-history="showHistory"
         @open-create="createOpen = true"
         @open-drafts="draftsOpen = true"
         @open-activity="openPanel('activity')"
-        @open-row-menu="openMobileRowMenu"
-      >
-        <template #grid>
-          <FaanjyutWorkspaceGrid
-            ref="grid"
-            :ids="orderedIds"
-            :rows="rows"
-            :columns="visibleColumns"
-            :widths="preferences.widths"
-            :frozen-column-ids="preferences.frozenColumnIds"
-            :selected="selected"
-            :selection-range="selectionRange"
-            :editing="editing"
-            :edit-value="editing?.value || ''"
-            :pending="pending"
-            :drafts="drafts"
-            :people="people"
-            :locks="locks"
-            :session-id="sessionId"
-            :acquiring="acquiring"
-            :write-enabled="writeEnabled"
-            :loading="loading || loadingWindow"
-            :density="preferences.density"
-            :show-group-headers="preferences.showGroupHeaders"
-            :is-dark="isDark"
-            :is-search-hit="isCellSearchHit"
-            @viewport="loadViewport"
-            @select="select"
-            @set-range="setSelectionRange"
-            @begin="beginCell"
-            @input="updateValue"
-            @finish="finish"
-            @navigate="navigate"
-            @undo="undo"
-            @redo="redo"
-            @copy="copyCell"
-            @paste-matrix="pasteMatrix"
-            @batch-edit="batchEdit"
-            @resize="resizeColumn"
-            @reorder-columns="reorderColumns"
-            @toggle-freeze="toggleFreeze"
-            @column-menu="openColumnMenu"
-            @cell-menu="openCellMenu"
-            @row-menu="openRowMenu"
-            @comments="showComments"
-            @open-search="focusSearchInput"
-            @open-jump="formulaBar?.openJump()"
-            @open-command-palette="commandOpen = true"
-          />
-          <footer class="fj-mobile-status">
-            <button v-if="selected" type="button" class="fj-button" @click="openPanel('detail')">詳情</button>
-            <button v-if="selected" type="button" class="fj-button" @click="openPanel('comments')">批註</button>
-            <button v-if="selected" type="button" class="fj-button" @click="openPanel('history')">歷史</button>
-            <span class="fj-count ml-auto">
-              {{ windowStart + (rows.length ? 1 : 0) }}–{{ windowStart + rows.length }} / {{ orderedIds.length }}
-            </span>
-          </footer>
-        </template>
-      </FaanjyutMobileWorkbench>
-    </template>
+        @open-row-menu="openRowMenu"
+      />
 
     <template v-else>
       <header class="fj-topbar">
@@ -155,7 +105,7 @@
         </div>
 
         <form class="fj-search-group" @submit.prevent="applySearch">
-          <select v-model="query.scope" class="fj-field" aria-label="搜尋範圍">
+          <select v-model="searchScope" class="fj-field" aria-label="搜尋範圍">
             <option value="all">全部資料</option>
             <option value="headword">字頭</option>
             <option value="definition">釋義</option>
@@ -169,7 +119,7 @@
             placeholder="搜尋字頭、釋義、方音… (Ctrl+F)"
             aria-label="篩選字表"
             maxlength="100"
-            @keydown.esc="resetFilters"
+            @keydown.esc="searchText = query.q; searchScope = query.scope"
           />
           <button class="fj-button fj-primary" type="submit">篩選</button>
           <template v-if="query.q">
@@ -184,7 +134,7 @@
             v-model="query.cellFilter"
             class="fj-field"
             aria-label="格狀態"
-            @change="refreshAtAnchor"
+            @change="syncUrlAndRefresh"
           >
             <option value="">所有狀態</option>
             <option value="null">未填</option>
@@ -197,7 +147,7 @@
             v-model="query.match"
             class="fj-field"
             aria-label="狀態匹配方式"
-            @change="refreshAtAnchor"
+            @change="syncUrlAndRefresh"
           >
             <option value="any">任一列</option>
             <option value="all">全部列</option>
@@ -271,7 +221,7 @@
         :is-admin="isAdmin"
         :density="preferences.density"
         :show-group-headers="preferences.showGroupHeaders"
-        :total-rows="orderedIds.length"
+        :total-rows="coverageTotal"
         :is-dark="isDark"
         @apply="applyToolbarSelection"
         @load-preset="loadPreset"
@@ -284,6 +234,8 @@
         @update:show-group-headers="updateGroupHeaders"
         @open-command-palette="commandOpen = true"
       />
+
+    </template>
 
       <div v-if="activeFilterChips.length" class="fj-chips-bar">
         <span class="fj-count">篩選：</span>
@@ -300,6 +252,13 @@
         <button type="button" class="fj-chip-clear" @click="resetFilters">清除全部</button>
       </div>
 
+      <div v-if="resultsStale && !error" class="fj-notice-banner">
+        <span>資料已變更，篩選及排序待更新。</span>
+        <button type="button" class="fj-link" @click="refreshAtAnchor">重新套用</button>
+      </div>
+      <div v-if="query.q && hiddenHit" class="fj-notice-banner">
+        <button type="button" class="fj-link" @click="locate(hiddenHit)">查看隱藏列命中 · {{ columns.find(c => c.id === hiddenHit?.columnId)?.label }}</button>
+      </div>
       <div v-if="orderChanged" class="fj-notice-banner">
         <span>其他協作者已調整詞條行序或新增詞條。</span>
         <button type="button" class="fj-link" @click="refreshAtAnchor">立即重新載入</button>
@@ -308,7 +267,7 @@
       <div v-if="previousView" class="fj-notice-banner">
         <span>已臨時調整篩選與顯示列以定位詞條。</span>
         <button type="button" class="fj-link" @click="returnToView">返回原來的視圖</button>
-        <button type="button" class="fj-link" @click="previousView = null">留在此視圖</button>
+        <button type="button" class="fj-link" @click="keepView">留在此視圖</button>
       </div>
 
       <div v-if="error" role="alert" class="fj-error">
@@ -318,6 +277,7 @@
       </div>
 
       <FaanjyutFormulaBar
+        v-if="!isMobile"
         ref="formulaBar"
         :selected="selected"
         :selected-row="selectedRow ?? undefined"
@@ -342,8 +302,8 @@
         @open-phonetics="openPanel('phonetics')"
       />
 
-      <div class="fj-work-area">
-        <div class="fj-table-area">
+      <div class="fj-work-area" :class="{ 'fj-cards-mode': cardsMode }">
+        <div v-if="!cardsMode" class="fj-table-area">
           <FaanjyutWorkspaceGrid
             ref="grid"
             :ids="orderedIds"
@@ -367,6 +327,9 @@
             :show-group-headers="preferences.showGroupHeaders"
             :is-dark="isDark"
             :is-search-hit="isCellSearchHit"
+            :match-columns="matchColumns"
+            :searching="!!query.q"
+            @locate="locate"
             @viewport="loadViewport"
             @select="select"
             @set-range="setSelectionRange"
@@ -391,6 +354,9 @@
             @open-command-palette="commandOpen = true"
           />
           <footer class="fj-status-bar">
+            <template v-if="isMobile && selected">
+              <button v-for="tab in mobileTabs" :key="tab.key" type="button" class="fj-link" @click="openPanel(tab.key)">{{ tab.label }}</button>
+            </template>
             <span>
               {{
                 loading || loadingWindow
@@ -429,7 +395,6 @@
           @undo-split="undoSplit"
         />
       </div>
-    </template>
 
     <FaanjyutContextMenu
       v-model:open="ctxOpen"
@@ -441,7 +406,7 @@
     <FaanjyutCommandPalette
       v-model:open="commandOpen"
       :columns="columns"
-      :visible-column-ids="preferences.matrixColumns"
+      :visible-column-ids="matrixColumns"
       :presets="preferences.presets"
       :total-rows="orderedIds.length"
       :is-dark="isDark"
@@ -453,6 +418,7 @@
     <FaanjyutColumnSettingsModal
       v-model:open="columnSettingsOpen"
       :column="settingsColumn"
+      :write-enabled="writeEnabled"
       @saved="refreshAtAnchor"
     />
     <FaanjyutRowOperationsModal
@@ -567,7 +533,7 @@
             <div class="fj-count">他人目前值（對比原值）</div>
             <div class="fj-diff-box">
               <template
-                v-for="(seg, idx) in diffStrings(conflicts.baseValue || '', cellValue(getCell(conflicts)))"
+                v-for="(seg, idx) in diffStrings(conflicts.baseValue || '', conflictBase.value)"
                 :key="idx"
               >
                 <del v-if="seg.type === 'remove'" class="fj-del">{{ seg.text }}</del>
@@ -591,9 +557,9 @@
           </div>
           <div class="fj-diff-block">
             <div class="fj-count">最終合併結果（可直接編輯後儲存）</div>
-            <button class="fj-link mr-2" @click="mergedConflictValue = cellValue(getCell(conflicts))">取目前值</button>
-            <button class="fj-link" @click="mergedConflictValue = conflicts.value">取我的草稿</button>
-            <textarea v-model="mergedConflictValue" class="fj-merge-textarea" rows="3" />
+            <button class="fj-link mr-2" @click="mergedConflictValue = conflictBase.value; mergeChosen = true">取目前值</button>
+            <button class="fj-link" @click="mergedConflictValue = conflicts.value; mergeChosen = true">取我的草稿</button>
+            <textarea v-model="mergedConflictValue" placeholder="選取版本或輸入合併結果" @input="mergeChosen = true" class="fj-merge-textarea" rows="3" />
           </div>
           <div class="flex gap-2 mt-3 justify-end">
             <button type="button" class="fj-button" @click="discardConflict">
@@ -602,7 +568,7 @@
             <button type="button" class="fj-button" @click="conflicts = null">
               保留草稿稍後處理
             </button>
-            <button type="button" class="fj-button fj-primary"  :disabled="merging" @click="saveMergedConflict">
+            <button type="button" class="fj-button fj-primary" :disabled="merging || !mergeChosen" @click="saveMergedConflict">
               儲存合併結果
             </button>
           </div>
@@ -656,6 +622,7 @@ import { useMobileBreakpoint } from '~/composables/useMobileBreakpoint'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 import { copyGridText, isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
+import { workspaceQuery, queryParams } from '~/utils/faanjyutQuery'
 import { diffStrings } from '~/utils/faanjyutDiff'
 
 defineOptions({ name: 'faanjyut-matrix' })
@@ -700,6 +667,7 @@ const {
   draftList,
   preferences,
   visibleColumns,
+  matrixColumns, temporaryColumns, matchColumns, coverageTotal, resultsStale, reconnect, parkDraft,
   query,
   sessionId,
   commentEvent,
@@ -746,6 +714,8 @@ const grid = ref<{
   scrollToRow: (index: number) => void
   reveal: (address: CellAddress) => void
   getAnchor: () => string | undefined
+  scrollLeft: number
+  restoreScroll: (x: number) => void
   viewportWidth: number
   orderedColumns: WorkspaceColumn[]
 }>()
@@ -754,6 +724,19 @@ const formulaBar = ref<{ openJump: () => void }>()
 const searchInputEl = ref<HTMLInputElement>()
 
 const searchText = ref('')
+const searchScope = ref(query.scope)
+const mobileMode = ref<'cards' | 'grid'>('cards')
+const cardsMode = computed(() => isMobile.value && mobileMode.value === 'cards')
+const mobile = ref<{ reveal: (id: string) => void; getAnchor: () => string | undefined }>()
+const mobileTabs = [{ key: 'detail', label: '詳情' }, { key: 'comments', label: '批註' }, { key: 'history', label: '歷史' }] as const
+const hiddenHit = computed(() => {
+  if (!query.q) return
+  const shown = new Set(matrixColumns.value)
+  for (const id of orderedIds.value) {
+    const columnId = matchColumns.value[id]?.find(col => !shown.has(col))
+    if (columnId) return { lexemeId: id, columnId }
+  }
+})
 const panelOpen = useState<boolean>('faanjyut-panel-open', () => false)
 const panelTab = ref<
   'activity' | 'history' | 'comments' | 'detail' | 'phonetics' | 'trash'
@@ -770,6 +753,7 @@ const rowAction = ref<RowAction>('move')
 const themeOpen = ref(false)
 const themeRow = ref('')
 const themeRestore = ref<{
+  restoreNull?: boolean
   columnId: string
   value: string
   expectedVersion: number
@@ -780,6 +764,7 @@ const lastCreatedLexemeId = ref<string | null>(null)
 const mergedConflictValue = ref('')
 const conflictBase = ref({ version: 0, value: '' })
 const merging = ref(false)
+const mergeChosen = ref(false)
 const copying = ref(false)
 const retrying = ref(false)
 
@@ -874,7 +859,7 @@ const activeFilterChips = computed(() => {
     const stateMap = { null: '未填', normal: '有值', absent: '無此詞', cleared: '已清空' }
     chips.push({
       key: 'cellFilter',
-      label: `格狀態: ${stateMap[query.cellFilter]}`,
+      label: `${query.match === 'any' ? '任一列' : '全部列'}: ${stateMap[query.cellFilter]}`,
       remove: () => {
         query.cellFilter = ''
         void syncUrlAndRefresh()
@@ -887,7 +872,7 @@ const activeFilterChips = computed(() => {
     const stateLabel = { null: '未填', normal: '有值', absent: '無此詞', cleared: '已清空' }[r.state]
     chips.push({
       key: `col-${i}-${r.columnId}`,
-      label: `${colName}: ${stateLabel}`,
+      label: `${i ? query.columnFilterLogic === 'and' ? '且 ' : '或 ' : ''}${colName}: ${stateLabel}`,
       remove: () => {
         query.columnFilters.splice(i, 1)
         void syncUrlAndRefresh()
@@ -980,16 +965,16 @@ let pageGeneration = 0
 let activeUserId: string | undefined
 
 const previousView = ref<{
-  q: string
-  scope: typeof query.scope
-  cellFilter: typeof query.cellFilter
-  columns: string[]
+  params: Record<string, string>
   anchor?: string
+  selection: CellAddress | null
+  left: number
 } | null>(null)
 
 watch(conflicts, (c) => {
   if (!c) return
-  mergedConflictValue.value = c.value
+  mergedConflictValue.value = ''
+  mergeChosen.value = false
   conflictBase.value = { version: getCell(c)?.version ?? 0, value: cellValue(getCell(c)) }
 })
 
@@ -1037,41 +1022,41 @@ function reconcileSelection() {
   }
 }
 
-async function refreshAtAnchor() {
-  const anchor = grid.value?.getAnchor() || selected.value?.lexemeId
-  await refresh(anchor, true)
-  reconcileSelection()
-  grid.value?.scrollToRow(
-    anchor ? Math.max(0, orderedIds.value.indexOf(anchor)) : 0,
-  )
+function currentAnchor() {
+  return grid.value?.getAnchor() ?? mobile.value?.getAnchor() ?? selected.value?.lexemeId
 }
 
-function buildRouteQuery() {
-  return {
-    q: query.q || undefined,
-    scope: query.scope !== 'all' ? query.scope : undefined,
-    regex: query.regex ? 'true' : undefined,
-    cellFilter: query.cellFilter || undefined,
-    match: query.cellFilter && query.match !== 'any' ? query.match : undefined,
-    theme: query.theme || undefined,
-    rowMark: query.rowMark || undefined,
-    hasComments: query.hasComments ? 'true' : undefined,
-    source: query.source || undefined,
-    sortBy: query.sortBy !== 'matrixOrder' ? query.sortBy : undefined,
-    sortDir: query.sortDir !== 'asc' ? query.sortDir : undefined,
-  }
+async function scrollToAnchor(anchor?: string) {
+  await nextTick()
+  const index = Math.max(0, anchor ? orderedIds.value.indexOf(anchor) : 0)
+  grid.value?.scrollToRow(index)
+  const id = orderedIds.value[index]
+  if (id) mobile.value?.reveal(id)
+}
+
+async function refreshAtAnchor() {
+  reconnect()
+  const anchor = currentAnchor()
+  await refresh(anchor, true)
+  reconcileSelection()
+  await scrollToAnchor(anchor)
+}
+
+function syncSearch() {
+  searchText.value = query.q
+  searchScope.value = query.scope
 }
 
 async function syncUrlAndRefresh() {
-  await finish()
-  await router.replace({ query: buildRouteQuery() })
   await refresh()
+  if (error.value) syncSearch()
+  await router.replace({ query: queryParams(query) })
   reconcileSelection()
-  grid.value?.scrollToRow(0)
+  await scrollToAnchor()
 }
 
 async function applySearch() {
-  previousView.value = null
+  query.scope = searchScope.value
   query.q = searchText.value.trim()
   await syncUrlAndRefresh()
 }
@@ -1087,42 +1072,19 @@ async function applyAdvancedFilter(payload: {
   sortBy: WorkspaceSortBy
   sortDir: 'asc' | 'desc'
 }) {
-  query.columnFilters = payload.columnFilters
-  query.columnFilterLogic = payload.columnFilterLogic
-  query.theme = payload.theme
-  query.rowMark = payload.rowMark
-  query.hasComments = payload.hasComments
-  query.source = payload.source
-  query.regex = payload.regex
-  query.sortBy = payload.sortBy
-  query.sortDir = payload.sortDir
+  Object.assign(query, payload)
   await syncUrlAndRefresh()
 }
 
 async function resetFilters() {
-  searchText.value = ''
-  query.q = ''
-  query.cellFilter = ''
-  query.scope = 'all'
-  query.match = 'any'
-  query.regex = false
-  query.columnFilters = []
-  query.theme = ''
-  query.rowMark = ''
-  query.hasComments = false
-  query.source = ''
-  query.sortBy = 'matrixOrder'
-  query.sortDir = 'asc'
-  previousView.value = null
+  Object.assign(query, workspaceQuery())
+  syncSearch()
   await syncUrlAndRefresh()
 }
 
 async function jumpSearchHit(direction: 1 | -1) {
-  const hit = findNextHit(direction, grid.value?.orderedColumns)
-  if (hit) {
-    await select(hit)
-    grid.value?.reveal(hit)
-  }
+  const hit = findNextHit(direction)
+  if (hit) await locate(hit)
 }
 
 async function jumpToRowNumber(target: number) {
@@ -1133,76 +1095,57 @@ async function jumpToRowNumber(target: number) {
     })
     return
   }
-  await finish()
-  await loadWindow(target - 1, true)
-  grid.value?.scrollToRow(target - 1)
   const columnId = selected.value?.columnId || visibleColumns.value[0]?.id
-  if (columnId) {
-    await select({ lexemeId: orderedIds.value[target - 1]!, columnId })
-  }
+  if (columnId) await locate({ lexemeId: orderedIds.value[target - 1]!, columnId })
 }
 
 async function jumpToColumn(columnId: string) {
-  if (!preferences.value.matrixColumns.includes(columnId)) {
-    preferences.value.matrixColumns = [...preferences.value.matrixColumns, columnId]
-    queuePreferences()
-    await loadWindow(windowStart.value, true)
+  if (!matrixColumns.value.includes(columnId)) {
+    await changeColumns([...preferences.value.matrixColumns, columnId])
   }
-  const targetLexemeId =
-    selected.value?.lexemeId || rows.value[0]?.id || orderedIds.value[0]
-  if (targetLexemeId) {
-    await select({ lexemeId: targetLexemeId, columnId })
-    await nextTick()
-    grid.value?.reveal({ lexemeId: targetLexemeId, columnId })
-  }
+  const lexemeId = selected.value?.lexemeId && orderedIds.value.includes(selected.value.lexemeId)
+    ? selected.value.lexemeId : rows.value[0]?.id
+  if (lexemeId) await locate({ lexemeId, columnId })
 }
 
 async function locate(address: CellAddress) {
-  await finish()
-  if (!columns.value.some((column) => column.id === address.columnId)) {
-    toast.add({ title: '此列已移除，草稿仍會保留', color: 'warning' })
+  if (!columns.value.some(c => c.id === address.columnId)) {
+    toast.add({ title: '此列已移除', color: 'warning' })
     return
   }
-  if (
-    !previousView.value &&
-    (!orderedIds.value.includes(address.lexemeId) ||
-      !preferences.value.matrixColumns.includes(address.columnId))
-  ) {
-    previousView.value = {
-      q: query.q,
-      scope: query.scope,
-      cellFilter: query.cellFilter,
-      columns: [...preferences.value.matrixColumns],
-      anchor: grid.value?.getAnchor(),
+  await finish()
+  const missing = !orderedIds.value.includes(address.lexemeId)
+  const hidden = !matrixColumns.value.includes(address.columnId)
+  if (missing || hidden) {
+    previousView.value ??= {
+      params: queryParams(query), anchor: currentAnchor(),
+      selection: selected.value, left: grid.value?.scrollLeft ?? 0,
     }
   }
-  if (!orderedIds.value.includes(address.lexemeId)) {
-    query.q = ''
-    searchText.value = ''
-    query.cellFilter = ''
-    query.columnFilters = []
-    query.theme = ''
-    query.rowMark = ''
-    query.hasComments = false
+  if (hidden) temporaryColumns.value.push(address.columnId)
+  if (missing || (hidden && query.cellFilter)) {
+    if (missing) {
+      Object.assign(query, workspaceQuery())
+      syncSearch()
+    }
     await refresh(address.lexemeId)
-  }
-  if (!orderedIds.value.includes(address.lexemeId)) {
-    await navigateTo(`/faanjyut/lexemes/${address.lexemeId}`)
-    return
-  }
-  if (
-    !preferences.value.matrixColumns.includes(address.columnId) &&
-    columns.value.some((c) => c.id === address.columnId)
-  ) {
-    preferences.value.matrixColumns.push(address.columnId)
-    queuePreferences()
+    if (error.value) return
+    if (!missing && !orderedIds.value.includes(address.lexemeId)) {
+      query.cellFilter = ''
+      await refresh(address.lexemeId)
+    }
   }
   const index = orderedIds.value.indexOf(address.lexemeId)
-  await loadWindow(index, true)
+  if (index < 0) {
+    toast.add({ title: '詞條未在字表中，請檢查回收站', color: 'warning' })
+    return
+  }
+  await loadWindow(index)
+  if (!rows.value.some(row => row.id === address.lexemeId)) return
   await select(address)
   await nextTick()
-  grid.value?.scrollToRow(index)
   grid.value?.reveal(address)
+  mobile.value?.reveal(address.lexemeId)
 }
 
 async function locateByLexemeId(lexemeId: string) {
@@ -1210,23 +1153,40 @@ async function locateByLexemeId(lexemeId: string) {
   if (columnId) await locate({ lexemeId, columnId })
 }
 
+async function keepView() {
+  const ids = matrixColumns.value
+  temporaryColumns.value = []
+  previousView.value = null
+  await changeColumns(ids)
+  await router.replace({ query: queryParams(query) })
+}
+
 async function returnToView() {
   const view = previousView.value
   if (!view) return
   await finish()
-  query.q = view.q
-  searchText.value = view.q
-  query.scope = view.scope
-  query.cellFilter = view.cellFilter
-  preferences.value.matrixColumns = view.columns
-  queuePreferences()
+  temporaryColumns.value = []
+  Object.assign(query, workspaceQuery(view.params))
+  syncSearch()
   await refresh(view.anchor)
-  reconcileSelection()
-  grid.value?.scrollToRow(
-    view.anchor ? Math.max(0, orderedIds.value.indexOf(view.anchor)) : 0,
-  )
+  if (error.value) return
+  selected.value = null
+  if (view.selection && orderedIds.value.includes(view.selection.lexemeId) && matrixColumns.value.includes(view.selection.columnId)) {
+    await select(view.selection)
+  }
   previousView.value = null
+  await router.replace({ query: view.params })
+  await scrollToAnchor(view.anchor)
+  grid.value?.restoreScroll(view.left)
 }
+
+watch(cardsMode, async () => {
+  await nextTick()
+  if (selected.value) {
+    grid.value?.reveal(selected.value)
+    mobile.value?.reveal(selected.value.lexemeId)
+  }
+})
 
 async function beginCell(address: CellAddress, replacement?: string) {
   const lock = locks.value[addressKey(address)]
@@ -1239,7 +1199,10 @@ async function beginCell(address: CellAddress, replacement?: string) {
     return
   }
   const column = columns.value.find((c) => c.id === address.columnId)
-  if (batchBusy.value) return
+  if (batchBusy.value || resultsStale.value && error.value) {
+    toast.add({ title: '待資料更新後再編輯', color: 'warning' })
+    return
+  }
   if (!rows.value.some(r => r.id === address.lexemeId) || loading.value || (loadingWindow.value && !getCell(address))) {
     toast.add({ title: '請等候資料載入後再編輯', color: 'warning' })
     return
@@ -1272,8 +1235,11 @@ async function applySingleCellOp(val: string) {
   ])
 }
 
-async function saveMobileCell(address: CellAddress, val: string) {
-  await batchEdit([{ ...address, value: val }])
+async function saveCard() {
+  const session = editing.value
+  if (!session) return
+  const ok = await finish()
+  if (!ok && !conflicts.value && !warnings.value) draftsOpen.value = true
 }
 
 async function pasteMatrix(start: CellAddress, matrix: string[][]) {
@@ -1363,15 +1329,8 @@ function openMobileDetail(lexemeId: string) {
   void navigateTo(`/faanjyut/lexemes/${encodeURIComponent(lexemeId)}`)
 }
 
-function openMobileRowMenu(lexemeId: string) {
-  openRowMenu(
-    lexemeId,
-    new MouseEvent('contextmenu', { clientX: 160, clientY: 220 }),
-  )
-}
-
 function showColumnSettings(column: WorkspaceColumn) {
-  if (isAdmin.value) {
+  if (isAdmin.value && writeEnabled.value) {
     settingsColumn.value = column
     columnSettingsOpen.value = true
   }
@@ -1479,7 +1438,7 @@ function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
       key: 'filter-filled',
       label: '篩選：此列有值',
       action: () => {
-        query.columnFilters = [{ columnId: column.id, state: 'normal' }]
+        query.columnFilters = [...query.columnFilters.filter(r => r.columnId !== column.id), { columnId: column.id, state: 'normal' }]
         void syncUrlAndRefresh()
       },
     },
@@ -1487,7 +1446,7 @@ function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
       key: 'filter-null',
       label: '篩選：此列未填',
       action: () => {
-        query.columnFilters = [{ columnId: column.id, state: 'null' }]
+        query.columnFilters = [...query.columnFilters.filter(r => r.columnId !== column.id), { columnId: column.id, state: 'null' }]
         void syncUrlAndRefresh()
       },
     },
@@ -1509,6 +1468,7 @@ function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
       ? [
           {
             key: 'settings',
+            disabled: !writeEnabled.value,
             label: '編輯列標題、代表色與備註',
             action: () => showColumnSettings(column),
           },
@@ -1573,8 +1533,9 @@ function restoreRow(id: string) {
   openRowOperation('restore', id)
 }
 
-async function rowsChanged() {
+async function rowsChanged(result: { action: string; lexemeId: string; targetId?: string }) {
   await refreshAtAnchor()
+  if (result.action !== 'delete') await locateByLexemeId(result.targetId || result.lexemeId)
   if (panelOpen.value && panelTab.value === 'trash') {
     await panels.value?.reload()
   }
@@ -1785,7 +1746,7 @@ async function returnToWarning() {
 async function restoreDraft(draft: CellDraft) {
   draftsOpen.value = false
   await locate(draft)
-  await begin(draft, undefined, true)
+  if (workspace.sameCell(selected.value, draft)) await begin(draft, undefined, true)
 }
 
 async function retrySingleDraft(draft: CellDraft) {
@@ -1827,6 +1788,7 @@ async function restoreHistory(payload: {
     themeRestore.value = {
       columnId: payload.target.columnId,
       value: payload.value,
+      restoreNull: payload.restoreNull,
       expectedVersion: payload.expectedVersion,
     }
     themeOpen.value = true
@@ -1855,10 +1817,11 @@ function focusSearchInput() {
 }
 
 function onGlobalKeydown(event: KeyboardEvent) {
-  if (!pageActive) return
+  if (!pageActive || event.defaultPrevented || event.isComposing ||
+      (event.target instanceof Element && event.target.closest('[role="dialog"], [role="alertdialog"], .panel, [contenteditable="true"]'))) return
   if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
     event.preventDefault()
-    commandOpen.value = !commandOpen.value
+    commandOpen.value = true
   } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'f') {
     if (!isMobile.value) {
       event.preventDefault()
@@ -1879,7 +1842,7 @@ function resolveColumnFromSourceCell(sourceCell: string): string | undefined {
   const matched = letter
     ? columns.value.find((c) => c.sourceColumnLetter?.toUpperCase() === letter)
     : undefined
-  return matched?.id ?? visibleColumns.value[0]?.id ?? columns.value[0]?.id
+  return matched?.id
 }
 
 async function routeTarget() {
@@ -1895,6 +1858,7 @@ async function routeTarget() {
     navigating = true
     try {
       await locate({ lexemeId, columnId })
+      if (route.query.comment) openPanel('comments')
     } finally {
       navigating = false
     }
@@ -1914,7 +1878,7 @@ async function routeTarget() {
       )
       if (res.data.lexemeId && targetColumnId) {
         await locate({ lexemeId: res.data.lexemeId, columnId: targetColumnId })
-      }
+      } else toast.add({ title: '找不到此原表格對應的列', color: 'warning' })
     } catch (err) {
       toast.add({
         title: extractFaanJyutError(err, '找不到指定原表格'),
@@ -1926,29 +1890,15 @@ async function routeTarget() {
   }
 }
 
-function hydrateQueryFromRoute() {
-  const q = route.query
-  const routeQ = typeof q.q === 'string' ? q.q : ''
-  query.q = routeQ
-  searchText.value = routeQ
-  if (typeof q.scope === 'string' && ['all', 'headword', 'definition', 'phonetic', 'key'].includes(q.scope)) {
-    query.scope = q.scope as any
+async function hydrateRoute(initial = false) {
+  const next = workspaceQuery(route.query)
+  if (initial || JSON.stringify(queryParams(next)) !== JSON.stringify(queryParams(query))) {
+    Object.assign(query, next)
+    syncSearch()
+    await refresh()
+    reconcileSelection()
+    await scrollToAnchor()
   }
-  query.regex = q.regex === 'true'
-  if (typeof q.cellFilter === 'string' && ['null', 'normal', 'absent', 'cleared'].includes(q.cellFilter)) {
-    query.cellFilter = q.cellFilter as any
-  }
-  if (typeof q.match === 'string' && ['any', 'all'].includes(q.match)) {
-    query.match = q.match as any
-  }
-  query.theme = typeof q.theme === 'string' ? q.theme : ''
-  query.rowMark = typeof q.rowMark === 'string' ? q.rowMark : ''
-  query.hasComments = q.hasComments === 'true'
-  query.source = q.source === 'platform' || q.source === 'import' ? q.source : ''
-  if (typeof q.sortBy === 'string' && ['matrixOrder', 'composite', 'headword', 'updatedAt', 'completeness'].includes(q.sortBy)) {
-    query.sortBy = q.sortBy as WorkspaceSortBy
-  }
-  query.sortDir = q.sortDir === 'desc' ? 'desc' : 'asc'
 }
 
 async function start() {
@@ -1962,17 +1912,9 @@ async function start() {
     activeUserId = currentUid
   }
   const activation = activate()
-  if (!initialized) {
-    initialized = true
-    hydrateQueryFromRoute()
-    await refresh()
-  } else {
-    const routeQ = typeof route.query.q === 'string' ? route.query.q : ''
-    if (routeQ !== query.q) {
-      hydrateQueryFromRoute()
-      await refresh()
-    }
-  }
+  const initial = !initialized
+  initialized = true
+  await hydrateRoute(initial)
   if (!pageActive || generation !== pageGeneration) return
   await activation
   if (!pageActive || generation !== pageGeneration) return
@@ -2022,22 +1964,11 @@ onBeforeRouteLeave(async () => {
 })
 
 watch(
-  () => [route.query.lexeme, route.query.column, route.query.cell],
-  () => {
-    if (pageActive && initialized) void routeTarget()
-  },
-)
-
-watch(
-  () => route.query.q,
-  (nextQ) => {
-    if (!pageActive || !initialized) return
-    const normalized = typeof nextQ === 'string' ? nextQ : ''
-    if (normalized !== query.q) {
-      query.q = normalized
-      searchText.value = normalized
-      void refresh()
-    }
+  () => route.fullPath,
+  async () => {
+    if (!pageActive || !initialized || navigating || route.path !== '/faanjyut') return
+    await hydrateRoute()
+    await routeTarget()
   },
 )
 
@@ -2062,6 +1993,7 @@ watch(
 </script>
 
 <style scoped>
+.fj-work-area.fj-cards-mode { flex: none; }
 .fj-workspace {
   height: 100%;
   min-height: 0;

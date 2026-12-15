@@ -49,7 +49,8 @@
               <div class="preview-cell" :style="previewDarkNull">（暗色微染）</div>
             </div>
           </div>
-          <p v-if="contrastWarning" class="warn">{{ contrastWarning }}</p>
+          <p class="text-xs">已填格對比度 · 亮色 {{ lightRatio }} · 暗色 {{ darkRatio }}</p>
+        <p v-if="contrastWarning" class="warn">{{ contrastWarning }}</p>
         </div>
 
         <label>
@@ -62,7 +63,7 @@
           <UButton color="neutral" variant="soft" :disabled="saving" @click="close(false)">
             取消
           </UButton>
-          <UButton :loading="saving" :disabled="!label" @click="save">
+          <UButton :loading="saving" :disabled="!label || !writeEnabled" @click="save">
             儲存
           </UButton>
         </div>
@@ -81,7 +82,9 @@ import {
   normalizeHex,
 } from '~/utils/faanjyutColor'
 
-const props = defineProps<{ open: boolean; column: WorkspaceColumn | null }>()
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
+
+const props = defineProps<{ writeEnabled: boolean; open: boolean; column: WorkspaceColumn | null }>()
 const emit = defineEmits<{ 'update:open': [boolean]; saved: [] }>()
 
 const label = ref('')
@@ -113,6 +116,13 @@ const previewDarkHeader = computed(() => getColumnHeaderStyle(previewColumn.valu
 const previewDarkCell = computed(() => getColumnCellStyle(previewColumn.value, 'normal', 'juot9', true))
 const previewDarkNull = computed(() => getColumnCellStyle(previewColumn.value, 'null', '', true))
 
+function ratio(style: { color: string; backgroundColor: string }) {
+  return contrastRatio(style.color, style.backgroundColor).toFixed(2) + ':1'
+}
+
+const lightRatio = computed(() => ratio(previewLightCell.value))
+const darkRatio = computed(() => ratio(previewDarkCell.value))
+
 const contrastWarning = computed(() => {
   if (!customBg.value || !customFg.value) return ''
   const bg = normalizeHex(color.value)
@@ -132,7 +142,7 @@ watch(
   () => [props.open, props.column] as const,
   ([open, column]) => {
     if (!open || !column) return
-    label.value = column.rawLabel || column.label
+    label.value = column.label
     shortLabel.value = column.shortLabel ?? ''
     fullName.value = column.fullName ?? ''
     note.value = column.sourceMeta?.note ?? ''
@@ -148,7 +158,8 @@ watch(
 )
 
 async function save() {
-  if (!props.column || !label.value) return
+  if (!props.column || !label.value || !props.writeEnabled || saving.value) return
+  const meta = resolveFaanjyutColumnMeta(props.column)
   saving.value = true
   error.value = ''
   try {
@@ -158,7 +169,9 @@ async function save() {
         columns: [
           {
             id: props.column.id,
-            label: label.value,
+            ...(meta.roleGroup === 'meta'
+              ? { displayLabel: label.value === meta.displayLabel ? '' : label.value }
+              : { label: label.value }),
             shortLabel: shortLabel.value,
             fullName: fullName.value,
             note: note.value,

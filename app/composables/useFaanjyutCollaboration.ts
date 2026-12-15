@@ -150,6 +150,7 @@ export function useFaanjyutCollaboration(options: {
         return
       }
       if (currentGen !== generation) return
+      if (events?.readyState === 1) connected.value = true
       if (result?.data?.users) {
         people.value = result.data.users
         nextPresenceSnapshot = Date.now() + PRESENCE_SNAPSHOT_INTERVAL_MS
@@ -222,8 +223,10 @@ export function useFaanjyutCollaboration(options: {
     events.onopen = () => {
       if (active && currentGen === generation) {
         connected.value = true
-        options.onReconnect()
-        if (!initial) void publishPresence(true)
+        if (!initial) {
+          options.onReconnect()
+          void publishPresence(true)
+        }
         initial = false
       }
     }
@@ -442,6 +445,12 @@ export function useFaanjyutCollaboration(options: {
     applyRemote,
     publishSelection,
     connect,
+    reconnect() {
+      if (!active || connected.value) return
+      openEventStream(generation, true)
+      if (!heartbeat) heartbeat = setInterval(tick, 10000)
+      void publishPresence(true)
+    },
     disconnect,
     resetCollaboration,
   }

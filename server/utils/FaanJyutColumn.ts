@@ -40,6 +40,7 @@ export interface IFaanJyutColumn {
   sourceRole: 'domestic' | 'external' | 'boundary' | 'meta' | 'check' | 'skipped'
   projectionTarget: 'entry' | 'externalEtymon' | 'lexemeMeta' | 'link' | 'comment' | 'none' | 'custom'
   label: string
+  displayLabel?: string
   shortLabel?: string
   fullName?: string
   fullNameNote?: string
@@ -93,6 +94,7 @@ const FaanJyutColumnSchema = new mongoose.Schema<IFaanJyutColumn>({
   sourceRole: { type: String, enum: ['domestic', 'external', 'boundary', 'meta', 'check', 'skipped'], required: true },
   projectionTarget: { type: String, enum: ['entry', 'externalEtymon', 'lexemeMeta', 'link', 'comment', 'none', 'custom'], required: true },
   label: { type: String, required: true },
+  displayLabel: { type: String },
   shortLabel: { type: String },
   fullName: { type: String },
   fullNameNote: { type: String },

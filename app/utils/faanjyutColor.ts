@@ -106,7 +106,9 @@ export function pickReadableTextColor(bgHex: string, preferredFg?: string): stri
   }
   const darkText = '#0f172a'
   const lightText = '#f8fafc'
-  return contrastRatio(bgHex, darkText) >= contrastRatio(bgHex, lightText) ? darkText : lightText
+  const text = contrastRatio(bgHex, darkText) >= contrastRatio(bgHex, lightText) ? darkText : lightText
+  if (contrastRatio(bgHex, text) >= 4.5) return text
+  return contrastRatio(bgHex, '#000000') >= 4.5 ? '#000000' : '#ffffff'
 }
 
 export function extractColumnBaseColor(column?: WorkspaceColumn | null): string | undefined {
@@ -129,15 +131,13 @@ export function getColumnHeaderStyle(column: WorkspaceColumn, isDark: boolean): 
     const fallbackBg = isDark ? '#273449' : '#e9edf3'
     return {
       backgroundColor: fallbackBg,
-      color: isDark ? '#f8fafc' : '#0f172a',
+      color: pickReadableTextColor(fallbackBg, extractColumnPreferredText(column)),
     }
   }
   const bg = isDark
     ? adaptColumnColorForDark(base, 'header')
     : adjustLightness(base, -0.045, 0.04)
-  const fg = isDark
-    ? pickReadableTextColor(bg)
-    : pickReadableTextColor(bg, extractColumnPreferredText(column))
+  const fg = pickReadableTextColor(bg, extractColumnPreferredText(column))
   return { backgroundColor: bg, color: fg, rawColor: base }
 }
 
@@ -187,14 +187,12 @@ export function getColumnCellStyle(
   if (!base) {
     return {
       backgroundColor: isDark ? '#1e293b' : '#ffffff',
-      color: isDark ? '#f8fafc' : '#1e293b',
+      color: pickReadableTextColor(isDark ? '#1e293b' : '#ffffff', extractColumnPreferredText(column)),
     }
   }
 
   const bg = isDark ? adaptColumnColorForDark(base, 'cell') : base
-  const fg = isDark
-    ? pickReadableTextColor(bg)
-    : pickReadableTextColor(bg, extractColumnPreferredText(column))
+  const fg = pickReadableTextColor(bg, extractColumnPreferredText(column))
   return { backgroundColor: bg, color: fg }
 }
 
@@ -206,12 +204,10 @@ export function getColumnSwatchStyle(column: WorkspaceColumn, isDark: boolean): 
   if (!base) {
     return {
       backgroundColor: isDark ? '#334155' : '#e2e8f0',
-      color: isDark ? '#f8fafc' : '#0f172a',
+      color: pickReadableTextColor(isDark ? '#334155' : '#e2e8f0', extractColumnPreferredText(column)),
     }
   }
   const bg = isDark ? adaptColumnColorForDark(base, 'header') : base
-  const fg = isDark
-    ? pickReadableTextColor(bg)
-    : pickReadableTextColor(bg, extractColumnPreferredText(column))
+  const fg = pickReadableTextColor(bg, extractColumnPreferredText(column))
   return { backgroundColor: bg, color: fg }
 }

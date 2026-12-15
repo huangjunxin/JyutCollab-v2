@@ -1,9 +1,9 @@
 <template>
-  <div class="fj-mobile">
+  <div class="fj-mobile" :class="{ 'is-grid': viewMode === 'grid' }">
     <div class="fj-m-topbar">
       <form class="fj-m-search-form" @submit.prevent="emit('search')">
         <input
-          :value="searchText"
+          :value="searchText" maxlength="100"
           class="fj-m-search"
           placeholder="搜尋字頭、釋義或方音…"
           aria-label="搜尋泛粵字表"
@@ -18,7 +18,7 @@
         class="fj-m-icon-btn"
         :class="{ active: hasActiveFilters }"
         aria-label="篩選"
-        @click="filterSheetOpen = true"
+        @click="scopeDraft = scope; stateDraft = cellFilter; filterSheetOpen = true"
       >
         篩
       </button>
@@ -58,6 +58,7 @@
       >
         網格
       </button>
+      <button class="fj-m-chip" type="button" @click="emit('reconnect')">{{ syncLabel }}</button>
       <span class="fj-m-count">{{ totalRows.toLocaleString() }} 行 · {{ visibleColumns.length }} 列</span>
       <button
         v-if="draftCount > 0"
@@ -72,8 +73,9 @@
       </button>
     </div>
 
-    <div v-if="viewMode === 'cards'" ref="cardScrollEl" class="fj-m-cards" @scroll.passive="onCardsScroll">
-      <article v-for="(row, idx) in rows" :key="row.id" class="fj-m-card">
+    <div v-if="viewMode === 'cards'" ref="cardScrollEl" class="fj-m-cards">
+      <button v-if="windowStart" class="fj-m-load-more" :disabled="loading" @click="emit('jump', windowStart)">上一批詞條</button>
+      <article v-for="(row, idx) in rows" :key="row.id" :data-row="row.id" class="fj-m-card" :class="{ current: selected?.lexemeId === row.id }">
         <header class="fj-m-card-head">
           <button
             type="button"
@@ -91,13 +93,13 @@
             type="button"
             class="fj-m-more"
             aria-label="詞條操作"
-            @click="emit('openRowMenu', row.id)"
+            @click="emit('openRowMenu', row.id, $event)"
           >
             ⋯
           </button>
         </header>
 
-        <div class="fj-m-def" @click="toggleExpandRow(row.id)">
+        <button type="button" class="fj-m-def text-left" :aria-expanded="expandedRows.has(row.id)" @click="toggleExpandRow(row.id)">
           <template v-if="sensesFor(row).length > 1">
             <div
               v-for="s in expandedRows.has(row.id) ? sensesFor(row) : sensesFor(row).slice(0, 2)"
@@ -111,23 +113,26 @@
             </span>
           </template>
           <template v-else>{{ row.definitionRaw || '—' }}</template>
-        </div>
-
+        </button>
         <div class="fj-m-dialects">
           <button
-            v-for="col in cardColumns"
+            v-for="col in columnsFor(row.id)"
             :key="col.id"
             type="button"
             class="fj-m-dialect-chip"
+            :class="{ current: selected?.lexemeId === row.id && selected.columnId === col.id }"
             @click="openCellSheet(row, col)"
           >
             <span class="fj-m-d-label" :style="swatchStyle(col)">{{ col.label }}</span>
             <span class="fj-m-d-val">
-              {{ cellDisplay(row.cells[col.id]) }}
+              {{ col.sourceColumnLetter === 'CZ' ? '查看／編輯' : cellDisplay(row.cells[col.id]) }}
               <span v-if="row.cells[col.id]?.commentCount" class="fj-m-c-badge">
-                {{ row.cells[col.id]?.commentCount }}
+                {{ row.cells[col.id]?.unresolvedCount || 0 }} 待處理 / {{ row.cells[col.id]?.commentCount }}
               </span>
             </span>
+          </button>
+          <button v-if="visibleColumns.length > 12" type="button" class="fj-m-chip" @click="expandedColumns.has(row.id) ? expandedColumns.delete(row.id) : expandedColumns.add(row.id)">
+            {{ expandedColumns.has(row.id) ? '收起' : '顯示全部 ' + visibleColumns.length + ' 列' }}
           </button>
         </div>
       </article>
@@ -137,17 +142,13 @@
       </div>
 
       <div v-if="totalRows > windowStart + rows.length" class="fj-m-pager">
-        <button type="button" class="fj-m-load-more" @click="emit('loadNextWindow')">
+        <button type="button" class="fj-m-load-more" :disabled="loading" @click="emit('jump', windowStart + rows.length + 1)">
           載入下一批詞條（目前 {{ windowStart + 1 }}–{{ windowStart + rows.length }} / {{ totalRows }}）
         </button>
       </div>
     </div>
 
-    <div v-else class="fj-m-grid-wrap">
-      <slot name="grid" />
-    </div>
-
-    <UModal v-model:open="sheetOpen" :title="sheetTitle" :ui="{ content: 'rounded-none' }">
+    <UModal :open="sheetOpen" @update:open="!$event && closeSheet()" :title="sheetTitle" :ui="{ content: 'rounded-none' }">
       <template #content>
         <div v-if="sheetRow && sheetCol" class="fj-m-sheet">
           <header class="fj-m-sheet-head">
@@ -157,27 +158,29 @@
               </span>
               <span class="fj-m-d-label" :style="swatchStyle(sheetCol)">{{ sheetCol.label }}</span>
             </div>
-            <button type="button" class="fj-m-icon-btn" aria-label="關閉" @click="closeSheet(true)">
+            <button type="button" class="fj-m-icon-btn" aria-label="關閉" @click="closeSheet()">
               ×
             </button>
           </header>
 
           <div class="fj-m-sheet-body">
             <textarea
-              v-model="sheetValue"
+              ref="inputEl"
+              :value="sheetValue"
+              @input="emit('input', ($event.target as HTMLTextAreaElement).value)"
               class="fj-m-sheet-input"
               rows="4"
-              :readonly="!writeEnabled || !sheetCol.canEdit"
+              :readonly="!editing"
               placeholder="輸入方音或釋義…"
             />
 
-            <div v-if="writeEnabled && sheetCol.canEdit" class="fj-m-sym-row">
+            <div v-if="editing" class="fj-m-sym-row">
               <button
                 v-for="sym in ['①', '②', '③', '④', '*', '\'', '/', ';', '～', '｜']"
                 :key="sym"
                 type="button"
                 class="fj-m-sym-btn"
-                @click="sheetValue += sym"
+                @mousedown.prevent @click="insertSymbol(sym)"
               >
                 {{ sym }}
               </button>
@@ -192,40 +195,40 @@
 
             <div class="fj-m-sheet-actions">
               <button
-                v-if="writeEnabled && sheetCol.canEdit"
+                v-if="editing && isLanguageColumn(sheetCol)"
                 type="button"
                 class="fj-m-action-btn"
-                @click="saveSheetValue('_')"
+                @click="emit('input', '_')"
               >
                 無此詞 _
               </button>
               <button
-                v-if="writeEnabled && sheetCol.canEdit"
+                v-if="editing"
                 type="button"
                 class="fj-m-action-btn"
-                @click="saveSheetValue('')"
+                @click="emit('input', '')"
               >
                 清空
               </button>
               <button
                 type="button"
                 class="fj-m-action-btn"
-                @click="emit('openComments', { lexemeId: sheetRow.id, columnId: sheetCol.id }); sheetOpen = false"
+                @click="closeSheet(); emit('openComments', { lexemeId: sheetRow.id, columnId: sheetCol.id })"
               >
                 批註
               </button>
               <button
                 type="button"
                 class="fj-m-action-btn"
-                @click="emit('openHistory', { lexemeId: sheetRow.id, columnId: sheetCol.id }); sheetOpen = false"
+                @click="closeSheet(); emit('openHistory', { lexemeId: sheetRow.id, columnId: sheetCol.id })"
               >
                 歷史
               </button>
               <button
-                v-if="writeEnabled && sheetCol.canEdit"
+                v-if="editing"
                 type="button"
                 class="fj-m-action-btn primary"
-                @click="saveSheetValue(sheetValue)"
+                @click="emit('finish')"
               >
                 儲存
               </button>
@@ -246,9 +249,7 @@
             <label class="fj-m-field-label">
               搜尋範圍
               <select
-                :value="scope"
-                class="fj-m-select"
-                @change="emit('update:scope', ($event.target as HTMLSelectElement).value)"
+                v-model="scopeDraft" class="fj-m-select"
               >
                 <option value="all">全部資料</option>
                 <option value="headword">字頭</option>
@@ -260,9 +261,7 @@
             <label class="fj-m-field-label">
               格狀態
               <select
-                :value="cellFilter"
-                class="fj-m-select"
-                @change="emit('update:cellFilter', ($event.target as HTMLSelectElement).value)"
+                v-model="stateDraft" class="fj-m-select"
               >
                 <option value="">所有狀態</option>
                 <option value="null">未填</option>
@@ -275,7 +274,7 @@
               <button type="button" class="fj-m-action-btn" @click="emit('resetFilters'); filterSheetOpen = false">
                 清除篩選
               </button>
-              <button type="button" class="fj-m-action-btn primary" @click="emit('search'); filterSheetOpen = false">
+              <button type="button" class="fj-m-action-btn primary" @click="emit('filters', scopeDraft, stateDraft); filterSheetOpen = false">
                 套用
               </button>
             </div>
@@ -311,16 +310,23 @@
 
 <script setup lang="ts">
 import type {
+  EditSession,
   CellAddress,
   WorkspaceCell,
   WorkspaceColumn,
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
+import type { workspaceQuery } from '~/utils/faanjyutQuery'
+import { isLanguageColumn } from '~/utils/faanjyutGrid'
 import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import { faanJyutCellInputValue } from '~/utils/faanjyutFormat'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
+type Query = ReturnType<typeof workspaceQuery>
 const props = defineProps<{
+  editing: EditSession | null
+  selected: CellAddress | null
+  syncLabel: string
   rows: WorkspaceRow[]
   columns: WorkspaceColumn[]
   visibleColumns: WorkspaceColumn[]
@@ -328,8 +334,8 @@ const props = defineProps<{
   windowStart: number
   totalRows: number
   searchText: string
-  scope: string
-  cellFilter: string
+  scope: Query['scope']
+  cellFilter: Query['cellFilter']
   hasActiveFilters: boolean
   loading: boolean
   writeEnabled: boolean
@@ -341,37 +347,52 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   'update:searchText': [string]
-  'update:scope': [string]
-  'update:cellFilter': [string]
+  filters: [scope: Query['scope'], state: Query['cellFilter']]
   search: []
   resetFilters: []
-  viewport: [index: number]
-  loadNextWindow: []
+  jump: [index: number]
   toggleColumn: [id: string]
-  saveCell: [address: CellAddress, value: string]
+  select: [address: CellAddress]
+  begin: [address: CellAddress]
+  input: [value: string]
+  finish: []
+  park: []
+  reconnect: []
   openDetail: [lexemeId: string]
   openComments: [address: CellAddress]
   openHistory: [address: CellAddress]
   openCreate: []
   openDrafts: []
   openActivity: []
-  openRowMenu: [lexemeId: string]
+  openRowMenu: [lexemeId: string, event: MouseEvent]
 }>()
 
-const viewMode = ref<'cards' | 'grid'>('cards')
+const viewMode = defineModel<'cards' | 'grid'>('viewMode', { required: true })
 const expandedRows = ref(new Set<string>())
-const sheetOpen = ref(false)
+const expandedColumns = ref(new Set<string>())
+const scopeDraft = ref(props.scope)
+const stateDraft = ref(props.cellFilter)
+const inputEl = ref<HTMLTextAreaElement>()
+const preview = ref<CellAddress | null>(null)
+const target = computed(() => props.editing ?? preview.value)
+const sheetOpen = computed(() => viewMode.value === 'cards' && !!target.value && !!sheetRow.value && !!sheetCol.value)
 const filterSheetOpen = ref(false)
 const columnsSheetOpen = ref(false)
-const sheetRow = ref<WorkspaceRow | null>(null)
-const sheetCol = ref<WorkspaceColumn | null>(null)
-const sheetValue = ref('')
+const sheetRow = computed(() => props.rows.find(r => r.id === target.value?.lexemeId))
+const sheetCol = computed(() => props.columns.find(c => c.id === target.value?.columnId))
+const sheetValue = computed(() => props.editing?.value ?? faanJyutCellInputValue(sheetRow.value?.cells[sheetCol.value?.id ?? '']))
 const showSheetPhon = ref(false)
 const cardScrollEl = ref<HTMLElement>()
 
-const cardColumns = computed(() =>
-  props.visibleColumns.filter((c) => c.sourceColumnLetter !== 'CZ').slice(0, 12),
-)
+const prioritized = computed(() => [...props.visibleColumns].sort((a, b) => Number(b.canEdit) - Number(a.canEdit)))
+function columnsFor(id: string) {
+  if (expandedColumns.value.has(id)) return props.visibleColumns
+  const list = prioritized.value.slice(0, 12)
+  const selected = props.selected
+  const current = selected?.lexemeId === id && props.visibleColumns.find(c => c.id === selected.columnId)
+  if (current && !list.includes(current)) list.unshift(current)
+  return list
+}
 
 const sheetTitle = computed(() =>
   sheetCol.value ? `${sheetCol.value.label} · 編輯` : '編輯格',
@@ -400,41 +421,53 @@ function toggleExpandRow(id: string) {
 }
 
 function openCellSheet(row: WorkspaceRow, col: WorkspaceColumn) {
-  sheetRow.value = row
-  sheetCol.value = col
-  sheetValue.value = faanJyutCellInputValue(row.cells[col.id])
+  const address = { lexemeId: row.id, columnId: col.id }
+  emit('select', address)
   showSheetPhon.value = false
-  sheetOpen.value = true
+  if (col.canEdit && props.writeEnabled) emit('begin', address)
+  else preview.value = address
 }
 
-function closeSheet(cancel = false) {
-  if (cancel) sheetOpen.value = false
+function closeSheet() {
+  preview.value = null
+  if (props.editing) emit('park')
 }
 
-function saveSheetValue(val: string) {
-  if (!sheetRow.value || !sheetCol.value) return
-  emit('saveCell', { lexemeId: sheetRow.value.id, columnId: sheetCol.value.id }, val)
-  sheetOpen.value = false
+function insertSymbol(symbol: string) {
+  const el = inputEl.value
+  if (!el) return
+  el.setRangeText(symbol, el.selectionStart, el.selectionEnd, 'end')
+  emit('input', el.value)
+  el.focus()
 }
 
 function toggleCol(id: string) {
   emit('toggleColumn', id)
 }
 
-function onCardsScroll() {
-  const el = cardScrollEl.value
-  if (!el) return
-  if (el.scrollTop + el.clientHeight >= el.scrollHeight - 180 && props.rows.length > 0) {
-    emit('viewport', props.windowStart + props.rows.length - 1)
-  }
+function cards() {
+  return Array.from(cardScrollEl.value?.querySelectorAll<HTMLElement>('[data-row]') ?? [])
 }
+
+function reveal(id: string) {
+  cards().find(card => card.dataset.row === id)?.scrollIntoView({ block: 'start' })
+}
+
+function getAnchor() {
+  const top = cardScrollEl.value?.getBoundingClientRect().top ?? 0
+  return cards().find(card => card.getBoundingClientRect().bottom > top)?.dataset.row
+}
+
+defineExpose({ reveal, getAnchor })
 </script>
 
 <style scoped>
+.fj-mobile.is-grid { flex: none; }
+.fj-mobile .current { outline: 2px solid var(--jc-accent); outline-offset: -2px; }
 .fj-mobile {
   display: flex;
   flex-direction: column;
-  height: 100%;
+  flex: 1;
   min-height: 0;
   background: var(--fj-bg);
   color: var(--fj-ink);

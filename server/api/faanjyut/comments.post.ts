@@ -71,6 +71,8 @@ export default defineEventHandler(async (event) => {
             id: randomUUID(),
             targetType: body.columnId ? 'cell' : 'lexeme',
             targetId,
+            lexemeId: body.lexemeId,
+            columnId: body.columnId,
             source: 'user_comment',
             authorId: user.id,
             authorDisplay: profile?.displayName || profile?.username,
@@ -89,7 +91,9 @@ export default defineEventHandler(async (event) => {
             type: 'system',
             title: '泛粵批註有新回覆',
             message: `${profile?.displayName || profile?.username || '協作者'}：${body.body.slice(0, 200)}`,
-            actionUrl: `/faanjyut/lexemes/${encodeURIComponent(body.lexemeId)}?tab=comments${body.columnId ? `&column=${encodeURIComponent(body.columnId)}` : ''}`,
+            actionUrl: body.columnId
+              ? '/faanjyut?' + new URLSearchParams({ lexeme: body.lexemeId, column: body.columnId, comment: comment.id })
+              : '/faanjyut/lexemes/' + encodeURIComponent(body.lexemeId) + '?tab=comments&comment=' + comment.id,
             isRead: false,
             createdAt: now,
           },

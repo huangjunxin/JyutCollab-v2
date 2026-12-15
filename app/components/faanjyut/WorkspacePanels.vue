@@ -1,7 +1,7 @@
 <template>
   <aside v-if="open" class="panel" aria-label="協作側欄">
     <header class="panel-header">
-      <div class="panel-tabs" role="tablist">
+      <div class="panel-tabs" role="tablist" @keydown="moveTab">
         <button
           v-for="item in visibleTabs"
           :key="item.id"
@@ -10,6 +10,7 @@
           class="panel-tab"
           :class="{ active: tab === item.id }"
           :aria-selected="tab === item.id"
+          :tabindex="tab === item.id ? 0 : -1"
           @click="emit('update:tab', item.id)"
         >
           {{ item.label }}
@@ -38,7 +39,7 @@
       </span>
     </div>
 
-    <div class="panel-body">
+    <div class="panel-body" role="tabpanel">
       <p v-if="loading" class="muted">載入中…</p>
       <p v-if="error" class="error">
         {{ error }} <button type="button" class="link" @click="load">重試</button>
@@ -88,7 +89,7 @@
             <div v-if="detail.externalMaterials.length" class="sub-block">
               <div class="sub-title">域外材料 ({{ detail.externalMaterials.length }})</div>
               <div
-                v-for="ext in detail.externalMaterials.slice(0, 8)"
+                v-for="ext in detail.externalMaterials"
                 :key="ext.languageCode"
                 class="ext-row"
               >
@@ -105,6 +106,9 @@
                     v-for="p in detail.pronunciations.filter((p) => p.cell.state !== 'null')"
                     :key="p.columnId"
                     class="pron-row"
+                      tabindex="0"
+                      @keydown.enter.prevent="($event.currentTarget as HTMLElement).click()"
+                      @keydown.space.prevent="($event.currentTarget as HTMLElement).click()"
                     @click="emit('navigate', { lexemeId: detail.header.id, columnId: p.columnId })"
                   >
                     <th>
@@ -145,6 +149,9 @@
           <p v-if="!target?.lexemeId" class="muted">選擇詞條或格查看批註</p>
           <template v-else>
             <div class="filter-strip">
+              <button v-if="target.columnId" type="button" class="mini-pill" :class="{ active: rowDiscussion }" @click="rowDiscussion = !rowDiscussion">
+                {{ rowDiscussion ? '返回此格' : '整行批註' }}
+              </button>
               <button
                 type="button"
                 class="mini-pill"
@@ -159,14 +166,14 @@
                 :class="{ active: commentFilter === 'all' }"
                 @click="commentFilter = 'all'"
               >
-                全部 ({{ comments.length }})
+                全部 ({{ commentTotal }})
               </button>
             </div>
             <article
               v-for="comment in filteredComments"
               :key="comment.id"
               class="record"
-              :class="{ reply: comment.replyTo }"
+              :class="{ reply: comment.replyTo, focused: comment.id === focusId }"
             >
               <div v-if="comment.replyTo" class="reply-ref">
                 回覆 {{ parentCommentSummary(comment.replyTo) }}
@@ -181,11 +188,11 @@
               </div>
               <p>{{ comment.content }}</p>
               <span v-if="comment.isResolved" class="meta">已解決</span>
-              <button type="button" class="link" @click="startReply(comment.id)">
+              <button v-if="writeEnabled" type="button" class="link" @click="startReply(comment.id)">
                 回覆
               </button>
               <button
-                v-if="user?.role === 'admin' || comment.authorId === user?.id"
+                v-if="writeEnabled && (user?.role === 'admin' || comment.authorId === user?.id)"
                 type="button"
                 class="link"
                 @click="setCommentStatus(comment)"
@@ -203,7 +210,8 @@
               {{ loadingMoreComments ? '載入中…' : '載入更多批註' }}
             </button>
             <p v-if="!filteredComments.length" class="muted">沒有符合的批註</p>
-            <form class="comment-form" @submit.prevent="submitComment">
+            <p v-if="!writeEnabled" class="muted">暫停寫入，批註只供閱讀。</p>
+            <form v-else class="comment-form" @submit.prevent="submitComment">
               <div v-if="replyTo" class="meta">
                 回覆 {{ parentCommentSummary(replyTo) }}
                 <button type="button" class="link" @click="replyTo = null">
@@ -212,7 +220,7 @@
               </div>
               <textarea
                 ref="commentTextarea"
-                v-model.trim="commentBody"
+                v-model="commentBody" maxlength="5000"
                 rows="3"
                 placeholder="寫下批註（Ctrl+Enter 發表）"
                 aria-label="批註內容"
@@ -222,7 +230,7 @@
                 type="submit"
                 size="sm"
                 :loading="submitting"
-                :disabled="!commentBody"
+                :disabled="submitting || !commentBody.trim()"
               >發表</UButton>
             </form>
           </template>
@@ -233,14 +241,14 @@
             選擇格查看歷史
           </p>
           <template v-else>
-            <article
-              v-for="item in rowHistory"
-              :key="`${item.action}:${item.targetId}:${item.createdAt}`"
+            <template v-for="item in timeline" :key="'action' in item ? item._id : item.id">
+            <article v-if="'action' in item"
               class="record"
             >
-              <div class="meta">{{ formatFaanJyutDateTime(item.createdAt) }}</div>
+              <div class="meta">{{ item.userDisplay }} · {{ formatFaanJyutDateTime(item.createdAt) }}</div>
               <div>
-                {{ rowActionLabel(item.action) }}
+                {{ rowActionLabel(item.action) }} · {{ item.sourceLabel }}
+                <span v-if="item.targetLabel"> → {{ item.targetLabel }}</span>
                 <span v-if="item.undoneAt"> · 已還原</span>
               </div>
               <button
@@ -252,7 +260,7 @@
                 還原拆分
               </button>
             </article>
-            <article v-for="item in history" :key="item.id" class="record">
+            <article v-else class="record">
               <div class="meta">
                 {{ item.userDisplay || faanJyutHistoryActorLabel(item.userId) }} ·
                 {{ formatFaanJyutDateTime(item.createdAt) }}
@@ -270,7 +278,7 @@
               </div>
               <template v-if="canRestoreCell">
                 <div v-if="confirmRestoreId === item.id" class="confirm-row">
-                  <span class="meta">還原為「{{ faanJyutDisplayValue(item.value, '空白') }}」？</span>
+                  <span class="meta">還原為「{{ restoreLabel(item) }}」？</span>
                   <button type="button" class="link" @click="confirmRestore(item)">
                     確認還原
                   </button>
@@ -282,12 +290,17 @@
                   v-else
                   type="button"
                   class="link"
-                  @click="confirmRestoreId = item.id"
+                  @click="restoreBefore = false; confirmRestoreId = item.id"
                 >
                   還原此值
                 </button>
+                <button v-if="confirmRestoreId !== item.id" type="button" class="link ml-3" @click="restoreBefore = true; confirmRestoreId = item.id">
+                  還原修改前的值
+                </button>
               </template>
             </article>
+            </template>
+            <button v-if="moreHistory" class="link" :disabled="historyBusy" @click="loadOlderHistory">載入更早歷史</button>
             <p v-if="!history.length && !rowHistory.length" class="muted">
               沒有歷史記錄
             </p>
@@ -312,12 +325,13 @@
             >
               僅看他人
             </button>
+            <button class="mini-pill" :class="{ active: perPerson }" @click="perPerson = !perPerson; load()">每人最近一筆</button>
             <button
               v-if="target?.columnId"
               type="button"
               class="mini-pill"
               :class="{ active: activityOnlyColumn }"
-              @click="activityOnlyColumn = !activityOnlyColumn; void load()"
+              @click="activityOnlyColumn = !activityOnlyColumn"
             >
               僅當前列
             </button>
@@ -343,7 +357,7 @@
             >
               {{ activityLexemeLabel(item.lexemeId) }} ·
               {{ columnLabel(item.columnId) }} ·
-              {{ faanJyutDisplayValue(item.value, '空白') }}
+              {{ faanJyutDisplayValue(item.previousValue, '空白') }} → {{ faanJyutDisplayValue(item.value, '空白') }}
             </button>
           </article>
           <button
@@ -364,8 +378,13 @@
               {{ row.representativeChar?.display || row.sourceKey || row.id }} ·
               {{ row.definitionRaw || '—' }}
             </div>
+            <div v-if="row.archive" class="meta">
+              {{ row.archive.reason }} · {{ row.archive.userDisplay || '未記錄操作人' }}
+              <span v-if="row.archive.createdAt"> · {{ formatFaanJyutDateTime(row.archive.createdAt) }}</span>
+              <span v-if="!row.archive.canRestore"> · 不可單獨還原</span>
+            </div>
             <button
-              v-if="canRestoreRow"
+              v-if="canRestoreRow && row.archive?.canRestore !== false"
               type="button"
               class="link"
               @click="emit('restoreRow', row.id)"
@@ -420,6 +439,8 @@ interface Comment {
   legacyMeta?: { originalTimestamp?: string }
 }
 interface History {
+  previousState?: string
+  state?: string
   id: string
   value: string
   previousValue: string
@@ -429,6 +450,7 @@ interface History {
   createdAt: string
 }
 interface Activity {
+  previousValue?: string
   id?: string
   lexemeId: string
   columnId: string
@@ -439,6 +461,10 @@ interface Activity {
   createdAt: string
 }
 interface RowHistory {
+  _id: string
+  sourceLabel: string
+  targetLabel?: string
+  userDisplay: string
   action: string
   sourceId: string
   targetId: string
@@ -471,6 +497,7 @@ const emit = defineEmits<{
       target: { lexemeId: string; columnId: string }
       value: string
       expectedVersion: number
+      restoreNull?: boolean
     },
   ]
   restoreRow: [string]
@@ -514,8 +541,38 @@ const loadingMoreComments = ref(false)
 const loadingMoreTrash = ref(false)
 const loadingMoreActivity = ref(false)
 const error = ref('')
-const commentBody = ref('')
-const replyTo = ref<string | null>(null)
+const route = useRoute()
+const rowDiscussion = ref(false)
+const discussion = computed(() => ({
+  lexemeId: props.target?.lexemeId,
+  columnId: rowDiscussion.value ? undefined : props.target?.columnId || undefined,
+}))
+const focusId = computed(() => typeof route.query.comment === 'string' ? route.query.comment : undefined)
+const commentTotal = ref(0)
+const unresolvedCount = ref(0)
+const focused = ref<Comment | null>(null)
+const drafts = reactive(new Map<string, string>())
+const replyTargets = reactive(new Map<string, string>())
+const threadKey = computed(() => JSON.stringify([user.value?.id, discussion.value.lexemeId, discussion.value.columnId]))
+const replyTo = computed({
+  get: () => replyTargets.get(threadKey.value) ?? null,
+  set: (id: string | null) => {
+    if (id) replyTargets.set(threadKey.value, id)
+    else replyTargets.delete(threadKey.value)
+  },
+})
+const bodyKey = computed(() => threadKey.value + (replyTo.value || ''))
+const commentBody = computed({
+  get: () => drafts.get(bodyKey.value) ?? '',
+  set: (body: string) => {
+    if (body) drafts.set(bodyKey.value, body)
+    else drafts.delete(bodyKey.value)
+  },
+})
+const perPerson = ref(false)
+const restoreBefore = ref(false)
+const moreHistory = ref(false)
+const historyBusy = ref(false)
 const commentFilter = ref<'unresolved' | 'all'>('all')
 const activityOnlyOthers = ref(false)
 const activityOnlyColumn = ref(false)
@@ -537,14 +594,23 @@ const detailSenses = computed(() =>
     ? parseFaanjyutSenses(detail.value.header.definitionRaw).senses
     : [],
 )
-const unresolvedCount = computed(
-  () => comments.value.filter((c) => !c.isResolved).length,
-)
-const filteredComments = computed(() =>
-  commentFilter.value === 'unresolved'
-    ? comments.value.filter((c) => !c.isResolved)
-    : comments.value,
-)
+const filteredComments = computed(() => focused.value
+  ? [focused.value, ...comments.value.filter(c => c.id !== focused.value?.id)]
+  : comments.value)
+const timeline = computed(() => [...history.value, ...rowHistory.value]
+  .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)))
+
+function moveTab(event: KeyboardEvent) {
+  const list = Array.from((event.currentTarget as HTMLElement).querySelectorAll<HTMLButtonElement>('[role=tab]'))
+  const i = list.indexOf(event.target as HTMLButtonElement)
+  const n = list.length
+  const index = { ArrowRight: (i + 1) % n, ArrowLeft: (i + n - 1) % n, Home: 0, End: n - 1 }[event.key]
+  if (index === undefined) return
+  event.preventDefault()
+  list[index]?.click()
+  list[index]?.focus()
+}
+
 const latestSplit = computed(() =>
   rowHistory.value.find((item) => item.action === 'split' && !item.undoneAt),
 )
@@ -619,26 +685,21 @@ async function resolveActivityLabels(items: Activity[], reqId: number) {
 }
 
 async function load() {
-  if (!props.open) return
   const current = ++request
   resetData()
-  if (props.tab === 'phonetics') return
-  loading.value = true
+  loading.value = false
   error.value = ''
+  moreHistory.value = false
+  focused.value = null
+  if (!props.open || props.tab === 'phonetics') return
+  loading.value = true
   try {
     const query = {
       lexemeId: props.target?.lexemeId,
       columnId: props.target?.columnId || undefined,
     }
     if (props.tab === 'comments' && query.lexemeId) {
-      const r = await $fetch<{ data: { comments: Comment[] } }>(
-        '/api/faanjyut/comments',
-        { query: { ...query, limit: COMMENTS_PAGE_SIZE, skip: 0 } },
-      )
-      if (current === request) {
-        comments.value = r.data.comments
-        hasMoreComments.value = r.data.comments.length === COMMENTS_PAGE_SIZE
-      }
+      await fetchComments(current)
     } else if (props.tab === 'history' && query.lexemeId && query.columnId) {
       const [r, rows] = await Promise.all([
         $fetch<{ data: { history: History[] } }>('/api/faanjyut/history', {
@@ -651,6 +712,7 @@ async function load() {
       ])
       if (current === request) {
         history.value = r.data.history
+        moreHistory.value = history.value.length === 100
         rowHistory.value = rows.data.history
       }
     } else if (props.tab === 'activity') {
@@ -660,7 +722,8 @@ async function load() {
           query: {
             skip: 0,
             limit: ACTIVITY_PAGE_SIZE,
-            onlyOthers: activityOnlyOthers.value ? 'true' : undefined,
+            perPerson: perPerson.value ? 'true' : undefined,
+          onlyOthers: activityOnlyOthers.value ? 'true' : undefined,
             columnId:
               activityOnlyColumn.value && query.columnId
                 ? query.columnId
@@ -714,6 +777,7 @@ async function loadMoreActivity() {
         query: {
           skip: activity.value.length,
           limit: ACTIVITY_PAGE_SIZE,
+          perPerson: perPerson.value ? 'true' : undefined,
           onlyOthers: activityOnlyOthers.value ? 'true' : undefined,
           columnId:
             activityOnlyColumn.value && props.target?.columnId
@@ -733,30 +797,52 @@ async function loadMoreActivity() {
   }
 }
 
+async function fetchComments(current: number) {
+  const skip = comments.value.length
+  const unresolved = commentFilter.value === 'unresolved'
+  const { data } = await $fetch<{ data: {
+    comments: Comment[]; total: number; unresolvedCount: number; focused: Comment | null
+  } }>('/api/faanjyut/comments', {
+    query: {
+      ...discussion.value, limit: COMMENTS_PAGE_SIZE, skip,
+      unresolved: unresolved ? 'true' : undefined, focus: focusId.value,
+    },
+  })
+  if (current !== request) return
+  comments.value.push(...data.comments)
+  commentTotal.value = data.total
+  unresolvedCount.value = data.unresolvedCount
+  focused.value = data.focused
+  hasMoreComments.value = comments.value.length < (unresolved ? data.unresolvedCount : data.total)
+}
+
 async function loadMoreComments() {
   if (!props.target?.lexemeId || loadingMoreComments.value) return
   const current = request
   loadingMoreComments.value = true
   try {
-    const r = await $fetch<{ data: { comments: Comment[] } }>(
-      '/api/faanjyut/comments',
-      {
-        query: {
-          lexemeId: props.target.lexemeId,
-          columnId: props.target.columnId || undefined,
-          limit: COMMENTS_PAGE_SIZE,
-          skip: comments.value.length,
-        },
-      },
-    )
-    if (current === request) {
-      comments.value = [...comments.value, ...r.data.comments]
-      hasMoreComments.value = r.data.comments.length === COMMENTS_PAGE_SIZE
-    }
-  } catch (e: unknown) {
+    await fetchComments(current)
+  } catch (e) {
     if (current === request) error.value = extractFaanJyutError(e, '載入失敗')
   } finally {
     loadingMoreComments.value = false
+  }
+}
+
+async function loadOlderHistory() {
+  const current = request
+  historyBusy.value = true
+  try {
+    const { data } = await $fetch<{ data: { history: History[] } }>('/api/faanjyut/history', {
+      query: { ...props.target, skip: history.value.length },
+    })
+    if (current !== request) return
+    history.value.push(...data.history)
+    moreHistory.value = data.history.length === 100
+  } catch (e) {
+    if (current === request) error.value = extractFaanJyutError(e, '載入失敗')
+  } finally {
+    historyBusy.value = false
   }
 }
 
@@ -787,16 +873,16 @@ async function loadMoreTrash() {
   }
 }
 
-watch(
-  () => [props.open, props.tab, props.target?.lexemeId, props.target?.columnId],
-  () => {
-    replyTo.value = null
-    commentBody.value = ''
-    confirmRestoreId.value = null
-    void load()
-  },
-  { immediate: true },
-)
+watch(() => props.target?.columnId, () => { rowDiscussion.value = false })
+watch(() => {
+  if (!props.open) return ''
+  const { tab, target } = props
+  if (tab === 'activity') return tab + (activityOnlyColumn.value ? target?.columnId : '')
+  if (tab === 'trash' || tab === 'phonetics') return tab
+  if (tab === 'detail') return tab + target?.lexemeId
+  if (tab === 'comments') return tab + threadKey.value + commentFilter.value + focusId.value
+  return tab + target?.lexemeId + target?.columnId
+}, () => void load(), { immediate: true })
 
 watch(
   () => props.commentEvent?.seq,
@@ -810,13 +896,7 @@ watch(
     ) {
       return
     }
-    if (
-      props.target?.columnId &&
-      evt.columnId &&
-      evt.columnId !== props.target.columnId
-    ) {
-      return
-    }
+    if (discussion.value.columnId !== evt.columnId) return
     void load()
   },
 )
@@ -830,15 +910,17 @@ function startReply(commentId: string) {
 }
 
 function onCommentKeydown(event: KeyboardEvent) {
-  if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && commentBody.value) {
+  if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key === 'Enter' && commentBody.value) {
     event.preventDefault()
     void submitComment()
   }
 }
 
 async function submitComment() {
-  if (!props.target?.lexemeId || !commentBody.value) return
-  const target = { ...props.target }
+  const target = discussion.value
+  if (submitting.value || !props.writeEnabled || !target.lexemeId || !commentBody.value.trim()) return
+  const key = bodyKey.value
+  const thread = threadKey.value
   const body = commentBody.value
   const parentId = replyTo.value
   submitting.value = true
@@ -848,20 +930,20 @@ async function submitComment() {
       method: 'POST',
       body: { ...target, body, parentId: parentId || undefined },
     })
-    if (
-      props.target?.lexemeId === target.lexemeId &&
-      props.target?.columnId === target.columnId
-    ) {
-      if (commentBody.value === body) commentBody.value = ''
-      replyTo.value = null
-      await load()
-    }
+    if (drafts.get(key) === body) drafts.delete(key)
+    if (replyTargets.get(thread) === parentId) replyTargets.delete(thread)
+    if (bodyKey.value === thread && props.tab === 'comments') await load()
     emit('changed', target.lexemeId, target.columnId || undefined)
   } catch (e: unknown) {
     error.value = extractFaanJyutError(e, '發表失敗')
   } finally {
     submitting.value = false
   }
+}
+
+function restoreLabel(item: History) {
+  const state = restoreBefore.value ? item.previousState : item.state
+  return faanJyutDisplayValue(restoreBefore.value ? item.previousValue : item.value, state === 'null' ? '未填' : '已清空')
 }
 
 function confirmRestore(item: History) {
@@ -872,12 +954,14 @@ function confirmRestore(item: History) {
       lexemeId: props.target.lexemeId,
       columnId: props.target.columnId,
     },
-    value: item.value,
+    value: (restoreBefore.value ? item.previousValue : item.value) ?? '',
+    restoreNull: (restoreBefore.value ? item.previousState : item.state) === 'null',
     expectedVersion: history.value[0].version,
   })
 }
 
 async function setCommentStatus(comment: Comment) {
+  const target = discussion.value
   error.value = ''
   try {
     await $fetch('/api/faanjyut/comments', {
@@ -885,10 +969,10 @@ async function setCommentStatus(comment: Comment) {
       body: {
         id: comment.id,
         action: comment.isResolved ? 'reopen' : 'resolve',
-        lexemeId: props.target?.lexemeId,
-        columnId: props.target?.columnId || undefined,
+        ...target,
       },
     })
+    if (target.lexemeId) emit('changed', target.lexemeId, target.columnId)
     await load()
   } catch (e: unknown) {
     error.value = extractFaanJyutError(e, '更新批註失敗')
@@ -903,6 +987,9 @@ function rowActionLabel(action: string) {
   return (
     (
       {
+        move: '移動詞條',
+        delete: '刪除詞條',
+        restore: '還原詞條',
         split: '拆分詞條',
         merge: '合併詞條',
         undoSplit: '還原拆分',
@@ -916,6 +1003,7 @@ defineExpose({ reload: load })
 </script>
 
 <style scoped>
+.focused, .pron-row:focus-visible { outline: 2px solid var(--jc-accent); outline-offset: -2px; }
 .panel {
   width: 360px;
   max-width: 100vw;

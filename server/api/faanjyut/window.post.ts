@@ -1,3 +1,4 @@
+import { actorNames } from '../../utils/faanjyut/actors'
 import { z } from 'zod'
 import mongoose from 'mongoose'
 import { cellStateId } from '../../utils/faanjyut/stable-id'
@@ -37,7 +38,7 @@ export default defineEventHandler(async (event) => {
       'status.publicationStatus': trash ? 'archived' : { $ne: 'archived' },
     })
       .select(
-        'id meta.sourceKey meta.definitionRaw meta.representativeChar meta.compositePronunciation meta.theme',
+        'id meta.sourceKey meta.definitionRaw meta.representativeChar meta.compositePronunciation meta.theme meta.mergedInto meta.splitRevertedInto',
       )
       .lean(),
     FaanJyutColumn.find({
@@ -84,42 +85,63 @@ export default defineEventHandler(async (event) => {
   const cellIds = visibleIds.flatMap((id) =>
     columnIds.map((columnId) => cellStateId(id, columnId)),
   )
-  const counts = cellIds.length
+  const counts = visibleIds.length
     ? await mongoose.connection
         .db!.collection('faanjyut_comments')
         .aggregate([
           {
             $match: {
-              targetType: 'cell',
-              targetId: { $in: cellIds },
+              $or: [
+                { targetType: 'cell', targetId: { $in: cellIds } },
+                { targetType: 'lexeme', targetId: { $in: visibleIds } },
+              ],
               deletedAt: { $exists: false },
             },
           },
-          { $group: { _id: '$targetId', count: { $sum: 1 } } },
+          { $group: { _id: '$targetId', count: { $sum: 1 }, pending: { $sum: { $cond: ['$isResolved', 0, 1] } } } },
         ])
         .toArray()
     : []
-  const countById = new Map(counts.map((item) => [item._id, item.count]))
+  const countById = new Map(counts.map((item) => [item._id, { commentCount: item.count, unresolvedCount: item.pending }]))
+  const archived = trash ? await mongoose.connection.db!.collection('faanjyut_row_history')
+    .find({ $or: [
+      { sourceId: { $in: visibleIds }, action: { $in: ['delete', 'merge'] } },
+      { targetId: { $in: visibleIds }, action: 'undoSplit' },
+    ] }, { projection: { action: 1, sourceId: 1, targetId: 1, userId: 1, createdAt: 1 } })
+    .sort({ createdAt: 1 }).toArray() : []
+  const actors = await actorNames(archived)
+  const byRow = new Map(archived.map(e => [e.action === 'undoSplit' ? e.targetId : e.sourceId, e]))
   const rowMap = new Map(
     rows.map((row) => {
       const cellsMap: Record<
         string,
         Pick<MatrixCellView, 'state' | 'raw' | 'version'> & {
           commentCount?: number
+          unresolvedCount?: number
         }
       > = {}
       for (const [columnId, { state, raw, version }] of Object.entries(
         row.cells,
       )) {
-        const commentCount = countById.get(cellStateId(row.id, columnId))
-        if (state === 'null' && !version && !commentCount) continue
-        cellsMap[columnId] = { state, raw, version, commentCount }
+        const counts = countById.get(cellStateId(row.id, columnId))
+        if (state === 'null' && !version && !counts) continue
+        cellsMap[columnId] = { state, raw, version, ...counts }
       }
       const rawLex = lexemeById.get(row.id)
+      const meta = rawLex?.meta as { mergedInto?: string; splitRevertedInto?: string } | undefined
+      const item = byRow.get(row.id)
+      const archive = trash ? {
+        reason: meta?.splitRevertedInto ? '已還原拆分' : meta?.mergedInto ? '已合併至 ' + meta.mergedInto : '已刪除',
+        canRestore: !meta?.splitRevertedInto,
+        createdAt: item?.createdAt,
+        userDisplay: actors.get(item?.userId) || item?.userId,
+      } : undefined
       return [
         row.id,
         {
           id: row.id,
+          archive,
+          ...countById.get(row.id),
           sourceKey: row.sourceKey,
           definitionRaw: row.definitionRaw,
           representativeChar: row.representativeChar,

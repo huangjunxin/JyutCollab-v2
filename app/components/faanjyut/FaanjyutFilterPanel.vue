@@ -129,11 +129,12 @@
           </label>
         </div>
 
+        <p v-if="validation" role="alert" class="text-error text-sm">{{ validation }}</p>
         <div class="fp-footer">
           <button type="button" class="fp-mini" @click="clearPanel">重置進階條件</button>
           <div class="flex gap-2">
             <button type="button" class="fp-mini" @click="open = false">取消</button>
-            <button type="button" class="fp-apply" @click="applyPanel">套用篩選</button>
+            <button type="button" class="fp-apply" :disabled="!!validation" @click="applyPanel">套用篩選</button>
           </div>
         </div>
       </div>
@@ -237,7 +238,23 @@ function clearPanel() {
   applyPanel()
 }
 
+const validation = computed(() => {
+  const name = themeSearch.value.trim()
+  if (name && !props.themeOptions.some(opt => opt.value === name)) return '請從清單選取完整詞場名稱'
+  if (localRules.value.length > 10) return '最多可設 10 個列條件'
+  const used = new Map<string, Set<string>>()
+  for (const rule of localRules.value) {
+    const states = used.get(rule.columnId) ?? new Set<string>()
+    if (states.has(rule.state)) return '請移除重複條件'
+    if (states.size && localLogic.value === 'and') return '同一格無法同時符合多種狀態，請改選「或」'
+    states.add(rule.state)
+    used.set(rule.columnId, states)
+  }
+  return ''
+})
+
 function applyPanel() {
+  if (validation.value) return
   open.value = false
   emit('apply', {
     columnFilters: localRules.value.map((r) => ({ ...r })),

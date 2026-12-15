@@ -1,5 +1,5 @@
 import type { Ref } from 'vue'
-import type { CellAddress, CellDraft, CellLease, WorkspaceCell, WorkspacePreferences, WorkspaceRow } from '~/types/faanjyut-workspace'
+import type { CellAddress, CellDraft, CellLease, WorkspaceCell, WorkspaceRow } from '~/types/faanjyut-workspace'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import { addressKey } from './useFaanjyutDrafts'
 
@@ -12,12 +12,12 @@ const ROW_CACHE_LIMIT = 360
 
 export function useFaanjyutWindow(options: {
   orderedIds: Ref<string[]>; rows: Ref<WorkspaceRow[]>; windowStart: Ref<number>; loading: Ref<boolean>; loadingWindow: Ref<boolean>; error: Ref<string>
-  preferences: Ref<WorkspacePreferences>; drafts: Ref<Record<string, CellDraft>>; pending: Ref<Record<string, boolean>>; selected: Ref<CellAddress | null>
+  matrixColumns: Ref<string[]>; drafts: Ref<Record<string, CellDraft>>; pending: Ref<Record<string, boolean>>; selected: Ref<CellAddress | null>
   currentCells: Map<string, Map<string, WorkspaceCell>>; getRevision: () => number; getLeaseRevision: () => number
   applyLeaseSnapshot: (ids: string[], columns: string[], leases: CellLease[], revision: number) => void
   patchCell: (address: CellAddress, value: string) => void; syncSelectionSnapshots: (address: CellAddress | null) => void
 }) {
-  const { orderedIds, rows, windowStart, loading, loadingWindow, error, preferences, drafts, pending, selected, currentCells, getRevision, getLeaseRevision, applyLeaseSnapshot, patchCell, syncSelectionSnapshots } = options
+  const { orderedIds, rows, windowStart, loading, loadingWindow, error, matrixColumns, drafts, pending, selected, currentCells, getRevision, getLeaseRevision, applyLeaseSnapshot, patchCell, syncSelectionSnapshots } = options
   const rowCache = new Map<string, WorkspaceRow>()
   let queuedViewportIndex: number | undefined
   let loadedWindow: { revision: number; ordering: string[]; columnIds: string[] } | undefined
@@ -64,7 +64,7 @@ export function useFaanjyutWindow(options: {
     }
 
     const revision = getRevision()
-    const columnIds = [...preferences.value.matrixColumns]
+    const columnIds = [...matrixColumns.value]
     const scope = JSON.stringify([revision, columnIds])
     const previousWindow = loadedWindow
     const reuseRows =

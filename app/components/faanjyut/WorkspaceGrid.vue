@@ -141,13 +141,15 @@
           role="rowheader"
           class="fj-grid-number"
           :aria-label="`第 ${item.index + 1} 行`"
-          :title="item.row?.sourceKey || item.id"
+          :class="{ 'fj-row-hit': searching && !matchColumns[item.id]?.length }"
+          :title="rowTitle(item)"
+          @dblclick.stop="locateHidden(item.id)"
           @click="selectEntireRow(item.id, $event)"
           @contextmenu.prevent.stop="emit('rowMenu', item.id, $event)"
           @keydown.shift.f10.prevent.stop="openRowMenu(item.id, $event)"
           @keydown.context-menu.prevent.stop="openRowMenu(item.id, $event)"
         >
-          <span>{{ item.index + 1 }}</span>
+          <span>{{ item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : item.row?.unresolvedCount ? '●' : '' }}</span>
           <span
             v-if="item.row?.links?.length"
             class="fj-row-link-dot"
@@ -229,8 +231,9 @@
               v-if="item.row?.cells[column.column.id]?.commentCount"
               type="button"
               class="fj-comment-mark"
-              :aria-label="`${item.row.cells[column.column.id]?.commentCount} 則批註`"
-              :title="`${item.row.cells[column.column.id]?.commentCount} 則批註`"
+              :class="{ resolved: !item.row.cells[column.column.id]?.unresolvedCount }"
+              :aria-label="`${item.row.cells[column.column.id]?.unresolvedCount ?? 0} 則未解決，共 ${item.row.cells[column.column.id]?.commentCount} 則批註`"
+              :title="`${item.row.cells[column.column.id]?.unresolvedCount ?? 0} 則未解決，共 ${item.row.cells[column.column.id]?.commentCount} 則批註`"
               @click.stop="
                 emit('comments', {
                   lexemeId: item.id,
@@ -367,10 +370,13 @@ const props = defineProps<{
   density: WorkspaceDensity
   showGroupHeaders: boolean
   isDark: boolean
+  matchColumns: Record<string, string[]>
+  searching: boolean
   isSearchHit?: (row: WorkspaceRow, column: WorkspaceColumn) => boolean
 }>()
 
 const emit = defineEmits<{
+  locate: [address: CellAddress]
   viewport: [index: number]
   select: [address: CellAddress, extendRange?: boolean]
   setRange: [range: CellRange | null]
@@ -394,6 +400,19 @@ const emit = defineEmits<{
   openJump: []
   openCommandPalette: []
 }>()
+
+const visibleIds = computed(() => new Set(props.columns.map(c => c.id)))
+function hiddenMatch(id: string) {
+  return props.matchColumns[id]?.find(col => !visibleIds.value.has(col))
+}
+function rowTitle(item: { id: string; row?: WorkspaceRow }) {
+  return [item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
+    item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未解決整行批註' : ''].filter(Boolean).join(' · ')
+}
+function locateHidden(lexemeId: string) {
+  const columnId = hiddenMatch(lexemeId)
+  if (columnId) emit('locate', { lexemeId, columnId })
+}
 
 const viewport = ref<HTMLElement>()
 const inputProxy = ref<HTMLTextAreaElement>()
@@ -1440,6 +1459,8 @@ onBeforeUnmount(() => {
 
 defineExpose({
   scrollToRow,
+  scrollLeft,
+  restoreScroll(x: number) { if (viewport.value) viewport.value.scrollLeft = x },
   reveal,
   focusGrid,
   viewportWidth,
@@ -1449,6 +1470,8 @@ defineExpose({
 </script>
 
 <style scoped>
+.fj-grid-number.fj-row-hit { color: var(--jc-accent); font-weight: 700; text-decoration: underline; }
+.fj-comment-mark.resolved { color: var(--fj-muted); }
 .fj-grid {
   flex: 1;
   min-height: 0;

@@ -1,10 +1,5 @@
 import mongoose from 'mongoose'
 
-/**
- * 泛粵字表批注/評論（見封存 NewTablesDesign.md §3.5、ImportDataContract.md §6.3）。
- * v1 只做原表批注只讀保留/展示；平台寫評論 Post-launch。
- * P1 只編譯模型；真實創建由 P2 導入流程完成。
- */
 export interface IFaanJyutCommentLegacyMeta {
   sourceRow?: number
   sourceColumn?: string
@@ -31,6 +26,8 @@ export interface IFaanJyutComment {
   id: string
   targetType: 'lexeme' | 'cell' | 'externalEtymon' | 'sense' | 'column'
   targetId: string
+  lexemeId?: string
+  columnId?: string
   source: 'imported_excel_comment' | 'imported_google_comment' | 'user_comment'
   authorId?: string
   authorDisplay?: string
@@ -71,6 +68,8 @@ const FaanJyutCommentSchema = new mongoose.Schema<IFaanJyutComment>({
   id: { type: String, required: true },
   targetType: { type: String, enum: ['lexeme', 'cell', 'externalEtymon', 'sense', 'column'], required: true },
   targetId: { type: String, required: true },
+  lexemeId: String,
+  columnId: String,
   source: { type: String, enum: ['imported_excel_comment', 'imported_google_comment', 'user_comment'], required: true },
   authorId: { type: String },
   authorDisplay: { type: String },

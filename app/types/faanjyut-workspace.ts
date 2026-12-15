@@ -10,6 +10,8 @@ export type WorkspaceSortBy =
 export interface WorkspaceColumn {
   id: string
   label: string
+  customLabel?: string
+  aliases?: string[]
   rawLabel?: string
   shortLabel?: string
   fullName?: string
@@ -34,6 +36,7 @@ export interface WorkspaceCell {
   state?: string
   version?: number
   commentCount?: number
+  unresolvedCount?: number
 }
 
 export interface WorkspaceRowLink {
@@ -47,6 +50,9 @@ export interface WorkspaceRowLink {
 }
 
 export interface WorkspaceRow {
+  commentCount?: number
+  unresolvedCount?: number
+  archive?: { reason: string; userDisplay?: string; createdAt?: string; canRestore: boolean }
   id: string
   sourceKey?: string
   definitionRaw?: string
@@ -88,7 +94,7 @@ export interface WorkspaceFilterSnapshot {
   sortDir?: 'asc' | 'desc'
 }
 
-export type WorkspaceCellChange = CellAddress & { value: string; version: number }
+export type WorkspaceCellChange = CellAddress & { value: string; version: number; state?: string }
 
 export interface WorkspaceThemeOption {
   value: string

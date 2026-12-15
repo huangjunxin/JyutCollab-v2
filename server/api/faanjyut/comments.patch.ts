@@ -40,7 +40,7 @@ export default defineEventHandler(async (event) => {
       comment.resolvedAt = comment.isResolved ? new Date() : undefined
       await comment.save({ session })
       const cell =
-        comment.targetType === 'cell'
+        comment.targetType === 'cell' && !comment.lexemeId
           ? await FaanJyutCellState.findOne({ id: comment.targetId })
               .select('lexemeId columnId')
               .session(session)
@@ -51,9 +51,8 @@ export default defineEventHandler(async (event) => {
         {
           type: 'comment.changed',
           payload: {
-            lexemeId: cell?.lexemeId ?? body.lexemeId ?? comment.targetId,
-            columnId: cell?.columnId ?? body.columnId,
-            countChanged: false,
+            lexemeId: comment.lexemeId ?? cell?.lexemeId ?? body.lexemeId ?? comment.targetId,
+            columnId: comment.columnId ?? cell?.columnId ?? body.columnId,
           },
           createdAt: now,
           expiresAt: new Date(now.getTime() + 86400000),
