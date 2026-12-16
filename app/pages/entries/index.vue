@@ -290,6 +290,8 @@
       :column-indices="{ themeColIndex: themeColIndex, phoneticColIndex: phoneticColIndex, headwordColIndex: headwordColIndex, registerColIndex: registerColIndex }"
       :is-entry-saving="isEntrySaving"
       :can-edit-entry="canEditEntry"
+      :can-delete-entry="canDeleteEntry"
+      :can-submit-revision="canSubmitRevision"
       :can-edit-external-etymons="canEditExternalEtymons"
       :sort-by="sortBy"
       :sort-order="sortOrder"
@@ -312,6 +314,8 @@
       @make-new-lexeme="(entry: any) => makeEntryNewLexeme(entry)"
       @join-lexeme="(entry: any) => openMergeModalForEntry(entry)"
       @toggle-morpheme-refs="(entry: any) => toggleMorphemeRefsExpand(entry)"
+      @start-revision="(entry: any) => startRevision(entry)"
+      @withdraw-revision="(entry: any) => withdrawRevision(entry)"
       @sort="(key: string) => handleSort(key)"
       @start-resize="(event: MouseEvent, key: string, width: number) => startResize(event, key, width)"
       @toggle-select-entry="(entry: any, event?: MouseEvent) => toggleSelectEntry(entry, event)"
@@ -390,6 +394,9 @@
       :status-options="statusOptionsForTable"
       :can-change-status="isReviewerOrAdmin"
       :can-edit-entry="canEditEntry"
+      :can-delete-entry="canDeleteEntry"
+      :can-submit-revision="canSubmitRevision"
+      :can-withdraw-revision="canWithdrawRevision"
       :is-entry-saving="isEntrySaving"
       :filter-dialect="filters.dialect"
       :filter-status="filters.status"
@@ -433,6 +440,8 @@
       @cancel-entry="(entry: any) => cancelEdit(entry)"
       @duplicate-entry="(entry: any) => duplicateEntry(entry)"
       @delete-entry="(entry: any) => deleteEntry(entry)"
+      @start-revision="(entry: any) => startRevision(entry)"
+      @withdraw-revision="(entry: any) => withdrawRevision(entry)"
       @apply-saved-view="(view: any) => applySavedView(view)"
       @toggle-group-expanded="(key: string) => toggleGroupExpanded(key)"
       @save-current-view="openSaveCurrentViewModal"
@@ -1410,7 +1419,7 @@ const {
   batchDeleteSelected,
   confirmBatchDelete,
   cancelBatchDelete
-} = useEntriesSelection(currentPageEntries, fetchEntries, invalidateCache)
+} = useEntriesSelection(currentPageEntries, fetchEntries, invalidateCache, canDeleteEntry)
 
 const {
   aiSuggestion,
@@ -1881,7 +1890,189 @@ function canEditEntry(entry: Entry): boolean {
   const role = user.value?.role
   if (role === 'reviewer' || role === 'admin') return true
   if (entry._isNew) return true
-  return entry.createdBy === user.value?.id
+  if (entry.createdBy !== user.value?.id) return false
+  if (entry.status === 'approved') return !!entry._revisionEditing
+  return true
+}
+
+function canSubmitRevision(entry: Entry): boolean {
+  const currentUser = user.value
+  if (!currentUser) return false
+  if (currentUser.role === 'reviewer' || currentUser.role === 'admin') return false
+  return entry.createdBy === currentUser.id
+    && entry.status === 'approved'
+    && !isFaanJyutEntry(entry)
+}
+
+function canDeleteEntry(entry: Entry): boolean {
+  const currentUser = user.value
+  if (!currentUser) return false
+  if (currentUser.role === 'admin') return true
+  if (entry.status === 'approved') return false
+  return entry.createdBy === currentUser.id
+}
+
+function canWithdrawRevision(entry: Entry): boolean {
+  const currentUser = user.value
+  if (!currentUser || !entry.pendingRevision) return false
+  return currentUser.id === entry.pendingRevision.submittedBy
+    || currentUser.role === 'reviewer'
+    || currentUser.role === 'admin'
+}
+
+function isRevisionSubmit(entry: Entry): boolean {
+  const role = user.value?.role
+  return !!entry._revisionEditing
+    && entry.status === 'approved'
+    && role !== 'reviewer'
+    && role !== 'admin'
+}
+
+function applyRevisionProposal(entry: Entry, proposedData: Record<string, any>) {
+  const fields = ['headword', 'dialect', 'phonetic', 'entryType', 'senses', 'theme', 'meta', 'lexemeId', 'morphemeRefs']
+  for (const field of fields) {
+    if (proposedData[field] !== undefined) {
+      ;(entry as any)[field] = JSON.parse(JSON.stringify(proposedData[field]))
+    }
+  }
+}
+
+function buildEntryContentPayload(entry: Entry): Record<string, unknown> {
+  const payload: Record<string, unknown> = {
+    headword: entry.headword,
+    dialect: entry.dialect,
+    phonetic: entry.phonetic,
+    entryType: entry.entryType,
+    senses: entry.senses,
+    theme: entry.theme,
+    meta: entry.meta
+  }
+  const lexemeId = (entry as any).lexemeId
+  if (lexemeId !== undefined && lexemeId !== null && !String(lexemeId).startsWith('__unassigned__:')) {
+    payload.lexemeId = lexemeId
+  }
+  if (entry.morphemeRefs !== undefined) {
+    payload.morphemeRefs = entry.morphemeRefs || []
+  }
+  return payload
+}
+
+async function startRevision(entry: Entry) {
+  if (!canSubmitRevision(entry)) return
+  editingCell.value = null
+  focusedCell.value = null
+
+  try {
+    const response = await $fetch<{
+      success: boolean
+      data: {
+        id: string
+        proposedData: Record<string, any>
+        changedFields: string[]
+        submittedBy: string
+        submittedAt: string
+        updatedAt: string
+        stale?: boolean
+      } | null
+    }>(`/api/entries/${entry.id}/revision`)
+    const revision = response.data
+    if (!revision) {
+      entry.pendingRevision = null
+      entry._revisionEditing = true
+      entry._isDirty = false
+      toast.add({
+        title: '修訂編輯模式',
+        description: '保存後將提交修訂審核，已發佈版本會保留',
+        color: 'neutral'
+      })
+      return
+    }
+    entry.pendingRevision = {
+      id: revision.id,
+      submittedBy: revision.submittedBy,
+      submittedAt: revision.submittedAt,
+      changedFields: revision.changedFields || [],
+      updatedAt: revision.updatedAt
+    }
+    if (revision.stale) {
+      toast.add({
+        title: '修訂已過期',
+        description: '詞條在修訂提交後已被更新或狀態已變更，請先撤回修訂再重新提交',
+        color: 'warning'
+      })
+      return
+    }
+    applyRevisionProposal(entry, revision.proposedData)
+    entry._revisionEditing = true
+    entry._isDirty = false
+    toast.add({
+      title: '修訂編輯模式',
+      description: '正在編輯已提交的修訂，保存後會更新修訂內容',
+      color: 'neutral'
+    })
+  } catch (error: any) {
+    alert(error?.data?.message || '載入修訂失敗')
+  }
+}
+
+async function submitRevision(entry: Entry) {
+  const expectedUpdatedAt = entry.pendingRevision?.updatedAt
+  return await $fetch<{
+    success: boolean
+    data: { id: string; submittedBy: string; submittedAt: string; changedFields: string[]; updatedAt: string }
+  }>(`/api/entries/${entry.id}/revision`, {
+    method: 'PUT',
+    body: {
+      ...buildEntryContentPayload(entry),
+      baseVersion: entry.version ?? 0,
+      ...(expectedUpdatedAt ? { expectedUpdatedAt } : {})
+    }
+  })
+}
+
+function applyRevisionSubmitResult(entry: Entry, response: { data?: { id: string; submittedBy: string; submittedAt: string; changedFields: string[]; updatedAt: string } }) {
+  const data = response.data
+  if (!data) return
+  entry.pendingRevision = {
+    id: data.id,
+    submittedBy: data.submittedBy,
+    submittedAt: data.submittedAt,
+    changedFields: data.changedFields || [],
+    updatedAt: data.updatedAt
+  }
+  entry._revisionEditing = false
+}
+
+async function saveRevisionEntry(entry: Entry) {
+  const response = await submitRevision(entry)
+  applyRevisionSubmitResult(entry, response)
+  entry._isDirty = false
+  removeEntryFromLocalStorage(entry.id || '')
+  setBaselineForEntry(entry)
+  clearAcceptedAITrackersForEntry(entry)
+  invalidateCache()
+  toast.add({
+    title: '修訂已提交審核',
+    description: '已發佈版本會保留至審核通過',
+    color: 'success'
+  })
+}
+
+async function withdrawRevision(entry: Entry) {
+  if (!entry.pendingRevision) return
+  if (!confirm(`確定撤回詞條「${entry.headword?.display || entry.text || ''}」的待審修訂嗎？`)) return
+  try {
+    await $fetch(`/api/entries/${entry.id}/revision`, { method: 'DELETE' })
+    entry.pendingRevision = null
+    entry._revisionEditing = false
+    entry._isDirty = false
+    removeEntryFromLocalStorage(entry.id || '')
+    invalidateCache()
+    await fetchEntries()
+    toast.add({ title: '已撤回修訂', color: 'success' })
+  } catch (error: any) {
+    alert(error?.data?.message || '撤回修訂失敗')
+  }
 }
 
 // Cell editing handlers
@@ -2457,34 +2648,23 @@ async function saveAllChanges() {
   if (savingAll.value || isAnyEntrySaving.value) return
   savingAll.value = true
   const dirtyEntries = allLoadedPageEntries.value.filter(e => e._isDirty && !(e as any)._isNew)
+  const revisionEntries = dirtyEntries.filter(entry => isRevisionSubmit(entry))
+  const directEntries = dirtyEntries.filter(entry => !isRevisionSubmit(entry))
 
   try {
     // 先更新本地狀態（如審核員保存→已發佈），再發送請求，避免保存後仍顯示「有修改」
-    dirtyEntries.forEach(entry => {
+    directEntries.forEach(entry => {
       entry.status = getStatusForSave(entry)
     })
     // 標記 modified + uninteracted ignored，並在 PUT 之前 flush
     await Promise.all(dirtyEntries.map(entry => markModifiedAISuggestionsForEntry(entry)))
     dirtyEntries.forEach(entry => markUninteractedSuggestionsIgnored(entry))
     await flushPendingIgnored()
-    await Promise.all(dirtyEntries.map(entry => {
+    await Promise.all(directEntries.map(entry => {
       const putBody: Record<string, unknown> = {
         baseVersion: entry.version ?? 0,
-        headword: entry.headword,
-        dialect: entry.dialect,
-        phonetic: entry.phonetic,
-        entryType: entry.entryType,
-        senses: entry.senses,
-        theme: entry.theme,
-        meta: entry.meta,
+        ...buildEntryContentPayload(entry),
         status: entry.status
-      }
-      const lexemeId = (entry as any).lexemeId
-      if (lexemeId !== undefined && lexemeId !== null && !String(lexemeId).startsWith('__unassigned__:')) {
-        putBody.lexemeId = lexemeId
-      }
-      if (entry.morphemeRefs !== undefined) {
-        putBody.morphemeRefs = entry.morphemeRefs || []
       }
       return $fetch<{ success: boolean; data?: { version?: number } }>(`/api/entries/${entry.id}`, {
         method: 'PUT',
@@ -2494,12 +2674,25 @@ async function saveAllChanges() {
       })
     }))
 
+    await Promise.all(revisionEntries.map(async entry => {
+      const response = await submitRevision(entry)
+      applyRevisionSubmitResult(entry, response)
+    }))
+
     dirtyEntries.forEach(entry => {
       entry._isDirty = false
       removeEntryFromLocalStorage(entry.id || '')
       setBaselineForEntry(entry)
       clearAcceptedAITrackersForEntry(entry)
     })
+    if (revisionEntries.length > 0) {
+      invalidateCache()
+      toast.add({
+        title: revisionEntries.length > 1 ? `已提交 ${revisionEntries.length} 筆修訂` : '修訂已提交審核',
+        description: '已發佈版本會保留至審核通過',
+        color: 'success'
+      })
+    }
   } catch (error: any) {
     console.error('Failed to save changes:', error)
     alert(error?.data?.message || '保存失敗，請重試')
@@ -2525,33 +2718,25 @@ function getStatusForSave(entry: Entry): Entry['status'] {
 async function saveEntryChanges(entry: Entry) {
   if (isEntrySaving(entry)) return
   setEntrySaving(entry, true)
+  const revisionSubmit = isRevisionSubmit(entry)
   const statusToSave = getStatusForSave(entry)
   // 先更新本地狀態（如審核員保存→已發佈），再發送請求，避免保存後比對仍顯示「有修改」
-  entry.status = statusToSave
+  if (!revisionSubmit) {
+    entry.status = statusToSave
+  }
   try {
     await markModifiedAISuggestionsForEntry(entry)
     markUninteractedSuggestionsIgnored(entry)
     // 在 PUT 之前送出所有 pending ignored 標記，避免服務端 auto-match 將它們誤判為 pending
     await flushPendingIgnored()
+    if (revisionSubmit) {
+      await saveRevisionEntry(entry)
+      return
+    }
     const putBody: Record<string, unknown> = {
       baseVersion: entry.version ?? 0,
-      headword: entry.headword,
-      dialect: entry.dialect,
-      phonetic: entry.phonetic,
-      entryType: entry.entryType,
-      senses: entry.senses,
-      theme: entry.theme,
-      meta: entry.meta,
+      ...buildEntryContentPayload(entry),
       status: statusToSave
-    }
-    // 用作範本時可能已寫入 lexemeId，一併提交以便按詞語聚合視圖歸類
-    const lexemeId = (entry as any).lexemeId
-    if (lexemeId !== undefined && lexemeId !== null && !String(lexemeId).startsWith('__unassigned__:')) {
-      putBody.lexemeId = lexemeId
-    }
-    // 詞素引用
-    if (entry.morphemeRefs !== undefined) {
-      putBody.morphemeRefs = entry.morphemeRefs || []
     }
     const response = await $fetch<{ success: boolean; data?: { status?: string; version?: number } }>(`/api/entries/${entry.id}`, {
       method: 'PUT',
@@ -2620,6 +2805,7 @@ async function cancelEdit(entry: Entry) {
     }
     removeEntryFromLocalStorage(entry.id || '')
   }
+  entry._revisionEditing = false
 }
 
 async function deleteEntry(entry: Entry) {
@@ -2677,8 +2863,19 @@ const mobileResetSelectionTrigger = ref(0)
 
 async function mobileBatchDelete(entryIds: string[]) {
   if (!entryIds.length) return
-  const savedIds = entryIds.filter(id => !id.startsWith('new-') && !id.startsWith('dup-'))
-  if (!savedIds.length) return
+  const entryById = new Map(allLoadedPageEntries.value.map(e => [String(e.id ?? (e as any)._tempId ?? ''), e]))
+  const candidateIds = entryIds.filter(id => !id.startsWith('new-') && !id.startsWith('dup-'))
+  const savedIds = candidateIds.filter(id => {
+    const entry = entryById.get(id)
+    return !!entry && canDeleteEntry(entry)
+  })
+  if (!savedIds.length) {
+    if (candidateIds.length > 0) alert('所選詞條均不可刪除')
+    return
+  }
+  if (savedIds.length < candidateIds.length) {
+    alert(`已排除 ${candidateIds.length - savedIds.length} 條不可刪除的詞條`)
+  }
   mobileBatchDeletePendingIds.value = savedIds
   mobileBatchDeleteSheetOpen.value = true
 }
@@ -2688,12 +2885,25 @@ async function confirmMobileBatchDelete() {
   if (!savedIds.length) return
   mobileBatchDeleteSheetOpen.value = false
   try {
-    await Promise.all(savedIds.map(id => $fetch(`/api/entries/${id}`, { method: 'DELETE' })))
-    savedIds.forEach(id => removeEntryFromLocalStorage(id))
+    const results = await Promise.allSettled(
+      savedIds.map(id => $fetch(`/api/entries/${id}`, { method: 'DELETE' }))
+    )
+    const failed = results.filter((result): result is PromiseRejectedResult => result.status === 'rejected')
+    results.forEach((result, index) => {
+      if (result.status === 'fulfilled') {
+        const id = savedIds[index]
+        if (id) removeEntryFromLocalStorage(id)
+      }
+    })
     mobileResetSelectionTrigger.value++
     await fetchEntries()
+    if (failed.length > 0) {
+      const firstError: any = failed[0]?.reason
+      alert(firstError?.data?.message || '部分詞條刪除失敗')
+    }
   } catch (error: any) {
     console.error('Batch delete failed:', error)
+    await fetchEntries()
     alert(error?.data?.message || '批量刪除失敗')
   } finally {
     mobileBatchDeletePendingIds.value = []

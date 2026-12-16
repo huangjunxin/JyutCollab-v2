@@ -60,7 +60,7 @@ import { dialects } from '~shared/dialects'
   - `routes/` - Non-API routes (auth/google OAuth callback)
   - `utils/` - Server utilities and models
     - `agent/` - AI agent framework (index, persistence, core/, policies/, tools/)
-    - Mongoose models: Entry, User, Lexeme, EditHistory, Notification, SavedView, AISuggestion, ExternalEtymon, ReferenceHelperEvent, Theme, AgentConversation, AgentMessage, AgentAuditEvent
+    - Mongoose models: Entry, EntryRevision, User, Lexeme, EditHistory, Notification, SavedView, AISuggestion, ExternalEtymon, ReferenceHelperEvent, Theme, AgentConversation, AgentMessage, AgentAuditEvent
     - Services: db, auth, ai, cloudinary, textConversion, validation, turnstile, themeMapping, dialects
 - `shared/` - Code shared between frontend and backend
   - `dialects.ts` - 160 dialect definitions (IDs, labels, region codes)
@@ -164,6 +164,7 @@ await EditHistory.create({
 4. **Theme IDs:** Valid range is 60-498 (Level 3 IDs only)
 5. **Dialect Permissions:** Always check `canContributeToDialect()` before modifications
 6. **Edit History:** Create EditHistory record for all CRUD operations
+7. **Published Revisions:** Approved entries (`status: 'approved'`) cannot be edited directly by contributors; revisions are stored separately in `EntryRevision`, keep the published version live until a reviewer approves the revision, and only reviewers/admins can apply or reject it
 
 ## Environment Variables
 
@@ -187,8 +188,8 @@ Optional:
 | Category | Endpoints |
 |----------|-----------|
 | Auth | login, register, logout, me (GET/PATCH), setup, unlink-google, google OAuth |
-| Entries | CRUD, submit, check-duplicate, contributors, search-morphemes, lexeme (PATCH) |
-| Reviews | queue (GET), approve, reject |
+| Entries | CRUD, submit, check-duplicate, contributors, search-morphemes, lexeme (PATCH), revision (GET/PUT/DELETE) |
+| Reviews | queue (GET), approve, reject, revisions (list/approve/reject) |
 | AI | categorize, definitions, examples, register, suggestions/action |
 | Agent | chat, chat.stream, conversations (CRUD), audit-events |
 | Stats | index, mine, mine/enhanced, reviewer, reviewer/enhanced, ai-suggestions, dialects, reference-helpers |
@@ -226,6 +227,7 @@ Optional:
 | User | users | username, email, passwordHash, googleId, role, dialectPermissions[], isActive |
 | Lexeme | lexemes | id, notes |
 | EditHistory | edit_histories | entryId, userId, beforeSnapshot, afterSnapshot, changedFields[], action |
+| EntryRevision | entry_revisions | entryId, baseVersion, proposedData, changedFields[], status, submittedBy, submittedAt, reviewedBy, reviewedAt, reviewNotes |
 | Notification | notifications | userId, type, title, message, isRead |
 | SavedView | savedviews | name, creatorId, visibility, state |
 | AISuggestion | ai_suggestions | entryId, suggestionType, field, suggestedContent, userAction, confidenceScore |

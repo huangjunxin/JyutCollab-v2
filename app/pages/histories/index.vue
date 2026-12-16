@@ -344,7 +344,7 @@
             <div class="flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-2">
               <div>
                 <UButton
-                  v-if="selectedHistory && !selectedHistory.isReverted"
+                  v-if="canRevertSelectedHistory"
                   color="warning"
                   variant="soft"
                   icon="i-heroicons-arrow-uturn-left"
@@ -425,7 +425,7 @@ useHead({
 
 const toast = useToast()
 const requestFetch = useRequestFetch()
-const { user, isReviewer } = useAuth()
+const { user, isReviewer, isAdmin } = useAuth()
 
 const currentPage = ref(1)
 const filterAction = ref<string | undefined>(undefined)
@@ -520,6 +520,22 @@ const selectedHistory = ref<EditHistory | null>(null)
 const reverting = ref(false)
 const revertConfirmOpen = ref(false)
 const diffViewMode = ref<'unified' | 'split'>('unified')
+const canRevertSelectedHistory = computed(() => {
+  if (!selectedHistory.value || selectedHistory.value.isReverted) return false
+  const after = selectedHistory.value.afterSnapshot as any
+  const before = selectedHistory.value.beforeSnapshot as any
+  if (!isReviewer.value && (
+    after?.status === 'approved'
+    || before?.status === 'approved'
+    || selectedHistory.value.entryStatus === 'approved'
+  )) return false
+  if (
+    selectedHistory.value.action === 'create'
+    && selectedHistory.value.entryStatus === 'approved'
+    && !isAdmin.value
+  ) return false
+  return true
+})
 
 // Diff change type
 interface DiffChange {

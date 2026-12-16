@@ -16,7 +16,7 @@
         @click.stop="$emit('save')"
       />
       <UButton
-        v-if="canEdit && (entry._isNew || entry._isDirty)"
+        v-if="canEdit && (entry._isNew || entry._isDirty || entry._revisionEditing)"
         color="primary"
         variant="ghost"
         size="xs"
@@ -24,6 +24,36 @@
         title="取消"
         :ui="{ base: 'hover:bg-primary-500/10 dark:hover:bg-primary-500/20' }"
         @click.stop="$emit('cancel')"
+      />
+      <UButton
+        v-if="canSubmitRevision && !entry._revisionEditing && !hasPendingRevision"
+        color="primary"
+        variant="ghost"
+        size="xs"
+        icon="i-heroicons-pencil-square"
+        title="提交修訂"
+        :ui="{ base: 'hover:bg-primary-500/10 dark:hover:bg-primary-500/20' }"
+        @click.stop="$emit('start-revision')"
+      />
+      <UButton
+        v-if="canSubmitRevision && !entry._revisionEditing && hasPendingRevision"
+        color="primary"
+        variant="ghost"
+        size="xs"
+        icon="i-heroicons-pencil-square"
+        title="編輯已提交修訂"
+        :ui="{ base: 'hover:bg-primary-500/10 dark:hover:bg-primary-500/20' }"
+        @click.stop="$emit('start-revision')"
+      />
+      <UButton
+        v-if="canSubmitRevision && !entry._revisionEditing && hasPendingRevision"
+        color="warning"
+        variant="ghost"
+        size="xs"
+        icon="i-heroicons-arrow-uturn-left"
+        title="撤回修訂"
+        :ui="{ base: 'hover:bg-warning-500/10 dark:hover:bg-warning-500/20' }"
+        @click.stop="$emit('withdraw-revision')"
       />
       <!-- 詞條操作：複製、刪除 -->
       <UButton
@@ -37,7 +67,7 @@
         @click.stop="$emit('duplicate')"
       />
       <UButton
-        v-if="canEdit && !readOnly && !entry._isNew"
+        v-if="canEdit && !readOnly && !entry._isNew && canDelete"
         color="error"
         variant="ghost"
         size="xs"
@@ -84,7 +114,7 @@
 <script setup lang="ts">
 import type { Entry } from '~/types'
 
-defineProps<{
+withDefaults(defineProps<{
   entry: Entry
   /** 是否可編輯此詞條（貢獻者僅自己創建的可編輯；審核員/管理員任意） */
   canEdit: boolean
@@ -95,7 +125,14 @@ defineProps<{
   /** 詞素引用是否已展開 */
   isMorphemeRefsExpanded?: boolean
   isSaving?: boolean
-}>()
+  canDelete?: boolean
+  canSubmitRevision?: boolean
+  hasPendingRevision?: boolean
+}>(), {
+  canDelete: true,
+  canSubmitRevision: false,
+  hasPendingRevision: false
+})
 
 defineEmits<{
   save: []
@@ -105,5 +142,7 @@ defineEmits<{
   'make-new-lexeme': []
   'join-lexeme': []
   'toggle-morpheme-refs': []
+  'start-revision': []
+  'withdraw-revision': []
 }>()
 </script>

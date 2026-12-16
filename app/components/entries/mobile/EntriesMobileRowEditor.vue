@@ -13,6 +13,7 @@
               {{ getDialectLabel(entry.dialect?.name || '') || '—' }}
               <span v-if="entry.phonetic?.jyutping?.[0]" class="ml-1">{{ entry.phonetic.jyutping[0] }}</span>
               <span class="ml-1" :class="statusClass">· {{ statusLabel }}</span>
+              <span v-if="entry.pendingRevision" class="ml-1 text-amber-600">· 修訂待審</span>
               <span v-if="entry._isDirty" class="ml-1 text-amber-600">· 未儲存</span>
             </p>
           </div>
@@ -27,7 +28,7 @@
         <UButton v-if="!entry._isNew" icon="i-heroicons-folder-plus" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('make-new-lexeme', entry); showMoreMenu = false">拆出成新詞語</UButton>
         <UButton v-if="!entry._isNew" icon="i-heroicons-arrows-right-left" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('join-lexeme', entry); showMoreMenu = false">加入其他詞語組</UButton>
         <UButton v-if="!entry._isNew && entry.lexemeId" icon="i-heroicons-globe-asia-australia" variant="ghost" color="neutral" size="sm" block class="justify-start" @click="$emit('open-external-etymons', entry); showMoreMenu = false">域外方音</UButton>
-        <UButton v-if="!entry._isNew" icon="i-heroicons-trash" variant="ghost" color="error" size="sm" block class="justify-start" @click="$emit('delete', entry); showMoreMenu = false">刪除詞條</UButton>
+        <UButton v-if="!entry._isNew && canDelete" icon="i-heroicons-trash" variant="ghost" color="error" size="sm" block class="justify-start" @click="$emit('delete', entry); showMoreMenu = false">刪除詞條</UButton>
       </div>
     </div>
 
@@ -191,14 +192,32 @@
     <!-- Bottom action bar -->
     <div class="flex-shrink-0 px-4 py-3 bg-white dark:bg-slate-800 border-t border-[var(--jc-border)] dark:border-[var(--jc-dark-border)]">
       <div v-if="readOnly" class="text-center">
-        <p class="text-sm text-gray-500 dark:text-gray-400">此詞條由其他用戶創建，僅供查看</p>
+        <template v-if="canSubmitRevision">
+          <p class="text-sm text-gray-500 dark:text-gray-400 mb-2">此詞條已發佈，修改需提交修訂審核</p>
+          <div class="flex gap-2">
+            <UButton color="primary" size="sm" block @click="$emit('start-revision', entry)">
+              {{ entry.pendingRevision ? '編輯已提交修訂' : '提交修訂' }}
+            </UButton>
+            <UButton
+              v-if="entry.pendingRevision && canWithdrawRevision"
+              color="warning"
+              variant="soft"
+              size="sm"
+              block
+              @click="$emit('withdraw-revision', entry)"
+            >
+              撤回修訂
+            </UButton>
+          </div>
+        </template>
+        <p v-else class="text-sm text-gray-500 dark:text-gray-400">此詞條由其他用戶創建，僅供查看</p>
       </div>
       <div v-else-if="entry._isNew" class="flex gap-2">
         <UButton color="neutral" variant="soft" size="sm" block @click="$emit('cancel', entry)">取消</UButton>
         <UButton color="primary" size="sm" block :loading="isSaving" @click="$emit('save', entry)">儲存草稿</UButton>
       </div>
       <div v-else class="flex gap-2">
-        <UButton v-if="entry._isDirty" color="neutral" variant="soft" size="sm" block @click="$emit('cancel', entry)">取消更改</UButton>
+        <UButton v-if="entry._isDirty || entry._revisionEditing" color="neutral" variant="soft" size="sm" block @click="$emit('cancel', entry)">{{ entry._revisionEditing ? '取消編輯' : '取消更改' }}</UButton>
         <UButton v-if="entry._isDirty" color="primary" size="sm" block :loading="isSaving" @click="$emit('save', entry)">儲存</UButton>
         <p v-if="!entry._isDirty" class="text-sm text-gray-500 dark:text-gray-400 text-center w-full">點擊欄位可編輯</p>
       </div>
@@ -237,6 +256,9 @@ const props = defineProps<{
   canChangeStatus: boolean
   readOnly?: boolean
   isSaving: boolean
+  canDelete?: boolean
+  canSubmitRevision?: boolean
+  canWithdrawRevision?: boolean
 
   // AI suggestions
   themeAISuggestion?: ThemeAISuggestion | null
@@ -263,6 +285,8 @@ const emit = defineEmits<{
   'cancel': [entry: Entry]
   'duplicate': [entry: Entry]
   'delete': [entry: Entry]
+  'start-revision': [entry: Entry]
+  'withdraw-revision': [entry: Entry]
   'update:entry': [entry: Entry]
   'make-new-lexeme': [entry: Entry]
   'join-lexeme': [entry: Entry]

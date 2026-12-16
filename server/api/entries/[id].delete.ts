@@ -1,4 +1,5 @@
 import { assertNotFaanJyutEntry } from '../../utils/faanjyut/intercept'
+import { EntryRevision } from '../../utils/EntryRevision'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -49,6 +50,13 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    if (existingEntry.status === 'approved' && userRole !== 'admin') {
+      throw createError({
+        statusCode: 403,
+        message: '已發佈詞條需由管理員刪除'
+      })
+    }
+
     // Create edit history before deletion
     await EditHistory.create({
       entryId: existingEntry._id.toString(),
@@ -61,6 +69,10 @@ export default defineEventHandler(async (event) => {
 
     // Delete entry
     await existingEntry.deleteOne()
+    await EntryRevision.updateMany(
+      { entryId: existingEntry.id, status: 'pending' },
+      { $set: { status: 'withdrawn' } }
+    )
 
     return {
       success: true,

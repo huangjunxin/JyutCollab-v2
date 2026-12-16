@@ -64,6 +64,9 @@
       :status-options="statusOptions"
       :can-change-status="canChangeStatus"
       :read-only="!canEditEntry(activeEntry)"
+      :can-delete="canDeleteEntry(activeEntry)"
+      :can-submit-revision="canSubmitRevision(activeEntry)"
+      :can-withdraw-revision="canWithdrawRevision(activeEntry)"
       :is-saving="isEntrySaving(activeEntry)"
       :theme-ai-suggestion="themeAISuggestionForActive"
       :definition-ai-suggestion="definitionAISuggestionForActive"
@@ -82,6 +85,8 @@
       @cancel="(entry) => { $emit('cancel-entry', entry); closeRowEditor() }"
       @duplicate="handleDuplicate"
       @delete="(entry) => $emit('delete-entry', entry)"
+      @start-revision="(entry) => $emit('start-revision', entry)"
+      @withdraw-revision="(entry) => $emit('withdraw-revision', entry)"
       @update:entry="(entry) => $emit('update:entry', entry)"
       @make-new-lexeme="(entry) => $emit('make-new-lexeme', entry)"
       @join-lexeme="(entry) => $emit('join-lexeme', entry)"
@@ -401,6 +406,9 @@ const props = withDefaults(defineProps<{
   statusOptions: Array<{ value: string; label: string }>
   canChangeStatus: boolean
   canEditEntry: (entry: Entry) => boolean
+  canDeleteEntry: (entry: Entry) => boolean
+  canSubmitRevision: (entry: Entry) => boolean
+  canWithdrawRevision: (entry: Entry) => boolean
   isEntrySaving: (entry: Entry) => boolean
 
   // Filters
@@ -477,6 +485,8 @@ const emit = defineEmits<{
   'cancel-entry': [entry: Entry]
   'duplicate-entry': [entry: Entry]
   'delete-entry': [entry: Entry]
+  'start-revision': [entry: Entry]
+  'withdraw-revision': [entry: Entry]
   'update:entry': [entry: Entry]
   'update:viewMode': [mode: string]
   'update:filterDialect': [value: string]
@@ -631,7 +641,14 @@ function openRowEditor(entry: Entry) {
   history.pushState({ mobileEditor: true }, '')
 }
 
+function releaseRevisionEditing(entry: Entry | null) {
+  if (entry?._revisionEditing && !entry._isDirty) {
+    entry._revisionEditing = false
+  }
+}
+
 function closeRowEditor() {
+  releaseRevisionEditing(activeEntry.value)
   if (history.state?.mobileEditor) {
     activeEntry.value = null
     skipNextPopState.value = true
@@ -687,6 +704,7 @@ function handlePopState() {
   if (activeSubPage.value) {
     activeSubPage.value = null
   } else if (activeEntry.value) {
+    releaseRevisionEditing(activeEntry.value)
     activeEntry.value = null
   } else if (showViewPage.value) {
     showViewPage.value = false

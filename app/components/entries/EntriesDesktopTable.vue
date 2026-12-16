@@ -176,7 +176,10 @@
           <tr
             v-else
             class="group hover:bg-[var(--jc-accent-soft)] dark:hover:bg-red-950/10 transition-colors"
-            :class="{ 'bg-amber-50 dark:bg-amber-900/10': row.entry._isDirty }"
+            :class="{
+              'bg-amber-50 dark:bg-amber-900/10': row.entry._isDirty,
+              'bg-blue-50 dark:bg-blue-900/10': row.entry._revisionEditing
+            }"
           >
             <td
               class="w-10 px-2 py-1 text-center border-r border-gray-200 dark:border-gray-700 text-xs text-gray-400"
@@ -211,6 +214,7 @@
               :show-ai-theme="col.key === 'theme' && !!row.entry.headword?.display && !row.entry.theme?.level3Id"
               :show-ai-register="col.key === 'register' && !!row.entry.headword?.display && !row.entry.meta?.register"
               :show-source-badge="col.key === 'headword' && isFaanJyutEntry(row.entry)"
+              :show-pending-revision="col.key === 'status' && !!row.entry.pendingRevision"
               :source-lexeme-id="row.entry.lexemeId"
               :ai-loading-definition="(aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'definition') || (!!aiLoadingInlineFor && aiLoadingInlineFor.field === 'definition' && getEntryIdString(row.entry) === aiLoadingInlineFor.entryId)"
               :ai-loading-theme="(aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'theme') || (!!aiLoadingInlineFor && getEntryIdString(row.entry) === aiLoadingInlineFor.entryId)"
@@ -241,6 +245,9 @@
               :show-lexeme-actions="viewMode === 'lexeme' && canEditExternalEtymons"
               :is-morpheme-refs-expanded="expandedMorphemeRefsEntryId === getEntryIdString(row.entry)"
               :is-saving="isEntrySaving(row.entry)"
+              :can-delete="canDeleteEntry(row.entry)"
+              :can-submit-revision="canSubmitRevision(row.entry)"
+              :has-pending-revision="!!row.entry.pendingRevision"
               @save="$emit('save-row', row.entry)"
               @duplicate="$emit('duplicate', row.entry)"
               @delete="$emit('delete', row.entry)"
@@ -248,6 +255,8 @@
               @make-new-lexeme="$emit('make-new-lexeme', row.entry)"
               @join-lexeme="$emit('join-lexeme', row.entry)"
               @toggle-morpheme-refs="$emit('toggle-morpheme-refs', row.entry)"
+              @start-revision="$emit('start-revision', row.entry)"
+              @withdraw-revision="$emit('withdraw-revision', row.entry)"
             />
           </tr>
           <!-- 行內 AI 釋義建議（Tab 落在釋義格且有待處理建議時顯示） -->
@@ -679,6 +688,8 @@ const props = withDefaults(defineProps<{
 
   // Auth
   canEditEntry: (entry: Entry) => boolean
+  canDeleteEntry: (entry: Entry) => boolean
+  canSubmitRevision: (entry: Entry) => boolean
   canEditExternalEtymons: boolean
 
   // Sort
@@ -721,6 +732,8 @@ const emit = defineEmits<{
   'make-new-lexeme': [entry: Entry]
   'join-lexeme': [entry: Entry]
   'toggle-morpheme-refs': [entry: Entry]
+  'start-revision': [entry: Entry]
+  'withdraw-revision': [entry: Entry]
 
   // Table events
   'sort': [columnKey: string]

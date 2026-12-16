@@ -1,4 +1,5 @@
 import { assertNotFaanJyutEntry } from '../../../utils/faanjyut/intercept'
+import { EntryRevision } from '../../../utils/EntryRevision'
 
 export default defineEventHandler(async (event) => {
   try {
@@ -54,6 +55,15 @@ export default defineEventHandler(async (event) => {
       })
     }
 
+    const restoringApproved = (history.action === 'update' || history.action === 'delete')
+      && (history.beforeSnapshot as any)?.status === 'approved'
+    if ((entry?.status === 'approved' || restoringApproved) && user.role !== 'admin' && user.role !== 'reviewer') {
+      throw createError({
+        statusCode: 403,
+        message: '已發佈詞條或其撤銷結果涉及已發佈狀態時，需由審核員處理'
+      })
+    }
+
     let beforeSnapshot: Record<string, unknown>
     let afterSnapshot: Record<string, unknown>
     let revertedEntry: any = entry
@@ -66,9 +76,19 @@ export default defineEventHandler(async (event) => {
           message: '詞條已不存在'
         })
       }
+      if (entry.status === 'approved' && user.role !== 'admin') {
+        throw createError({
+          statusCode: 403,
+          message: '已發佈詞條需由管理員刪除'
+        })
+      }
 
       beforeSnapshot = entry.toObject()
       await entry.deleteOne()
+      await EntryRevision.updateMany(
+        { entryId: entry.id, status: 'pending' },
+        { $set: { status: 'withdrawn' } }
+      )
       afterSnapshot = {}
       revertedEntry = null
       revertAction = 'delete'

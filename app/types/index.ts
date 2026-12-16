@@ -87,6 +87,8 @@ export interface Entry {
   _tempId?: string // For new entries before save
   _isNew?: boolean // Flag for new entries
   _isDirty?: boolean // Flag for unsaved changes
+  _revisionEditing?: boolean // 貢獻者正在編輯已發佈詞條的修訂
+  pendingRevision?: PendingRevisionSummary | null
   /** 詞級關聯：用於跨方言「同一個詞」嘅聚合（舊數據可能暫時沒有） */
   lexemeId?: string
   /** 詞素／單音節來源：只屬於本方言點詞條。targetEntryId 可選，無則為未連結詞素（僅記錄字/粵拼/備註） */
@@ -130,6 +132,29 @@ export interface Entry {
   contributorId?: string
 }
 
+export interface PendingRevisionSummary {
+  id: string
+  submittedBy: string
+  submittedAt: string
+  changedFields: string[]
+  updatedAt: string
+}
+
+export interface EntryRevision {
+  id: string
+  entryId: string
+  baseVersion: number
+  proposedData: Record<string, any>
+  changedFields: string[]
+  note?: string
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn'
+  submittedBy: string
+  submittedAt: string
+  reviewedBy?: string
+  reviewedAt?: string
+  reviewNotes?: string
+}
+
 // Edit History types
 export type EditHistoryAction = 'create' | 'update' | 'delete' | 'status_change'
 
@@ -137,6 +162,7 @@ export interface EditHistory {
   id: string
   entryId: string
   userId: string
+  entryStatus?: string
   beforeSnapshot: Record<string, unknown>
   afterSnapshot: Record<string, unknown>
   changedFields: string[]

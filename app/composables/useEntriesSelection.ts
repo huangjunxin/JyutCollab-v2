@@ -6,7 +6,8 @@ import type { Entry } from '~/types'
 export function useEntriesSelection(
   currentPageEntries: ComputedRef<Entry[]>,
   fetchEntries: () => Promise<void>,
-  invalidateCache: () => void
+  invalidateCache: () => void,
+  canDeleteEntry?: (entry: Entry) => boolean
 ) {
   const selectedEntryIds = ref<Set<string>>(new Set())
   const selectAllChecked = computed(() => {
@@ -19,7 +20,9 @@ export function useEntriesSelection(
   })
   const selectedCount = computed(() => selectedEntryIds.value.size)
   const selectedSavedEntries = computed(() =>
-    currentPageEntries.value.filter((e) => e.id && selectedEntryIds.value.has(String(e.id)))
+    currentPageEntries.value.filter(
+      (e) => e.id && selectedEntryIds.value.has(String(e.id)) && (!canDeleteEntry || canDeleteEntry(e))
+    )
   )
 
   function isEntrySelected(entry: Entry) {
@@ -77,6 +80,8 @@ export function useEntriesSelection(
       toast.add({ title: `已成功刪除 ${toDelete.length} 條詞條`, color: 'success', icon: 'i-heroicons-check-circle' })
     } catch (error: any) {
       console.error('Batch delete failed:', error)
+      invalidateCache()
+      await fetchEntries()
       toast.add({ title: error?.data?.message || '批量刪除失敗', color: 'error', icon: 'i-heroicons-exclamation-circle' })
     } finally {
       batchDeleting.value = false

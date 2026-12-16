@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { getActiveAuthUserById } from '../../utils/auth'
+import { EntryRevision } from '../../utils/EntryRevision'
 
 const ALL_MAX_LIMIT = 5000
 
@@ -232,6 +233,31 @@ export default defineEventHandler(async (event) => {
       version: entry.__v ?? 0
     })
 
+    const attachPendingRevisions = async (entries: any[]) => {
+      if (entries.length === 0) return entries
+      const ids = [...new Set(entries.map(e => e.id).filter(Boolean))]
+      if (ids.length === 0) return entries
+      const pendingRevisions = await EntryRevision.find({
+        entryId: { $in: ids },
+        status: 'pending'
+      })
+        .select('entryId submittedBy submittedAt changedFields updatedAt')
+        .lean()
+      const revisionMap = new Map(pendingRevisions.map((r: any) => [r.entryId, r]))
+      for (const entry of entries) {
+        const revision: any = revisionMap.get(entry.id)
+        const canSeeRevision = !!viewer && (viewer.id === entry.createdBy || isReviewerOrAdmin)
+        entry.pendingRevision = revision && canSeeRevision ? {
+          id: revision._id.toString(),
+          submittedBy: revision.submittedBy,
+          submittedAt: revision.submittedAt?.toISOString?.() ?? revision.submittedAt,
+          changedFields: revision.changedFields,
+          updatedAt: revision.updatedAt?.toISOString?.() ?? revision.updatedAt
+        } : null
+      }
+      return entries
+    }
+
     if (groupBy === 'headword') {
       const sortStage = Object.keys(sort).length ? { $sort: sort } : { $sort: { 'headword.display': 1 } }
       const groupKey = { $ifNull: ['$headword.normalized', '$headword.display'] }
@@ -259,6 +285,7 @@ export default defineEventHandler(async (event) => {
         headwordDisplay: g.headwordDisplay ?? g._id,
         entries: (g.entries ?? []).map((e: any) => transformEntry(e))
       }))
+      await attachPendingRevisions(groups.flatMap((g: any) => g.entries))
       return {
         data: groups,
         total,
@@ -309,6 +336,7 @@ export default defineEventHandler(async (event) => {
         headwordDisplay: g.headwordDisplay ?? '—',
         entries: (g.entries ?? []).map((e: any) => transformEntry(e))
       }))
+      await attachPendingRevisions(groups.flatMap((g: any) => g.entries))
       return {
         data: groups,
         total,
@@ -323,7 +351,7 @@ export default defineEventHandler(async (event) => {
       Entry.find(finalFilter).sort(sort).skip(skip).limit(effectiveLimit).lean(),
       Entry.countDocuments(finalFilter)
     ])
-    const data = entries.map((entry: any) => transformEntry(entry))
+    const data = await attachPendingRevisions(entries.map((entry: any) => transformEntry(entry)))
 
     return {
       data,

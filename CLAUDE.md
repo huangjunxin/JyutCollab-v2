@@ -32,7 +32,7 @@ Key capabilities:
 - Notion-style inline editing with keyboard navigation
 - AI-powered theme classification, definition and example generation
 - Multi-dialect entry management with cross-dialect linking
-- Review workflow with approval/rejection system
+- Review workflow with approval/rejection system and dual-track revisions for published entries
 - Full edit history with revert functionality
 - Real-time duplicate checking
 
@@ -115,7 +115,7 @@ server/
   api/                # REST endpoints
     auth/             # /api/auth/register, login, logout, me
     entries/          # /api/entries CRUD + check-duplicate, search-morphemes
-    reviews/          # /api/reviews with approve/reject
+    reviews/          # /api/reviews with approve/reject and revisions list/approve/reject
     histories/        # /api/histories with revert
     ai/               # /api/ai/categorize, definitions, examples
     stats/            # /api/stats, /api/stats/mine, /api/stats/reviewer
@@ -131,6 +131,7 @@ server/
     cloudinary.ts     # Image upload and optimization
     validation.ts     # Zod error formatting
     Entry.ts          # Entry model (complex nested schema)
+    EntryRevision.ts  # Pending revisions for already-published entries
     User.ts           # User model with roles and dialect permissions
     Theme.ts          # Theme model (3-level hierarchy)
     EditHistory.ts    # Edit history with snapshots
@@ -165,6 +166,11 @@ shared/
 - Full before/after snapshots
 - Change field tracking
 - Revert support
+
+**EntryRevision** (`server/utils/EntryRevision.ts`):
+- Separate revision draft for an already-published entry (`entryId`, `baseVersion`, `proposedData`, `status`)
+- Status lifecycle: pending → approved / rejected / withdrawn
+- Published entry stays live until a reviewer approves the revision; only reviewers/admins can approve or reject
 
 ### Entry Table Architecture
 
