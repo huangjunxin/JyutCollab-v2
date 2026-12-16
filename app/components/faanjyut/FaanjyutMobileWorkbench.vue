@@ -100,20 +100,8 @@
           </button>
         </header>
 
-        <button type="button" class="fj-m-def text-left" :aria-expanded="expandedRows.has(row.id)" @click="toggleExpandRow(row.id)">
-          <template v-if="sensesFor(row).length > 1">
-            <div
-              v-for="s in expandedRows.has(row.id) ? sensesFor(row) : sensesFor(row).slice(0, 2)"
-              :key="s.index"
-              class="fj-m-sense"
-            >
-              <span class="fj-m-sense-idx">{{ s.index }}.</span> {{ s.text }}
-            </div>
-            <span v-if="!expandedRows.has(row.id) && sensesFor(row).length > 2" class="fj-m-more-senses">
-              +{{ sensesFor(row).length - 2 }} 義項（點按展開）
-            </span>
-          </template>
-          <template v-else>{{ row.definitionRaw || '—' }}</template>
+        <button type="button" class="fj-m-def" @click="openHeader(row, 'CZ')">
+          <FaanjyutCellText definition :text="row.definitionRaw || '—'" />
         </button>
         <div class="fj-m-dialects">
           <button
@@ -126,9 +114,9 @@
           >
             <span class="fj-m-d-label" :style="swatchStyle(col)">{{ col.label }}</span>
             <span class="fj-m-d-val">
-              {{ col.sourceColumnLetter === 'CZ' ? '查看／編輯' : cellDisplay(row.cells[col.id]) }}
+              <FaanjyutCellText :text="cellDisplay(row.cells[col.id])" />
               <span v-if="row.cells[col.id]?.commentCount" class="fj-m-c-badge">
-                {{ row.cells[col.id]?.unresolvedCount || 0 }} 待處理 / {{ row.cells[col.id]?.commentCount }}
+                {{ row.cells[col.id]?.unresolvedCount || 0 }} 未歸檔 / {{ row.cells[col.id]?.commentCount }}
               </span>
             </span>
           </button>
@@ -198,6 +186,8 @@
             </div>
 
             <div class="fj-m-sheet-actions">
+              <button v-if="isLanguageColumn(sheetCol) && writeEnabled && (sheetCol.canEdit || isAdmin)" class="fj-m-action-btn" @click="closeSheet(); emit('settings', sheetCol)">編輯音系</button>
+              <button v-if="definitionMode || sheetCol.sourceColumnLetter === 'DD'" class="fj-m-action-btn" @click="openMeanings(sheetRow.id)">釋義與語法</button>
               <template v-if="sheetCol.id === fillColumn && editing">
                 <button class="fj-m-action-btn primary" @click="emit('advance')">儲存並下一格</button>
                 <button class="fj-m-action-btn" @click="emit('skip')">暫跳</button>
@@ -332,7 +322,6 @@ import type {
 } from '~/types/faanjyut-workspace'
 import type { workspaceQuery } from '~/utils/faanjyutQuery'
 import { isLanguageColumn } from '~/utils/faanjyutGrid'
-import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
 import { faanJyutCellInputValue } from '~/utils/faanjyutFormat'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
@@ -383,6 +372,8 @@ const emit = defineEmits<{
   reconnect: []
   openDetail: [lexemeId: string]
   openComments: [address: CellAddress]
+  settings: [column: WorkspaceColumn]
+  meanings: [id: string]
   openHistory: [address: CellAddress]
   openCreate: []
   openDrafts: []
@@ -391,7 +382,6 @@ const emit = defineEmits<{
 }>()
 
 const viewMode = defineModel<'cards' | 'grid'>('viewMode', { required: true })
-const expandedRows = ref(new Set<string>())
 const expandedColumns = ref(new Set<string>())
 const scopeDraft = ref(props.scope)
 const stateDraft = ref(props.cellFilter)
@@ -421,10 +411,10 @@ function openHeader(row: WorkspaceRow, letter: string) {
   else emit('openDetail', row.id)
 }
 
-const prioritized = computed(() => props.visibleColumns.filter(c => !['K', 'A'].includes(c.sourceColumnLetter || ''))
+const prioritized = computed(() => props.visibleColumns.filter(c => !['K', 'A', 'CZ'].includes(c.sourceColumnLetter || ''))
   .sort((a, b) => Number(b.canEdit) - Number(a.canEdit)))
 function columnsFor(id: string) {
-  if (props.task) return props.visibleColumns.filter(c => !['K', 'A'].includes(c.sourceColumnLetter || ''))
+  if (props.task) return props.visibleColumns.filter(c => !['K', 'A', 'CZ'].includes(c.sourceColumnLetter || ''))
   const selected = props.selected?.lexemeId === id ? props.selected.columnId : undefined
   const hits = props.matchColumns[id] ?? []
   const rank = (col: WorkspaceColumn) => col.id === selected ? 0 : hits.includes(col.id) ? 1 : 2
@@ -440,22 +430,11 @@ function swatchStyle(col: WorkspaceColumn) {
   return getColumnSwatchStyle(col, props.isDark)
 }
 
-function sensesFor(row: WorkspaceRow) {
-  return row.definitionRaw ? parseFaanjyutSenses(row.definitionRaw).senses : []
-}
-
 function cellDisplay(cell?: WorkspaceCell) {
   if (!cell || cell.state === 'null') return '未填'
   if (cell.state === 'absent') return '—'
   if (cell.state === 'cleared') return '∅'
   return cell.raw || '未填'
-}
-
-function toggleExpandRow(id: string) {
-  const next = new Set(expandedRows.value)
-  if (next.has(id)) next.delete(id)
-  else next.add(id)
-  expandedRows.value = next
 }
 
 function openCellSheet(row: WorkspaceRow, col: WorkspaceColumn) {
@@ -464,6 +443,11 @@ function openCellSheet(row: WorkspaceRow, col: WorkspaceColumn) {
   showSheetPhon.value = false
   if (col.canEdit && props.writeEnabled) emit('begin', address)
   else preview.value = address
+}
+
+function openMeanings(id: string) {
+  preview.value = null
+  emit('meanings', id)
 }
 
 function closeSheet() {
@@ -630,20 +614,13 @@ defineExpose({ reveal, getAnchor })
   display: grid;
   gap: 3px;
 }
-.fj-m-sense-idx {
-  font-weight: 700;
-  color: var(--jc-accent);
-}
-.fj-m-more-senses {
-  font-size: 11px;
-  color: var(--fj-muted);
-}
 .fj-m-dialects {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
 }
 .fj-m-dialect-chip {
+  max-width: 100%;
   display: inline-flex;
   align-items: stretch;
   min-height: 44px;
@@ -660,6 +637,7 @@ defineExpose({ reveal, getAnchor })
   border-right: 1px solid var(--fj-grid-head-border);
 }
 .fj-m-d-val {
+  min-width: 0;
   display: inline-flex;
   align-items: center;
   gap: 4px;

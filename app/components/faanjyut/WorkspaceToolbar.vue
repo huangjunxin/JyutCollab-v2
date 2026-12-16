@@ -20,17 +20,31 @@
         :class="{ active: preset.id === currentPresetId }"
         @click="emit('loadPreset', preset.id)"
       >
-        {{ preset.name }}<span v-if="preset.id === currentPresetId && dirty"> *</span>
+        {{ preset.name }}
+        <span v-if="preset.id === currentPresetId && dirty">*</span>
       </button>
 
       <UPopover v-if="presets.length > quickPresets.length">
         <button type="button" class="tool">全部視圖（{{ presets.length }}）</button>
         <template #content="{ close }">
           <div class="popover">
-            <input v-model="presetSearch" class="field" type="search" placeholder="搜尋視圖" aria-label="搜尋視圖" />
+            <input
+              v-model="presetSearch"
+              class="field"
+              type="search"
+              placeholder="搜尋視圖"
+              aria-label="搜尋視圖"
+            />
             <div class="max-h-64 overflow-auto flex flex-col">
-              <button v-for="preset in filteredPresets" :key="preset.id" type="button" class="tool text-left"
-                @click="emit('loadPreset', preset.id); close()">{{ preset.name }}</button>
+              <button
+                v-for="preset in filteredPresets"
+                :key="preset.id"
+                type="button"
+                class="tool text-left"
+                @click="() => { emit('loadPreset', preset.id); close() }"
+              >
+                {{ preset.name }}
+              </button>
               <p v-if="!filteredPresets.length">沒有符合的視圖</p>
             </div>
           </div>
@@ -40,35 +54,25 @@
         :open="nameOpen && nameAction === 'create'"
         @update:open="$event ? openName('create') : (nameOpen = false)"
       >
-        <button type="button" class="tool" :disabled="presets.length >= 100" title="最多 100 個個人視圖">+ 視圖</button>
+        <button type="button" class="tool" :disabled="presets.length >= 100" title="最多 100 個個人視圖">
+          + 視圖
+        </button>
         <template #content>
           <div class="popover">
             <label>
               視圖名稱
-              <input
-                v-model.trim="name"
-                class="field"
-                maxlength="80"
-                @keydown.enter.prevent="submitName"
-              />
+              <input v-model.trim="name" class="field" maxlength="80" @keydown.enter.prevent="submitName" />
             </label>
             <div class="dialog-actions">
               <button type="button" class="tool" @click="nameOpen = false">取消</button>
-              <button type="button" class="primary" :disabled="!name" @click="submitName">
-                建立
-              </button>
+              <button type="button" class="primary" :disabled="!name" @click="submitName">建立</button>
             </div>
           </div>
         </template>
       </UPopover>
 
       <template v-if="currentUserPreset">
-        <button
-          type="button"
-          class="tool"
-          :disabled="!dirty"
-          @click="emit('savePreset', currentUserPreset.id)"
-        >
+        <button type="button" class="tool" :disabled="!dirty" @click="emit('savePreset', currentUserPreset.id)">
           儲存視圖
         </button>
         <UPopover
@@ -80,18 +84,11 @@
             <div class="popover">
               <label>
                 視圖名稱
-                <input
-                  v-model.trim="name"
-                  class="field"
-                  maxlength="80"
-                  @keydown.enter.prevent="submitName"
-                />
+                <input v-model.trim="name" class="field" maxlength="80" @keydown.enter.prevent="submitName" />
               </label>
               <div class="dialog-actions">
                 <button type="button" class="tool" @click="nameOpen = false">取消</button>
-                <button type="button" class="primary" :disabled="!name" @click="submitName">
-                  儲存
-                </button>
+                <button type="button" class="primary" :disabled="!name" @click="submitName">儲存</button>
               </div>
             </div>
           </template>
@@ -115,32 +112,17 @@
       <select
         :value="density"
         class="tool select-tool"
-        aria-label="行高密度"
-        title="行高密度"
+        aria-label="最小行高"
+        title="最小行高"
         @change="emit('update:density', ($event.target as HTMLSelectElement).value as WorkspaceDensity)"
       >
-        <option value="ultra">超高密 32px</option>
-        <option value="compact">緊湊 38px</option>
-        <option value="standard">標準 44px</option>
-        <option value="comfortable">舒展 68px</option>
+        <option value="ultra">超高密</option>
+        <option value="compact">緊湊</option>
+        <option value="standard">標準</option>
+        <option value="comfortable">舒展</option>
       </select>
 
-      <button
-        type="button"
-        class="tool"
-        :class="{ activeTool: showGroupHeaders }"
-        title="顯示／隱藏分組表頭"
-        @click="emit('update:showGroupHeaders', !showGroupHeaders)"
-      >
-        片區表頭
-      </button>
-
-      <button
-        type="button"
-        class="tool"
-        title="快速跳轉列或行 (Ctrl+K)"
-        @click="emit('openCommandPalette')"
-      >
+      <button type="button" class="tool" title="快速跳轉列或行 (Ctrl+K)" @click="emit('openCommandPalette')">
         跳列 Ctrl+K
       </button>
 
@@ -156,12 +138,12 @@
           列管理 {{ modelValue.length }}/{{ columns.length }} ▾
         </button>
 
-        <div v-if="pickerOpen" class="picker" role="dialog" aria-label="列與片區管理">
+        <div v-if="pickerOpen" class="picker" role="dialog" aria-label="管理顯示列">
           <div class="picker-head">
             <input
               v-model="query"
               class="field search-field"
-              placeholder="搜尋方言、片區、語系或列字母…"
+              placeholder="搜尋列名、別名或列字母…"
               aria-label="搜尋列"
             />
             <div class="quick-pills">
@@ -188,54 +170,33 @@
 
           <div class="picker-panes">
             <div class="tree-pane">
-              <div
-                v-for="group in groupedTree"
-                :key="group.key"
-                class="tree-group"
-              >
-                <div class="tree-group-header">
-                  <label class="group-check">
-                    <input
-                      type="checkbox"
-                      :checked="isGroupAllChecked(group.columnIds)"
-                      :indeterminate="isGroupPartialChecked(group.columnIds)"
-                      @change="toggleGroup(group.columnIds)"
-                    />
-                    <span>{{ group.roleLabel }} <strong class="ml-1">{{ group.subGroup }}</strong></span>
-                  </label>
-                  <span class="group-count">{{ group.columns.length }}</span>
-                </div>
-                <div
-                  v-for="col in group.columns"
-                  :key="col.id"
-                  class="tree-col-row"
+              <div v-for="col in filteredColumns" :key="col.id" class="tree-col-row">
+                <label class="column-label">
+                  <input type="checkbox" :checked="draftSet.has(col.id)" @change="toggle(col.id)" />
+                  <span class="col-swatch" :style="swatchStyle(col)" />
+                  <span class="truncate">{{ col.label }}</span>
+                  <span v-if="col.sourceColumnLetter" class="col-letter">{{ col.sourceColumnLetter }}</span>
+                  <span v-if="col.canEdit" class="edit-tag">可寫</span>
+                </label>
+                <span
+                  v-if="col.filledCount !== undefined"
+                  class="cov-text"
+                  :title="'全表有值 ' + col.filledCount + ' / ' + totalRows"
                 >
-                  <label class="column-label">
-                    <input
-                      type="checkbox"
-                      :checked="draftSet.has(col.id)"
-                      @change="toggle(col.id)"
-                    />
-                    <span
-                      class="col-swatch"
-                      :style="swatchStyle(col)"
-                    />
-                    <span class="truncate">{{ col.label }}</span>
-                    <span v-if="col.sourceColumnLetter" class="col-letter">{{ col.sourceColumnLetter }}</span>
-                    <span v-if="col.canEdit" class="edit-tag">可寫</span>
-                  </label>
-                  <span v-if="col.filledCount !== undefined" class="cov-text" :title="'全表有值 ' + col.filledCount + ' / ' + totalRows">
-                    {{ coveragePercent(col.filledCount) }}
-                  </span>
-                </div>
+                  {{ coveragePercent(col.filledCount) }}
+                </span>
               </div>
-              <p v-if="!groupedTree.length" class="empty">沒有符合的列</p>
+              <p v-if="!filteredColumns.length" class="empty">沒有符合的列</p>
             </div>
 
             <div class="selected-pane">
               <div class="selected-head">
                 <span>已選列順序（拖曳或方向鍵）</span>
-                <span class="group-count">已選 {{ draft.length }}/250 <span class="ml-2">凍結</span> {{ draftFrozen.length }}/50</span>
+                <span class="group-count">
+                  已選 {{ draft.length }}/250
+                  <span class="ml-2">凍結</span>
+                  {{ draftFrozen.length }}/50
+                </span>
               </div>
               <div class="selected-list">
                 <div
@@ -246,18 +207,42 @@
                   draggable="true"
                   @dragstart="dragSourceId = col.id"
                   @dragover.prevent="dragOverId = col.id"
-                  @dragleave="() => { if (dragOverId === col.id) dragOverId = null }"
+                  @dragleave="
+                    () => {
+                      if (dragOverId === col.id) dragOverId = null
+                    }
+                  "
                   @drop.prevent="dropSelected(col.id)"
-                  @dragend="dragSourceId = null; dragOverId = null"
+                  @dragend="dragSourceId = dragOverId = null"
                 >
-                  <button type="button" class="drag-grip" :aria-label="'移動' + col.label"
-                  @keydown.left.prevent="shiftColumn(col.id, -1)" @keydown.right.prevent="shiftColumn(col.id, 1)"
-                  @keydown.up.prevent="shiftColumn(col.id, -1)" @keydown.down.prevent="shiftColumn(col.id, 1)"
-                  @click="moving = moving === col.id ? '' : col.id">⋮⋮</button>
-                <select v-if="moving === col.id" aria-label="移到哪一列之前" class="max-w-28" @change="moveBefore(col.id, ($event.target as HTMLSelectElement).value)">
-                  <option value="" disabled selected>移至列前</option>
-                  <option v-for="target in selectedColumnObjects" :key="target.id" :disabled="target.id === col.id" :value="target.id">{{ target.label }}</option>
-                </select>
+                  <button
+                    type="button"
+                    class="drag-grip"
+                    :aria-label="'移動' + col.label"
+                    @keydown.left.prevent="shiftColumn(col.id, -1)"
+                    @keydown.right.prevent="shiftColumn(col.id, 1)"
+                    @keydown.up.prevent="shiftColumn(col.id, -1)"
+                    @keydown.down.prevent="shiftColumn(col.id, 1)"
+                    @click="moving = moving === col.id ? '' : col.id"
+                  >
+                    ⋮⋮
+                  </button>
+                  <select
+                    v-if="moving === col.id"
+                    aria-label="移到哪一列之前"
+                    class="max-w-28"
+                    @change="moveBefore(col.id, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="" disabled selected>移至列前</option>
+                    <option
+                      v-for="target in selectedColumnObjects"
+                      :key="target.id"
+                      :disabled="target.id === col.id"
+                      :value="target.id"
+                    >
+                      {{ target.label }}
+                    </option>
+                  </select>
                   <span class="col-swatch" :style="swatchStyle(col)" />
                   <span class="selected-name truncate">{{ col.label }}</span>
                   <button
@@ -268,22 +253,8 @@
                   >
                     {{ draftFrozen.includes(col.id) ? '◆' : '◇' }}
                   </button>
-                  <button
-                    type="button"
-                    class="icon-button"
-                    title="移至最前"
-                    @click="moveToTop(col.id)"
-                  >
-                    ⤒
-                  </button>
-                  <button
-                    type="button"
-                    class="icon-button"
-                    title="移除"
-                    @click="toggle(col.id)"
-                  >
-                    ×
-                  </button>
+                  <button type="button" class="icon-button" title="移至最前" @click="moveToTop(col.id)">⤒</button>
+                  <button type="button" class="icon-button" title="移除" @click="toggle(col.id)">×</button>
                 </div>
                 <p v-if="!selectedColumnObjects.length" class="empty">尚未選擇任何列</p>
               </div>
@@ -310,7 +281,7 @@ import type {
   WorkspaceDensity,
   WorkspacePreset,
 } from '~/types/faanjyut-workspace'
-import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 import { builtinViews, reorderBefore } from '~/utils/faanjyutView'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
@@ -324,7 +295,6 @@ const props = defineProps<{
   dirty: boolean
   isAdmin: boolean
   density: WorkspaceDensity
-  showGroupHeaders: boolean
   totalRows: number
   isDark: boolean
 }>()
@@ -338,7 +308,6 @@ const emit = defineEmits<{
   deletePreset: [string]
   reset: []
   'update:density': [WorkspaceDensity]
-  'update:showGroupHeaders': [boolean]
   openCommandPalette: []
 }>()
 
@@ -384,67 +353,16 @@ const quickPresets = computed(() => {
 })
 const builtinPresets = computed(() => builtinViews(props.columns))
 
-const groupedTree = computed(() => {
+const filteredColumns = computed(() => {
   const q = query.value.trim().toLowerCase()
-  const groups = new Map<
-    string,
-    {
-      key: string
-      roleLabel: string
-      subGroup: string
-      order: number
-      columns: WorkspaceColumn[]
-      columnIds: string[]
-    }
-  >()
-  const roleLabelMap = {
-    meta: '元數據',
-    domestic: '域內',
-    external: '域外',
-  } as const
-
-  for (const col of props.columns) {
+  return props.columns.filter(col => {
+    if (editableOnly.value && !col.canEdit) return false
+    if (roleFilter.value === 'visible' && !draftSet.value.has(col.id)) return false
     const meta = resolveFaanjyutColumnMeta(col)
-    if (editableOnly.value && !col.canEdit) continue
-    if (roleFilter.value === 'visible' && !draftSet.value.has(col.id)) continue
-    if (
-      (roleFilter.value === 'meta' ||
-        roleFilter.value === 'domestic' ||
-        roleFilter.value === 'external') &&
-      meta.roleGroup !== roleFilter.value
-    ) {
-      continue
-    }
-    if (q) {
-      const hit = [
-        col.label,
-        col.rawLabel,
-        col.shortLabel,
-        col.fullName,
-        col.languageCode,
-        col.sourceColumnLetter,
-        meta.subGroup, meta.displayLabel, ...meta.aliases,
-      ].some((v) => v?.toLowerCase().includes(q))
-      if (!hit) continue
-    }
-    const key = `${meta.roleGroup}:${meta.subGroup}`
-    let g = groups.get(key)
-    if (!g) {
-      g = {
-        key,
-        roleLabel: roleLabelMap[meta.roleGroup],
-        subGroup: meta.subGroup,
-        order: meta.groupOrder,
-        columns: [],
-        columnIds: [],
-      }
-      groups.set(key, g)
-    }
-    g.columns.push(col)
-    g.columnIds.push(col.id)
-  }
-
-  return [...groups.values()].sort((a, b) => a.order - b.order)
+    if (['meta', 'domestic', 'external'].includes(roleFilter.value) && meta.role !== roleFilter.value) return false
+    return !q || [col.label, col.rawLabel, col.shortLabel, col.fullName, col.languageCode,
+      col.sourceColumnLetter, meta.displayLabel, ...meta.aliases].some(v => v?.toLowerCase().includes(q))
+  })
 })
 
 const selectedColumnObjects = computed(() =>
@@ -470,26 +388,6 @@ function coveragePercent(filledCount: number): string {
   if (!props.totalRows) return ''
   const pct = Math.round((filledCount / props.totalRows) * 100)
   return `${filledCount}/${props.totalRows}（${pct}%）`
-}
-
-function isGroupAllChecked(ids: string[]) {
-  return ids.length > 0 && ids.every((id) => draftSet.value.has(id))
-}
-
-function isGroupPartialChecked(ids: string[]) {
-  const count = ids.filter((id) => draftSet.value.has(id)).length
-  return count > 0 && count < ids.length
-}
-
-function toggleGroup(ids: string[]) {
-  if (isGroupAllChecked(ids)) {
-    const rm = new Set(ids)
-    draft.value = draft.value.filter((id) => !rm.has(id))
-    draftFrozen.value = draftFrozen.value.filter((id) => !rm.has(id))
-  } else {
-    const added = ids.filter((id) => !draftSet.value.has(id))
-    draft.value = [...draft.value, ...added]
-  }
 }
 
 function closePicker(restoreFocus = false) {
@@ -540,7 +438,7 @@ function dropSelected(targetId: string) {
 }
 
 function selectAllFiltered() {
-  const filteredIds = groupedTree.value.flatMap((g) => g.columnIds)
+  const filteredIds = filteredColumns.value.map(c => c.id)
   const merged = [...draft.value]
   for (const id of filteredIds) {
     if (!draftSet.value.has(id)) merged.push(id)
@@ -657,8 +555,7 @@ onBeforeUnmount(() => document.removeEventListener('click', outside))
 }
 .preset.active,
 .primary,
-.pill.active,
-.tool.activeTool {
+.pill.active {
   background: var(--jc-accent-surface);
   color: white;
   border-color: var(--jc-accent-surface);
@@ -733,7 +630,6 @@ button:disabled {
   min-height: 0;
   overflow: auto;
 }
-.tree-group-header,
 .selected-head {
   position: sticky;
   top: 0;
@@ -746,12 +642,6 @@ button:disabled {
   font-weight: 700;
   background: var(--fj-surface-soft);
   border-bottom: 1px solid var(--fj-border);
-}
-.group-check {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
 }
 .group-count {
   font-size: 10px;

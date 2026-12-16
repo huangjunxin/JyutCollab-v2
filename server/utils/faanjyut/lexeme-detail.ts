@@ -178,6 +178,7 @@ export interface LexemeDetailData {
     compositePronunciation: Record<string, any> | null
     commonCharCandidates: string | null
     definitionRaw: string | null
+    pos: string | null
     publicationStatus: string | null
     mergedInto: string | null
     splitRevertedInto: string | null
@@ -283,6 +284,7 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
     compositePronunciation: meta.compositePronunciation ?? null,
     commonCharCandidates: meta.commonCharCandidates ?? null,
     definitionRaw: meta.definitionRaw ?? null,
+    pos: meta.pos ?? null,
     publicationStatus: lexeme.status?.publicationStatus ?? null,
     mergedInto: meta.mergedInto ?? null,
     splitRevertedInto: meta.splitRevertedInto ?? null,

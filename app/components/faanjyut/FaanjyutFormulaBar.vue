@@ -70,6 +70,10 @@
 
       <div class="fj-fb-actions">
         <button v-if="isTheme && selected && !blockedReason" class="fj-fb-btn" @click="emit('begin', selected)">編輯詞場</button>
+        <button v-if="selected && (isDefinition || selectedColumn?.sourceColumnLetter === 'DD')" type="button"
+          class="fj-fb-btn" @click="emit('meanings', selected.lexemeId)">釋義與語法</button>
+        <button v-if="canEditSelected" type="button" class="fj-fb-btn"
+          :aria-expanded="symbolsVisible" @mousedown.prevent @click="showSymbols = !symbolsVisible">符號</button>
         <button v-if="currentText" type="button" class="fj-fb-btn" :aria-pressed="inspect" @mousedown.prevent @click="inspect = !inspect">檢查字形</button>
         <UPopover v-if="blockedReason">
           <button class="fj-fb-btn">{{ blockedReason }} ▾</button>
@@ -127,7 +131,7 @@
           清空
         </button>
         <button
-          v-if="selectedColumn?.sourceMeta?.note"
+          v-if="selectedColumn?.sourceMeta?.note || (selectedColumn?.canEdit && isLanguageColumn(selectedColumn))"
           type="button"
           class="fj-fb-btn"
           title="查看本列音系與記音規範"
@@ -157,7 +161,7 @@
     <FaanjyutGlyphInspector v-if="inspect && selected" :text="inspectText" :row-id="selected.lexemeId"
       :ids-column="columns.find(c => c.sourceColumnLetter === 'M')?.id" />
     <div
-      v-if="canEditSelected && !isTheme && (expanded || isEditingHere)"
+      v-if="symbolsVisible"
       class="fj-fb-symbols"
     >
       <span class="fj-fb-sym-label">符號</span>
@@ -244,6 +248,7 @@ const emit = defineEmits<{
   openDetail: []
   openComments: []
   openHistory: []
+  meanings: [id: string]
   openPhonetics: []
 }>()
 
@@ -272,6 +277,10 @@ const isDefinition = computed(
 const canEditSelected = computed(
   () => !!props.selected && props.writeEnabled && !props.blockedReason && !!props.selectedColumn?.canEdit && !isTheme.value,
 )
+
+const showSymbols = ref<boolean>()
+const symbolsVisible = computed(() => canEditSelected.value && (showSymbols.value ?? (expanded.value || isEditingHere.value)))
+watch(() => props.selected, () => { showSymbols.value = undefined })
 
 const currentText = computed(() =>
   isEditingHere.value ? (props.editing?.value ?? '') : props.value,
@@ -452,6 +461,7 @@ defineExpose({ openJump })
 
 <style scoped>
 .fj-formula-bar {
+  position: relative;
   border-bottom: 1px solid var(--fj-border);
   background: var(--fj-surface);
   color: var(--fj-ink);
@@ -512,6 +522,9 @@ defineExpose({ openJump })
   padding: 0 4px;
 }
 .fj-fb-headword {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   font-size: 15px;
   font-weight: 700;
   padding: 0 4px;
@@ -570,6 +583,7 @@ defineExpose({ openJump })
   cursor: pointer;
 }
 .fj-fb-btn:hover,
+.fj-fb-btn[aria-expanded=true],
 .fj-fb-btn.active {
   border-color: var(--jc-accent);
   color: var(--jc-accent);
@@ -590,7 +604,12 @@ defineExpose({ openJump })
   white-space: nowrap;
 }
 .fj-fb-symbols {
-  max-height: min(120px, 22vh);
+  position: absolute;
+  inset-inline: 0;
+  bottom: 100%;
+  z-index: 32;
+  box-shadow: 0 -3px 10px #0001;
+  max-height: min(84px, 14vh);
   overflow: auto;
   display: flex;
   align-items: center;
@@ -618,7 +637,8 @@ defineExpose({ openJump })
   color: var(--jc-accent);
 }
 .fj-fb-ref-hint {
-  margin-left: auto;
+  flex: 1 1 220px;
+  overflow-wrap: anywhere;
   font-size: 11px;
   color: var(--fj-warn);
 }

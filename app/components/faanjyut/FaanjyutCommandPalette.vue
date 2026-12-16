@@ -7,7 +7,7 @@
             ref="searchInput"
             v-model="query"
             class="fj-cmd-input"
-            placeholder="輸入方言名、片區、列字母或輸入 :行號 跳轉…"
+            placeholder="輸入列名、別名、列字母或 :行號…"
             aria-label="搜尋列或指令"
             role="combobox"
             aria-expanded="true"
@@ -56,7 +56,7 @@
 
 <script setup lang="ts">
 import type { WorkspaceColumn, WorkspacePreset } from '~/types/faanjyut-workspace'
-import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 type Action = { key: string; label: string; action: () => void }
@@ -157,7 +157,7 @@ const items = computed<PaletteItem[]>(() => {
       col.sourceColumnLetter,
       col.languageCode,
       col.dialectId,
-      meta.subGroup, meta.displayLabel, ...meta.aliases,
+      meta.displayLabel, ...meta.aliases,
     ]
     if (
       !lower ||
@@ -170,7 +170,7 @@ const items = computed<PaletteItem[]>(() => {
         columnId: col.id,
         visible,
         label: col.label,
-        meta: [meta.subGroup, col.sourceColumnLetter, col.fullName]
+        meta: [col.sourceColumnLetter, col.fullName]
           .filter(Boolean)
           .join('，'),
         badge: visible ? '已顯示' : '加入並跳至',

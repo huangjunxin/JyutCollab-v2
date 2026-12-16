@@ -3,7 +3,7 @@
     <button v-if="target.columnId" class="mini-pill" :aria-pressed="!wholeRow" @click="wholeRow = false">本格</button>
     <button class="mini-pill" :aria-pressed="wholeRow" @click="wholeRow = true">整行</button>
     <button class="mini-pill" :aria-pressed="!unresolved" @click="unresolved = false">全部 {{ total }}</button>
-    <button class="mini-pill" :aria-pressed="unresolved" @click="unresolved = true">未解決 {{ pending }}</button>
+    <button class="mini-pill" :aria-pressed="unresolved" @click="unresolved = true">未歸檔 {{ pending }}</button>
   </div>
   <p v-if="error" class="error" role="alert">{{ error }} <button class="link" @click="reload()">重新載入</button></p>
   <p v-if="loading" class="muted" role="status">載入中…</p>
@@ -27,7 +27,7 @@
     </button>
     <p class="body">{{ item.content }}</p>
     <div class="actions">
-      <span v-if="item.isResolved" class="meta">已解決</span>
+      <span v-if="item.isResolved" class="meta">已歸檔</span>
       <NuxtLink v-if="standalone" class="link" :to="matrixLink(item)">在字表查看</NuxtLink>
       <button v-if="writeEnabled" class="link" @click="reply(item)">回覆</button>
       <button
@@ -35,7 +35,7 @@
         class="link"
         :disabled="savingStatus.has(item.id)"
         @click="setStatus(item)"
-      >{{ item.isResolved ? '重新開啟' : '標記已解決' }}</button>
+      >{{ item.isResolved ? '取消歸檔' : '歸檔' }}</button>
     </div>
   </article>
   <button v-if="more" class="link mt-2" :disabled="loading" @click="loadMore()">載入更多批註</button>
@@ -50,7 +50,7 @@
     <textarea
       v-if="writeEnabled || body" ref="textarea" v-model="body"
       :readonly="!writeEnabled" maxlength="5000" rows="3"
-      placeholder="寫下批註（Ctrl+Enter 發表）" aria-label="批註內容"
+      placeholder="寫下備註或提問（Ctrl+Enter 發表）" aria-label="批註內容"
       @keydown="onKey"
     />
     <p v-if="submitError" class="error" role="alert">{{ submitError }}</p>

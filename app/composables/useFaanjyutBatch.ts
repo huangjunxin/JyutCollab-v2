@@ -243,7 +243,7 @@ export function useFaanjyutBatch(options: {
       if (failed) await prompt(report)
       else toast.add({ title, color: 'success' })
     } catch (e) {
-      toast.add({ title: extractFaanJyutError(e, '未能載入完整選區'), color: 'error' })
+      toast.add({ title: extractFaanJyutError(e, '未能載入待修改的資料'), color: 'error' })
     } finally {
       batchProgress.value = ''
       batchBusy.value = false

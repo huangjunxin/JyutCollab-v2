@@ -2,7 +2,7 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { FaanJyutColumn } from '../../../utils/FaanJyutColumn'
 import { FAANJYUT_SOURCE_BOOK } from '../../../../shared/faanjyut'
-import { workspaceColumns } from '../../../utils/faanjyut/workspace'
+import { workspaceCanEdit, workspaceColumns } from '../../../utils/faanjyut/workspace'
 import { checkWriteFlag } from '../../../utils/faanjyut/cells'
 import { parseFaanjyutInput } from '../../../utils/faanjyut/http'
 
@@ -18,7 +18,8 @@ const Body = z.object({
         id: z.string().min(1),
         label: z.string().trim().min(1).max(100).optional(),
         displayLabel: z.string().trim().max(100).optional(),
-    shortLabel: z.string().max(100).optional(),
+        defaultWidth: z.number().int().min(56).max(640).optional(),
+        shortLabel: z.string().max(100).optional(),
         fullName: z.string().max(200).optional(),
         note: z.string().max(10000).optional(),
         style: z
@@ -29,13 +30,12 @@ const Body = z.object({
           .optional(),
       }),
     )
-    .max(300),
+    .min(1).max(300),
 })
 
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
-  if (!user || user.role !== 'admin')
-    throw createError({ statusCode: 403, message: '需要管理員權限' })
+  if (!user) throw createError({ statusCode: 401, message: '請先登入' })
   const flagError = checkWriteFlag(useRuntimeConfig(event))
   if (flagError) throw createError({ statusCode: 503, message: flagError })
 
@@ -44,8 +44,19 @@ export default defineEventHandler(async (event) => {
   const session = await mongoose.connection.startSession()
   try {
     await session.withTransaction(async () => {
-      for (const { id, label, displayLabel, shortLabel, fullName, note, style } of columns) {
+      const docs = await FaanJyutColumn.find({
+        sourceBook: FAANJYUT_SOURCE_BOOK, status: 'active', id: { $in: columns.map(c => c.id) },
+      }).session(session).lean()
+      const byId = new Map(docs.map(doc => [doc.id, doc]))
+      for (const { id, note, ...settings } of columns) {
+        const column = byId.get(id)
+        if (!column) throw createError({ statusCode: 404, message: '找不到此列' })
+        if (user.role !== 'admin' && (Object.keys(settings).length || note === undefined || !workspaceCanEdit(column, user))) {
+          throw createError({ statusCode: 403, message: '沒有權限修改此列設定' })
+        }
+        const { label, displayLabel, shortLabel, fullName, style, defaultWidth } = settings
         const $set: Record<string, unknown> = { updatedBy: user.id }
+        if (defaultWidth !== undefined) $set.defaultWidth = defaultWidth
         if (label !== undefined) $set.label = label
         if (displayLabel !== undefined) $set.displayLabel = displayLabel
         if (shortLabel !== undefined) $set.shortLabel = shortLabel

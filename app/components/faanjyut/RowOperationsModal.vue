@@ -3,121 +3,146 @@
     :open="open"
     :title="labels[action]"
     :dismissible="!submitting"
-    :ui="{ content: 'rounded-none sm:max-w-4xl' }"
+    :ui="{
+      content: editing ? 'sm:max-w-4xl' : 'sm:max-w-xl',
+      body: 'min-h-0 overflow-y-auto',
+      footer: 'flex-wrap justify-end',
+    }"
     @update:open="close"
   >
-    <template #content>
-      <div class="dialog">
-        <header>
-          <h2>{{ labels[action] }}</h2>
-          <button type="button" class="close-btn" aria-label="關閉" :disabled="submitting" @click="close(false)">×</button>
-        </header>
-        <fieldset class="body" :disabled="submitting">
-          <template v-if="needsTarget">
-            <label v-if="action === 'move'" class="checkbox-inline">
-              <input v-model="moveToEnd" type="checkbox" @change="destination = ''" /> 移至最後
+    <template #body>
+      <fieldset class="body" :disabled="submitting">
+        <template v-if="needsTarget">
+          <label v-if="action === 'move'" class="checkbox-inline">
+            <input v-model="moveToEnd" type="checkbox" @change="destination = ''" />
+            移至最後
+          </label>
+          <template v-if="!moveToEnd">
+            <label>
+              {{ action === 'merge' ? '合併至詞條' : '移至詞條之前' }}
+              <input
+                v-model="query"
+                class="field"
+                placeholder="輸入字頭、釋義或讀音自動檢索…"
+                @input="destination = ''"
+              />
             </label>
-            <template v-if="!moveToEnd">
-              <label>
-                {{ action === 'merge' ? '合併至詞條' : '移至詞條之前' }}
-                <input
-                  v-model="query"
-                  class="field"
-                  placeholder="輸入字頭、釋義或讀音自動檢索…"
-                  @input="destination = ''"
-                />
-              </label>
-              <p v-if="searchError" class="error" role="alert">
-                {{ searchError }}
-                <button type="button" class="mini-btn" @click="searchAttempt++">重試</button>
-              </p>
-              <p v-else-if="searching" class="muted" role="status">搜尋中…</p>
-              <p v-else-if="!candidates.length" class="muted" role="status">找不到其他詞條</p>
-              <p v-else-if="candidateTotal > candidates.length" class="muted">
-                顯示前 {{ candidates.length }} 筆，共 {{ candidateTotal }} 筆
-              </p>
-              <div v-if="candidates.length" class="candidate-list">
-                <button
-                  v-for="row in candidates"
-                  :key="row.id"
-                  type="button"
-                  class="candidate-card"
-                  :class="{ active: destination === row.id }"
-                  :aria-pressed="destination === row.id"
-                  @click="destination = row.id"
-                >
-                  <span class="cand-char jc-headword-rare-font">{{ headword(row) }}</span>
-                  <span class="cand-def truncate">{{ row.definitionRaw || '—' }}</span>
-                  <span class="cand-key">{{ row.sourceKey }}</span>
-                </button>
-              </div>
-            </template>
-          </template>
-          <p v-if="loading" class="muted" role="status">正在載入預覽…</p>
-          <template v-if="preview">
-            <template v-if="action === 'move'">
-              <strong class="preview-title">移動後的原表順序</strong>
-              <p v-if="originalOrder === false" class="warning">目前按其他順序顯示。移動會調整原表順序。</p>
-            </template>
-            <div v-for="({ row, label }, index) in summaries" :key="index" class="row-summary">
-              <span class="muted">{{ label }}　</span>
-              <template v-if="row">
-                <strong class="jc-headword-rare-font">{{ headword(row) }}</strong>
-                <span class="muted ml-2">{{ row.sourceKey }}</span>
-                <div>{{ row.definitionRaw || '—' }}</div>
-              </template>
-              <span v-else>無</span>
-            </div>
-            <RowValueReview
-              v-if="editing"
-              ref="review"
-              :split="action === 'split'"
-              :fields="preview.fields"
-            />
-            <p v-if="action === 'delete'" class="warning">詞條將移至回收站，可從回收站還原。</p>
-            <p v-if="preview.restoreMerge" class="warning">還原來源詞條時，目標詞條亦會回復合併前內容。</p>
-            <p v-if="preview.restoreSplit" class="warning">原詞條會回復拆分前內容，新詞條移至回收站。</p>
-            <p v-if="preview.restoredDefinition !== undefined" class="row-summary">
-              <strong>{{ preview.restoreMerge ? '目標' : '原行' }}還原後釋義</strong>
-              {{ preview.restoredDefinition || '未填' }}
+            <p v-if="searchError" class="error" role="alert">
+              {{ searchError }}
+              <button type="button" class="mini-btn" @click="searchAttempt++">重試</button>
             </p>
-            <section v-if="preview.restoreWarnings.length" class="warning">
-              <p v-for="(warning, index) in preview.restoreWarnings" :key="index">{{ warning }}</p>
-              <label class="checkbox-inline">
-                <input v-model="restoreAccepted" type="checkbox" /> 已核對還原後的義項與圈號
-              </label>
-            </section>
-            <div v-if="blocked" class="warning">
-              <p v-if="preview.blockingCells.length">以下格已有後續修改，請先查看歷史。</p>
-              <p v-else>目標已移除或缺少合併紀錄，無法還原。</p>
+            <p v-else-if="searching" class="muted" role="status">搜尋中…</p>
+            <p v-else-if="!candidates.length" class="muted" role="status">找不到其他詞條</p>
+            <p v-else-if="candidateTotal > candidates.length" class="muted">
+              顯示前 {{ candidates.length }} 筆，共 {{ candidateTotal }} 筆
+            </p>
+            <div v-if="candidates.length" class="candidate-list">
               <button
-                v-for="cell in preview.blockingCells"
-                :key="cell.lexemeId + cell.columnId"
-                class="mini-btn"
+                v-for="row in candidates"
+                :key="row.id"
                 type="button"
-                @click="showHistory(cell)"
+                class="candidate-card"
+                :class="{ active: destination === row.id }"
+                :aria-pressed="destination === row.id"
+                @click="destination = row.id"
               >
-                {{ preview.rows.find((row) => row.id === cell.lexemeId)?.sourceKey }}
-                <span class="mx-1">{{ columns.find((column) => column.id === cell.columnId)?.label || cell.columnId }}</span>歷史
+                <span class="cand-char jc-headword-rare-font">{{ headword(row) }}</span>
+                <span class="cand-def">{{ row.definitionRaw || '—' }}</span>
+                <span class="cand-key">{{ row.sourceKey }}</span>
               </button>
             </div>
           </template>
-        </fieldset>
-        <footer>
-          <p v-if="error" class="error" role="alert">
-            {{ error }}
-            <button type="button" class="mini-btn" :disabled="submitting" @click="previewAttempt++">重新預覽</button>
+        </template>
+        <p v-if="loading" class="muted" role="status">正在載入預覽…</p>
+        <template v-if="preview">
+          <template v-if="action === 'move'">
+            <strong class="preview-title">移動後的原表順序</strong>
+            <p v-if="originalOrder === false" class="warning">目前按其他順序顯示。移動會調整原表順序。</p>
+          </template>
+          <div v-for="({ row, label }, index) in summaries" :key="index" class="row-summary">
+            <span class="muted">{{ label }}　</span>
+            <template v-if="row">
+              <strong class="jc-headword-rare-font">{{ headword(row) }}</strong>
+              <span class="muted ml-2">{{ row.sourceKey }}</span>
+              <FaanjyutCellText definition :text="row.definitionRaw || '—'" />
+            </template>
+            <span v-else>無</span>
+          </div>
+          <RowValueReview v-if="editing" ref="review" :split="action === 'split'" :fields="preview.fields" />
+          <p v-if="action === 'delete'" class="warning">詞條將移至回收站，可從回收站還原。</p>
+          <p v-if="preview.restoreMerge" class="warning">還原來源詞條時，目標詞條亦會回復合併前內容。</p>
+          <p v-if="preview.restoreSplit" class="warning">原詞條會回復拆分前內容，新詞條移至回收站。</p>
+          <p v-if="preview.restoredDefinition !== undefined" class="row-summary">
+            <strong>{{ preview.restoreMerge ? '目標' : '原行' }}還原後釋義</strong>
+            {{ preview.restoredDefinition || '未填' }}
           </p>
-          <template v-if="confirming">
-            <UButton color="neutral" variant="soft" :disabled="submitting" @click="() => { confirming = false }">返回</UButton>
-            <UButton :loading="submitting" :disabled="!canCommit" @click="commit">確認{{ actionLabel }}</UButton>
-          </template>
-          <template v-else>
-            <UButton color="neutral" variant="soft" @click="close(false)">取消</UButton>
-            <UButton :disabled="!canCommit" @click="() => { confirming = true }">{{ actionLabel }}</UButton>
-          </template>
-        </footer>
-      </div>
+          <section v-if="preview.restoreWarnings.length" class="warning">
+            <p v-for="(warning, index) in preview.restoreWarnings" :key="index">{{ warning }}</p>
+            <label class="checkbox-inline">
+              <input v-model="restoreAccepted" type="checkbox" />
+              已核對還原後的義項與圈號
+            </label>
+          </section>
+          <div v-if="blocked" class="warning">
+            <p v-if="preview.blockingCells.length">以下格已有後續修改，請先查看歷史。</p>
+            <p v-else>目標已移除或缺少合併紀錄，無法還原。</p>
+            <button
+              v-for="cell in preview.blockingCells"
+              :key="cell.lexemeId + cell.columnId"
+              class="mini-btn"
+              type="button"
+              @click="showHistory(cell)"
+            >
+              {{ preview.rows.find((row) => row.id === cell.lexemeId)?.sourceKey }}
+              <span class="mx-1">
+                {{ columns.find((column) => column.id === cell.columnId)?.label || cell.columnId }}
+              </span>
+              歷史
+            </button>
+          </div>
+        </template>
+      </fieldset>
+    </template>
+    <template #footer>
+      <p v-if="error" class="error" role="alert">
+        {{ error }}
+        <button type="button" class="mini-btn" :disabled="submitting" @click="previewAttempt++">重新預覽</button>
+      </p>
+      <template v-if="confirming">
+        <UButton
+          color="neutral"
+          variant="soft"
+          :disabled="submitting"
+          @click="
+            () => {
+              confirming = false
+            }
+          "
+        >
+          返回
+        </UButton>
+        <UButton
+          :color="action === 'delete' ? 'error' : 'primary'"
+          :loading="submitting"
+          :disabled="!canCommit"
+          @click="commit"
+        >
+          確認{{ actionLabel }}
+        </UButton>
+      </template>
+      <template v-else>
+        <UButton color="neutral" variant="soft" @click="close(false)">取消</UButton>
+        <UButton
+          :disabled="!canCommit"
+          @click="
+            () => {
+              confirming = true
+            }
+          "
+        >
+          {{ actionLabel }}
+        </UButton>
+      </template>
     </template>
   </UModal>
 </template>
@@ -338,46 +363,11 @@ async function commit() {
 </script>
 
 <style scoped>
-.dialog {
-  background: var(--fj-surface);
-  color: var(--fj-ink);
-  width: 100%;
-  max-height: 90dvh;
-  display: flex;
-  flex-direction: column;
-}
-.dialog header,
-.dialog footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--fj-border);
-}
-.dialog h2 {
-  font-size: 16px;
-  font-weight: 700;
-}
-.close-btn {
-  font-size: 20px;
-  cursor: pointer;
-}
-.dialog footer {
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: 8px;
-  border-top: 1px solid var(--fj-border);
-  border-bottom: 0;
-}
 .body {
   min-width: 0;
-  min-height: 0;
-  grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: max-content;
-  overflow: auto;
-  padding: 14px 16px;
   display: grid;
-  gap: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
 }
 .body label {
   display: grid;
@@ -394,12 +384,13 @@ async function commit() {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px;
-  font-size: 12px;
+  padding: 10px;
+  font-size: 13px;
   text-align: left;
   border-bottom: 1px solid var(--fj-hairline);
   cursor: pointer;
 }
+.candidate-card:hover { background: var(--fj-surface-soft); }
 .candidate-card.active {
   background: var(--jc-accent-soft);
   box-shadow: inset 3px 0 0 var(--jc-accent);
@@ -410,6 +401,7 @@ async function commit() {
   min-width: 24px;
 }
 .cand-def {
+  overflow-wrap: anywhere;
   flex: 1;
   min-width: 0;
 }
@@ -442,8 +434,9 @@ async function commit() {
   font-size: 13px;
 }
 .row-summary {
-  border: 1px solid var(--fj-border);
-  padding: 8px;
+  background: var(--fj-surface-soft);
+  border-radius: 6px;
+  padding: 12px;
   font-size: 13px;
 }
 .muted {

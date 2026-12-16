@@ -1,212 +1,182 @@
 <template>
-  <UModal :open="open" title="新增詞條" :ui="{ content: 'rounded-none sm:max-w-2xl' }" @update:open="close">
-    <template #content>
-      <UCard class="jc-modal-card w-full max-w-2xl max-h-[90dvh] flex flex-col" :ui="{ body: 'overflow-y-auto min-h-0' }">
-        <template #header>
-          <div class="flex items-center justify-between gap-3">
-            <div class="min-w-0">
-              <h3 class="text-lg font-semibold text-gray-900 dark:text-white truncate">
-                新增詞條
-              </h3>
-            </div>
-            <UButton
-              color="neutral"
-              variant="ghost"
-              size="sm"
-              icon="i-heroicons-x-mark"
-              aria-label="關閉"
-              :disabled="saving"
-              @click="close(false)"
-            />
-          </div>
-        </template>
-
-        <fieldset class="min-w-0 px-4 pb-4 space-y-4" :disabled="saving">
-
-          <div v-if="checkQuery" class="space-y-1 text-xs">
-            <div class="flex flex-wrap items-center gap-2">
-              <label for="fj-similar-query">查重</label>
-              <select id="fj-similar-query" v-model="checkBy" class="bg-[var(--fj-surface)]">
-                <option value="auto">自動（{{ primary?.name }}）</option>
-                <option v-for="item in checkOptions" :key="item.name" :value="item.name" :disabled="!item.text">
-                  {{ item.name }}
-                </option>
+  <UModal
+    :open="open"
+    title="新增詞條"
+    :dismissible="!saving"
+    :ui="{ content: 'sm:max-w-3xl', body: 'min-h-0 overflow-y-auto', footer: 'flex-wrap' }"
+    @update:open="close"
+  >
+    <template #body>
+      <fieldset class="entry" :disabled="saving">
+        <FaanjyutMeaningFields
+          v-model:definition="definitionRaw"
+          v-model:grammar="pos"
+          required
+          :show-grammar="showGrammar"
+          @blur="touchedDef = true"
+        />
+        <p v-if="(touchedDef || submitted) && !definitionRaw.trim()" role="alert" class="text-sm text-error">
+          請填寫釋義
+        </p>
+        <div class="identifiers">
+          <label>
+            代表字
+            <UInput v-model="representativeChar" class="w-full" maxlength="5000" placeholder="佢" />
+          </label>
+          <label>
+            綜合音
+            <UInput v-model="compositePronunciation" class="w-full" maxlength="5000" placeholder="keoi5" />
+          </label>
+        </div>
+        <div v-if="checkQuery" class="similar space-y-1 text-xs">
+          <div class="flex flex-wrap items-center gap-2">
+            <label for="fj-similar-query">查重</label>
+            <select id="fj-similar-query" v-model="checkBy" class="bg-[var(--fj-surface)]">
+              <option value="auto">自動（{{ primary?.name }}）</option>
+              <option v-for="item in checkOptions" :key="item.name" :value="item.name" :disabled="!item.text">
+                {{ item.name }}
+              </option>
+            </select>
+            <label v-if="narrowOptions.length">
+              再按
+              <select v-model="narrowBy" class="bg-[var(--fj-surface)]">
+                <option value="">不限</option>
+                <option v-for="item in narrowOptions" :key="item.name" :value="item.name">{{ item.name }}</option>
               </select>
-              <label v-if="narrowOptions.length">
-                再按
-                <select v-model="narrowBy" class="bg-[var(--fj-surface)]">
-                  <option value="">不限</option>
-                  <option v-for="item in narrowOptions" :key="item.name" :value="item.name">{{ item.name }}</option>
-                </select>
-              </label>
-              <span v-if="checking">查找中…</span>
-              <button v-else-if="checkFailed" type="button" class="underline" @click="checkAttempt++">查重失敗，重試</button>
-              <span v-else>{{ similarMatches.length ? '可能相似的詞條' : '未找到相似詞條' }}</span>
-            </div>
-            <div class="max-h-32 overflow-y-auto">
-              <div
-                v-for="m in similarMatches.slice(0, expanded ? undefined : 3)"
-                :key="m.lexemeId"
-                class="flex items-center justify-between gap-2"
-              >
-                <span>{{ m.extra?.sourceKey }}　{{ m.snippet }}</span>
-                <button type="button" class="text-[var(--jc-accent)] underline shrink-0" @click="jumpToExisting(m.lexemeId)">
-                  查看
-                </button>
-              </div>
-            </div>
-            <button v-if="similarMatches.length > 3" type="button" class="underline" @click="expanded = !expanded">
-              {{ expanded ? '收合' : '查看其餘 ' + (similarMatches.length - 3) + ' 條' }}
+            </label>
+            <span v-if="checking">查找中…</span>
+            <button v-else-if="checkFailed" type="button" class="underline" @click="checkAttempt++">
+              查重失敗，重試
             </button>
+            <span v-else>{{ similarMatches.length ? '可能相似的詞條' : '未找到相似詞條' }}</span>
           </div>
-
-          <div>
-            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-              釋義<span class="text-red-500">*</span>
-            </label>
-            <UTextarea
-              v-model="definitionRaw"
-              size="sm"
-              :rows="3"
-              placeholder="輸入詞條釋義…"
-              @blur="touchedDef = true"
-            />
-            <p
-              v-if="(touchedDef || submitted) && !definitionRaw.trim()"
-              class="text-xs text-amber-600 mt-1"
+          <div class="max-h-32 overflow-y-auto">
+            <div
+              v-for="m in similarMatches.slice(0, expanded ? undefined : 3)"
+              :key="m.lexemeId"
+              class="flex items-center justify-between gap-2"
             >
-              請填寫釋義
-            </p>
-          </div>
-
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
-            <div>
-              <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-                綜合音（可選）
-              </label>
-              <UInput v-model="compositePronunciation" size="sm" placeholder="例如：keoi5" />
-            </div>
-            <div>
-              <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-                代表字（可選）
-              </label>
-              <UInput v-model="representativeChar" size="sm" placeholder="例如：佢" />
+              <span>{{ m.extra?.sourceKey }}　{{ m.snippet }}</span>
+              <button
+                type="button"
+                class="text-[var(--jc-accent)] underline shrink-0"
+                @click="jumpToExisting(m.lexemeId)"
+              >
+                查看
+              </button>
             </div>
           </div>
+          <button v-if="similarMatches.length > 3" type="button" class="underline" @click="expanded = !expanded">
+            {{ expanded ? '收合' : '查看其餘 ' + (similarMatches.length - 3) + ' 條' }}
+          </button>
+        </div>
 
-          <div>
-            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-              詞場分類（可選）
-            </label>
-            <ThemePicker v-model:search="themeSearch" :values="theme" @change="theme = $event" />
+        <section class="pronunciations">
+          <div class="flex items-center justify-between gap-2 mb-3">
+            <h3>
+              方音
+              <small>至少填一地</small>
+            </h3>
+            <UButton
+              size="xs"
+              color="neutral"
+              variant="soft"
+              icon="i-heroicons-plus"
+              :disabled="initialCells.length >= MAX_INITIAL_CELLS"
+              @click="addCellRow"
+            >
+              加入方言
+            </UButton>
           </div>
-
-          <div>
-            <div class="flex items-center justify-between gap-2 mb-1">
-              <label class="block text-xs font-medium text-gray-600 dark:text-gray-400">
-                初始方音格<span class="text-red-500">*</span>
-                <span class="text-[11px] text-gray-400">
-                  （{{ initialCells.length }}/{{ MAX_INITIAL_CELLS }}）
-                </span>
-              </label>
+          <div class="space-y-2">
+            <div v-for="(cell, index) in initialCells" :key="index" class="pronunciation">
+              <USelectMenu
+                :model-value="cell.dialectId ?? undefined"
+                :items="editableColumnOptions"
+                value-key="value"
+                size="sm"
+                :search-input="{ placeholder: '搜尋方言…' }"
+                placeholder="選擇方言"
+                class="w-full min-w-0"
+                :aria-label="'方言 ' + (index + 1)"
+                @update:model-value="cell.dialectId = $event ?? null"
+              />
+              <UInput
+                v-model="cell.raw"
+                size="sm"
+                :aria-label="'方音 ' + (index + 1)"
+                placeholder="輸入方音，無此詞填 _"
+                class="flex-1 min-w-0"
+                @blur="touchedCells = true"
+              />
               <UButton
                 size="xs"
-                color="neutral"
-                variant="soft"
-                icon="i-heroicons-plus"
-                :disabled="initialCells.length >= MAX_INITIAL_CELLS"
-                @click="addCellRow"
-              >
-                添加一格
-              </UButton>
+                color="error"
+                variant="ghost"
+                icon="i-heroicons-trash"
+                :aria-label="'移除方音 ' + (index + 1)"
+                :disabled="initialCells.length <= 1"
+                @click="removeCellRow(index)"
+              />
             </div>
-            <div class="space-y-2">
-              <div
-                v-for="(cell, index) in initialCells"
-                :key="index"
-                class="flex items-center gap-2"
-              >
-                <USelectMenu
-                  :model-value="cell.dialectId ?? undefined"
-                  :items="editableColumnOptions"
-                  value-key="value"
-                  size="sm"
-                  :search-input="{ placeholder: '搜尋方言…' }"
-                  placeholder="選擇方言"
-                  class="w-44 shrink-0"
-                  @update:model-value="cell.dialectId = $event ?? null"
-                />
-                <UInput
-                  v-model="cell.raw"
-                  size="sm"
-                  placeholder="方音（無此詞填 _）"
-                  class="flex-1 min-w-0"
-                  @blur="touchedCells = true"
-                />
-                <UButton
-                  size="xs"
-                  color="error"
-                  variant="ghost"
-                  icon="i-heroicons-trash"
-                  aria-label="刪除該格"
-                  :disabled="initialCells.length <= 1"
-                  @click="removeCellRow(index)"
-                />
-              </div>
-              <p
-                v-if="(touchedCells || submitted) && cellValidation"
-                class="text-xs text-amber-600"
-              >
-                {{ cellValidation }}
-              </p>
-            </div>
+            <p v-if="(touchedCells || submitted) && cellValidation" class="text-xs text-amber-600">
+              {{ cellValidation }}
+            </p>
           </div>
+        </section>
+        <section class="extra">
+          <h3>詞場分類</h3>
+          <ThemePicker v-model:search="themeSearch" :values="theme" @change="theme = $event" />
+          <label>
+            備註
+            <UTextarea v-model="note" class="w-full" :rows="2" />
+          </label>
+        </section>
 
-          <div>
-            <label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">
-              備註（可選）
-            </label>
-            <UTextarea v-model="note" size="sm" :rows="2" placeholder="補充說明…" />
+        <div v-if="warnings.length" class="space-y-1 text-xs text-[var(--fj-warn)]">
+          <p v-for="(warning, index) in warnings" :key="index">{{ warning }}</p>
+          <label>
+            <input v-model="accepted" type="checkbox" />
+            已核對義項，保留現有引用
+          </label>
+        </div>
+        <div
+          v-if="sessionCreated.length"
+          class="border-t border-[var(--jc-hairline)] dark:border-[var(--jc-dark-border)] pt-2 text-xs"
+        >
+          <div class="font-medium text-gray-500 mb-1">本次已建立（{{ sessionCreated.length }}）</div>
+          <div class="flex flex-wrap gap-1.5">
+            <span
+              v-for="item in sessionCreated"
+              :key="item.lexemeId"
+              class="border border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] px-1.5 py-0.5"
+            >
+              {{ item.char || item.sourceKey }} ({{ item.sourceKey }})
+            </span>
           </div>
-
-          <div v-if="warnings.length" class="space-y-1 text-xs text-[var(--fj-warn)]">
-            <p v-for="(warning, index) in warnings" :key="index">{{ warning }}</p>
-            <label><input v-model="accepted" type="checkbox" /> 已核對義項，保留現有引用</label>
-          </div>
-          <div
-            v-if="sessionCreated.length"
-            class="border-t border-[var(--jc-hairline)] dark:border-[var(--jc-dark-border)] pt-2 text-xs"
-          >
-            <div class="font-medium text-gray-500 mb-1">
-              本次已建立（{{ sessionCreated.length }}）
-            </div>
-            <div class="flex flex-wrap gap-1.5">
-              <span
-                v-for="item in sessionCreated"
-                :key="item.lexemeId"
-                class="border border-[var(--jc-border)] dark:border-[var(--jc-dark-border)] px-1.5 py-0.5"
-              >
-                {{ item.char || item.sourceKey }} ({{ item.sourceKey }})
-              </span>
-            </div>
-          </div>
-        </fieldset>
-
-        <template #footer>
-          <p v-if="errorMessage" role="alert" class="text-xs mb-2 text-[var(--fj-danger)]">{{ errorMessage }}</p>
-          <div class="flex flex-wrap items-center justify-end gap-2 w-full">
-            <UButton color="neutral" variant="soft" size="sm" :disabled="saving" @click="close(false)">
-              關閉
-            </UButton>
-            <UButton color="primary" variant="soft" size="sm" :loading="saving" @click="submit(true)">
-              建立並繼續
-            </UButton>
-            <UButton color="primary" size="sm" icon="i-heroicons-plus" :loading="saving" @click="submit(false)">
-              建立詞條
-            </UButton>
-          </div>
-        </template>
-      </UCard>
+        </div>
+      </fieldset>
+    </template>
+    <template #footer>
+      <p v-if="errorMessage" role="alert" class="text-xs mb-2 text-[var(--fj-danger)]">{{ errorMessage }}</p>
+      <div class="flex flex-wrap items-center justify-end gap-2 w-full">
+        <UButton
+          class="mr-auto"
+          color="neutral"
+          variant="ghost"
+          size="sm"
+          :disabled="saving"
+          @click="close(false)"
+        >
+          關閉
+        </UButton>
+        <UButton color="primary" variant="soft" size="sm" :loading="saving" @click="submit(true)">
+          建立並繼續
+        </UButton>
+        <UButton color="primary" size="sm" icon="i-heroicons-plus" :loading="saving" @click="submit(false)">
+          建立詞條
+        </UButton>
+      </div>
     </template>
   </UModal>
 </template>
@@ -223,6 +193,7 @@ import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 const props = defineProps<{
+  showGrammar: boolean
   open: boolean
   columns: WorkspaceColumn[]
   defaultDialectId?: string | null
@@ -239,6 +210,7 @@ const toast = useToast()
 const { user } = useAuth()
 
 const definitionRaw = ref('')
+const pos = ref('')
 const compositePronunciation = ref('')
 const representativeChar = ref('')
 const note = ref('')
@@ -296,6 +268,7 @@ const cellValidation = computed(() => {
 
 const warnings = computed(() => getFaanjyutSenseWarnings(definitionRaw.value, [
   ...initialCells.value.map(({ dialectId, raw }) => ({ label: dialectId || '方音', raw: raw.trim() })),
+  { label: '語法', raw: pos.value },
   { label: '代表字', raw: representativeChar.value.trim() },
   { label: '綜合音', raw: compositePronunciation.value.trim() },
 ]))
@@ -309,6 +282,7 @@ function close(value: boolean) {
 
 function resetForm(preservedDialects?: Array<string | null>) {
   definitionRaw.value = ''
+  pos.value = ''
   compositePronunciation.value = ''
   representativeChar.value = ''
   note.value = ''
@@ -406,7 +380,7 @@ async function submit(continueCreating: boolean) {
     return
   }
   const definition = normalizeDefinition(definitionRaw.value)
-  if ([definition, compositePronunciation.value.trim(), representativeChar.value.trim()].includes('_')) {
+  if ([definition, pos.value.trim(), compositePronunciation.value.trim(), representativeChar.value.trim()].includes('_')) {
     errorMessage.value = '「無此詞」只適用於方音格'
     return
   }
@@ -447,6 +421,7 @@ async function submit(continueCreating: boolean) {
 
   const payload: FaanJyutCreateLexemePayload = {
     definitionRaw: definition,
+    pos: props.showGrammar && pos.value.trim() ? pos.value : undefined,
     compositePronunciation: compositePronunciation.value.trim() || undefined,
     representativeChar: representativeChar.value.trim() || undefined,
     note: note.value.trim() || undefined,
@@ -517,6 +492,7 @@ watch(
       theme.value = data.theme ?? { DI: '', DJ: '', DK: '' }
       checkBy.value = 'auto'
       narrowBy.value = ''
+      pos.value = props.showGrammar && typeof data.pos === 'string' ? data.pos : ''
       definitionRaw.value = typeof data.definitionRaw === 'string' ? data.definitionRaw : ''
       compositePronunciation.value =
         typeof data.compositePronunciation === 'string' ? data.compositePronunciation : ''
@@ -552,7 +528,7 @@ watch(
 )
 
 watch(
-  [definitionRaw, compositePronunciation, representativeChar, note, initialCells, themeSearch, theme],
+  [definitionRaw, pos, compositePronunciation, representativeChar, note, initialCells, themeSearch, theme],
   () => {
     if (!import.meta.client || !props.open || !storageKey.value) return
     try {
@@ -560,6 +536,7 @@ watch(
         storageKey.value,
         JSON.stringify({
           definitionRaw: definitionRaw.value,
+          pos: pos.value,
           compositePronunciation: compositePronunciation.value,
           representativeChar: representativeChar.value,
           note: note.value,
@@ -573,3 +550,20 @@ watch(
   { deep: true, flush: 'sync' },
 )
 </script>
+
+<style scoped>
+.entry, .extra { display: grid; min-width: 0; gap: 16px; }
+.entry { color: var(--fj-ink); }
+.entry h3, .identifiers label, .extra label { font-size: 14px; font-weight: 600; }
+.entry small { font-weight: 400; color: var(--fj-muted); margin-left: 4px; }
+.identifiers, .pronunciation { display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.identifiers label, .extra label { display: grid; min-width: 0; gap: 6px; }
+.similar, .pronunciations { padding: 14px; border-radius: 8px; background: var(--fj-surface-soft); }
+.similar select { padding: 4px; border: 1px solid var(--fj-border); border-radius: 4px; }
+.pronunciation { grid-template-columns: minmax(0, 1fr) minmax(0, 2fr) auto; align-items: center; }
+.extra { gap: 8px; }
+@media (max-width: 540px) {
+  .pronunciation { grid-template-columns: minmax(0, 1fr) auto; gap: 6px; }
+  .pronunciation > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
+}
+</style>

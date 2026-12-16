@@ -28,7 +28,6 @@ const Preferences = z.object({
     .default([]),
   currentPresetId: z.string().max(128).nullable().optional(),
   density: z.enum(['ultra', 'compact', 'standard', 'comfortable']).default('compact'),
-  showGroupHeaders: z.boolean().default(true),
 })
 
 export default defineEventHandler(async (event) => {

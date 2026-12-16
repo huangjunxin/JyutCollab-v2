@@ -124,7 +124,7 @@
 
         <div class="fp-checks">
           <label class="fp-check">
-            <input v-model="localHasComments" type="checkbox" /> 僅看含未解決批註
+            <input v-model="localHasComments" type="checkbox" /> 僅看含未歸檔批註
           </label>
           <label v-if="!literal" class="fp-check">
             <input v-model="localRegex" type="checkbox" /> 正則表達式搜尋

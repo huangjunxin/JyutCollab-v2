@@ -88,6 +88,7 @@ label {
 }
 .levels {
   display: grid;
+  min-width: 0;
   gap: 6px;
   grid-template-columns: repeat(auto-fit, minmax(min(120px, 100%), 1fr));
 }
@@ -125,6 +126,8 @@ select {
   border: 1px solid var(--fj-border);
   background: var(--fj-surface-soft);
   color: var(--fj-ink);
-  padding: 5px 6px;
+  padding: 8px;
+  border-radius: 6px;
+  font-size: 14px;
 }
 </style>

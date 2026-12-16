@@ -40,6 +40,7 @@ export default defineEventHandler(async (event) => {
   const input = validated.data
   const warnings = getFaanjyutSenseWarnings(input.definitionRaw, [
     ...input.initialCells.map(({ dialectId, raw }) => ({ label: dialectId, raw })),
+    { label: '語法', raw: input.pos ?? '' },
     { label: '代表字', raw: input.representativeChar ?? '' },
     { label: '綜合音', raw: input.compositePronunciation ?? '' },
   ])

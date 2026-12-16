@@ -39,7 +39,7 @@
       >
         {{ targetColumn.label }}
       </span>
-      <button v-if="!standalone && (tab === 'comments' || tab === 'phonetics')" type="button"
+      <button v-if="!standalone && ((tab === 'comments' && target) || (tab === 'phonetics' && targetColumn))" type="button"
         class="link ml-auto shrink-0" :aria-pressed="pinned" @click="emit('pin')">
         {{ pinned ? '解除固定' : tab === 'phonetics' ? '固定此列' : '固定討論' }}
       </button>
@@ -63,13 +63,13 @@
               <span class="meta">{{ detail.header.sourceKey }}</span>
               <span class="meta">{{ detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw }}</span>
             </div>
-            <div v-if="detailSenses.length > 1" class="sense-list">
-              <div v-for="(sense, index) in detailSenses" :key="index" class="sense-row">
-                <span class="sense-idx">{{ sense.index }}.</span>
-                <span>{{ sense.text }}</span>
-              </div>
+            <FaanjyutCellText definition :text="detail.header.definitionRaw || '—'" />
+            <div v-if="detail.header.pos" class="grammar">
+              <span class="meta">語法</span>
+              <span>{{ detail.header.pos }}</span>
             </div>
-            <p v-else class="definition">{{ detail.header.definitionRaw || '—' }}</p>
+            <button v-if="!standalone && writeEnabled && canEditMeanings" class="link" type="button"
+              @click="emit('meanings', detail.header.id)">編輯釋義與語法</button>
 
             <div v-if="detail.links.length" class="sub-block">
               <div class="sub-title">關聯詞條</div>
@@ -126,13 +126,14 @@
         <template v-else-if="tab === 'phonetics'">
           <p v-if="!targetColumn" class="muted">選擇一列查看音系與記音規範</p>
           <template v-else>
-            <div class="detail-title">{{ targetColumn.fullName || targetColumn.label }}</div>
+            <div v-if="targetColumn.fullName && targetColumn.fullName !== targetColumn.label" class="detail-title">{{ targetColumn.fullName }}</div>
             <div class="meta mb-2">
               <span v-if="targetColumn.sourceColumnLetter">原表列 {{ targetColumn.sourceColumnLetter }}</span>
-              <span>{{ resolveFaanjyutColumnMeta(targetColumn).subGroup }}</span>
               <span v-for="alias in resolveFaanjyutColumnMeta(targetColumn).aliases" :key="alias" class="ml-2">{{ alias }}</span>
               <span v-if="targetColumn.fullNameNote" class="block">{{ targetColumn.fullNameNote }}</span>
             </div>
+            <button v-if="!standalone && writeEnabled && (targetColumn.canEdit || user?.role === 'admin')" type="button" class="link"
+              @click="emit('settings', targetColumn)">編輯音系與記音規範</button>
             <pre v-if="targetColumn.sourceMeta?.note" class="phonetics-note">{{ targetColumn.sourceMeta.note }}</pre>
             <p v-else class="muted">此列暫無音系備註</p>
           </template>
@@ -202,8 +203,7 @@
 <script setup lang="ts">
 import type { WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
 import type { FaanJyutLexemeDetail } from '~/types/faanjyut'
-import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
-import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 import {
   extractFaanJyutError,
   faanJyutCellDisplayText,
@@ -220,6 +220,7 @@ const TRASH_PAGE_SIZE = 50
 
 const props = defineProps<{
   open: boolean
+  heading?: string
   tab: PanelTab
   target?: Target | null
   pinned?: boolean
@@ -233,6 +234,8 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   copy: [value: string]
+  settings: [column: WorkspaceColumn]
+  meanings: [id: string]
   pin: []
   askLink: []
   'update:open': [boolean]
@@ -272,7 +275,7 @@ const visibleTabs: Array<{ id: PanelTab; label: string }> = [
 ]
 
 const targetColumn = computed(() =>
-  props.columns.find((c) => c.id === props.target?.columnId),
+  props.columns.find((c) => c.id === (props.tab === 'phonetics' && props.heading || props.target?.columnId)),
 )
 
 const targetColSwatch = computed(() =>
@@ -293,7 +296,9 @@ const detail = ref<FaanJyutLexemeDetail | null>(null)
 const emptyOnly = ref(false)
 const allExternal = ref(false)
 const backTarget = ref<{ label: string; lexemeId: string; columnId: string } | null>(null)
-const detailSenses = computed(() => parseFaanjyutSenses(detail.value?.header.definitionRaw || '').senses)
+const canEditMeanings = computed(() => props.columns.some(c =>
+  c.canEdit && (c.sourceColumnLetter === 'CZ' || c.sourceColumnLetter === 'DD'),
+))
 const external = computed(() => {
   const groups = detail.value?.externalMaterials || []
   const byLanguage = new Map(props.columns.filter((column) => column.sourceRole === 'external')
@@ -517,21 +522,12 @@ defineExpose({ reload: load, showComment: (id: string) => discussion.value?.show
   font-size: 20px;
   font-weight: 700;
 }
-.sense-list {
+.grammar {
   display: grid;
-  gap: 4px;
-  margin: 8px 0;
-}
-.sense-row {
-  display: flex;
-  gap: 4px;
-}
-.sense-idx {
-  font-weight: 700;
-  color: var(--jc-accent);
-}
-.definition {
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
   margin: 6px 0;
 }
 .sub-block {

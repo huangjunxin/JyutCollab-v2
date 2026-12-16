@@ -1,5 +1,5 @@
 import type { WorkspaceColumn, WorkspacePreset } from '~/types/faanjyut-workspace'
-import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 
 export function builtinViews(cols: WorkspaceColumn[]): WorkspacePreset[] {
   if (!cols.length) return []
@@ -10,18 +10,8 @@ export function builtinViews(cols: WorkspaceColumn[]): WorkspacePreset[] {
     cols.filter((c) => c.sourceColumnLetter === l).map((c) => c.id),
   )
   const myEditable = cols.filter(c => c.canEdit).map(c => c.id)
-  const guangfuWuyi = cols
-    .filter((c) => {
-      const m = resolveFaanjyutColumnMeta(c)
-      return (
-        m.roleGroup === 'domestic' &&
-        (m.subGroup === '廣府／珠三角' || m.subGroup === '江門五邑')
-      )
-    })
-    .map((c) => c.id)
-
   const metaAll = cols
-    .filter((c) => resolveFaanjyutColumnMeta(c).roleGroup === 'meta')
+    .filter((c) => resolveFaanjyutColumnMeta(c).role === 'meta')
     .map((c) => c.id)
 
   const domesticAll = cols
@@ -31,15 +21,8 @@ export function builtinViews(cols: WorkspaceColumn[]): WorkspacePreset[] {
   return [
     {
       id: 'builtin:editable',
-      name: '核心＋我可編輯',
+      name: '我可編輯的列',
       columnIds: [...new Set([...coreIds, ...myEditable])],
-      frozenColumnIds: freezeCore,
-      builtin: true,
-    },
-    {
-      id: 'builtin:guangfu_wuyi',
-      name: '廣府＋五邑對照',
-      columnIds: [...new Set([...coreIds, ...guangfuWuyi])],
       frozenColumnIds: freezeCore,
       builtin: true,
     },
@@ -61,6 +44,7 @@ export function builtinViews(cols: WorkspaceColumn[]): WorkspacePreset[] {
 }
 
 export function defaultWidth(column: WorkspaceColumn) {
+  if (column.defaultWidth) return column.defaultWidth
   return ({ CZ: 260, K: 64, A: 86 } as Record<string, number>)[column.sourceColumnLetter ?? ''] ?? 102
 }
 
@@ -83,7 +67,7 @@ export function minimumViewport(pinned: number, allFrozen: boolean) {
   return pinned ? gutterWidth + pinned + (allFrozen ? 0 : 80) : 0
 }
 
-export function layoutColumns(columns: WorkspaceColumn[], widths: Record<string, number>, frozen: string[], viewport: number, scroll: number) {
+export function layoutColumns(columns: WorkspaceColumn[], widths: Record<string, number>, frozen: string[], viewport: number) {
   const ids = new Set(frozen)
   const pinned = frozenSpace(columns, widths, frozen)
   const suspended = minimumViewport(pinned, ids.size === columns.length) > viewport
@@ -93,8 +77,7 @@ export function layoutColumns(columns: WorkspaceColumn[], widths: Record<string,
     const width = widths[column.id] ?? defaultWidth(column)
     const fixed = !suspended && ids.has(column.id)
     const after = suspended ? 0 : pinned - before - (fixed ? width : 0)
-    const x = fixed ? Math.max(scroll + gutterWidth + before, Math.min(left, scroll + viewport - after - width)) : left
-    const item = { column, index, width, left: x, frozen: fixed, before, after, isLastFrozen: fixed && !after }
+    const item = { column, index, width, left, frozen: fixed, before, after, isLastFrozen: fixed && !after }
     if (fixed) before += width
     left += width
     return item

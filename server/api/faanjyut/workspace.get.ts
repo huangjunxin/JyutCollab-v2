@@ -292,7 +292,6 @@ export default defineEventHandler(async (event) => {
     frozenColumnIds: rawPrefs?.frozenColumnIds ?? [],
     currentPresetId: rawPrefs?.currentPresetId ?? null,
     density: rawPrefs?.density ?? 'compact',
-    showGroupHeaders: rawPrefs?.showGroupHeaders ?? true,
   }
   if (needsPreferences) {
     const activeIds = new Set(columns.map(c => c.id))

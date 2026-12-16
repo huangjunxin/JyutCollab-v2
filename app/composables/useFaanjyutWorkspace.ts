@@ -2,7 +2,6 @@ import type {
   CellAddress,
   CellDraft,
   CellLease,
-  CellRange,
   EditSession,
   SavedCell,
   WorkspaceCell,
@@ -45,7 +44,6 @@ export function useFaanjyutWorkspace(viewport?: {
   const canWrite = computed(() => writeEnabled.value && !queryFailed.value && !loading.value && !loadingWindow.value)
   const orderChanged = ref(false)
   const selected = ref<CellAddress | null>(null)
-  const selectionRange = ref<CellRange | null>(null)
   const selectedRowMeta = ref<Pick<WorkspaceRow, 'id' | 'sourceKey' | 'representativeChar' | 'definitionRaw'> | null>(null)
   const selectedCellSnapshot = ref<WorkspaceCell | undefined>(undefined)
   const editing = ref<EditSession | null>(null)
@@ -60,7 +58,6 @@ export function useFaanjyutWorkspace(viewport?: {
     frozenColumnIds: [],
     currentPresetId: null,
     density: 'compact',
-    showGroupHeaders: true,
   })
   const query = reactive(workspaceQuery())
   const lastQuery = shallowRef(workspaceQuery())
@@ -394,7 +391,6 @@ export function useFaanjyutWorkspace(viewport?: {
       matchColumns.value = res.data.matchColumns ?? {}
       coverageTotal.value = res.data.coverageTotal ?? coverageTotal.value
       if (res.data.columns) columns.value = res.data.columns
-      selectionRange.value = null
       const oldPosition = anchorId ? orderedIds.value.indexOf(anchorId) : 0
       orderedIds.value = res.data.orderedIds
       writeEnabled.value = res.data.writeEnabled
@@ -413,7 +409,6 @@ export function useFaanjyutWorkspace(viewport?: {
           ...preferences.value,
           ...res.data.preferences,
           density: res.data.preferences.density || 'compact',
-          showGroupHeaders: res.data.preferences.showGroupHeaders ?? true,
         }
         preferencesLoaded = true
       }
@@ -497,7 +492,6 @@ export function useFaanjyutWorkspace(viewport?: {
     loading.value = false
     await finish()
     if (generation !== queryGeneration) return
-    selectionRange.value = null
     const previousIds = preferences.value.matrixColumns
     preferences.value.matrixColumns = ids
     temporaryColumns.value = temporaryColumns.value.filter(id => !ids.includes(id))
@@ -619,7 +613,6 @@ export function useFaanjyutWorkspace(viewport?: {
     if (generation !== editGeneration || warnings.value || pending.value[key]) return
     const { lexemeId, columnId } = address
     selected.value = { lexemeId, columnId }
-    selectionRange.value = null
     syncSelectionSnapshots(selected.value)
     publishSelection()
     const current = getCell(address)
@@ -826,88 +819,16 @@ export function useFaanjyutWorkspace(viewport?: {
       color: saved === list.length ? 'success' : 'warning' })
   }
 
-  function setSelectionRange(range: CellRange | null) {
-    selectionRange.value = range
-  }
-
-  function getSelectedRangeCells(): CellAddress[] {
-    const cols = visibleColumns.value
-    const ids = orderedIds.value
-    const range = selectionRange.value
-    if (!range) {
-      return selected.value ? [selected.value] : []
-    }
-    const r1 = ids.indexOf(range.anchor.lexemeId)
-    const r2 = ids.indexOf(range.focus.lexemeId)
-    const c1 = cols.findIndex((c) => c.id === range.anchor.columnId)
-    const c2 = cols.findIndex((c) => c.id === range.focus.columnId)
-    if (r1 < 0 || r2 < 0 || c1 < 0 || c2 < 0) {
-      return selected.value ? [selected.value] : []
-    }
-    const rMin = Math.min(r1, r2)
-    const rMax = Math.max(r1, r2)
-    const cMin = Math.min(c1, c2)
-    const cMax = Math.max(c1, c2)
-    const result: CellAddress[] = []
-    for (let r = rMin; r <= rMax; r++) {
-      for (let c = cMin; c <= cMax; c++) {
-        result.push({ lexemeId: ids[r]!, columnId: cols[c]!.id })
-      }
-    }
-    return result
-  }
-
-  const selectionStats = computed(() => {
-    const stats = { total: 0, normal: 0, absent: 0, cleared: 0, empty: 0, missing: 0 }
-    const range = selectionRange.value
-    if (!range) return { ...stats, total: selected.value ? 1 : 0 }
-    const ids = orderedIds.value
-    const cols = visibleColumns.value
-    const r1 = ids.indexOf(range.anchor.lexemeId)
-    const r2 = ids.indexOf(range.focus.lexemeId)
-    const c1 = cols.findIndex(c => c.id === range.anchor.columnId)
-    const c2 = cols.findIndex(c => c.id === range.focus.columnId)
-    if (Math.min(r1, r2, c1, c2) < 0) return stats
-    const selectedCols = cols.slice(Math.min(c1, c2), Math.max(c1, c2) + 1)
-    stats.total = (Math.abs(r2 - r1) + 1) * selectedCols.length
-    stats.missing = stats.total
-    const top = Math.min(r1, r2)
-    const bottom = Math.max(r1, r2)
-    for (let i = 0; i < rows.value.length; i++) {
-      const position = windowStart.value + i
-      if (position < top || position > bottom) continue
-      const row = rows.value[i]!
-      stats.missing -= selectedCols.length
-      for (const col of selectedCols) {
-        const cell = row.cells[col.id]
-        if (cell?.state === 'absent') stats.absent++
-        else if (cell?.state === 'cleared') stats.cleared++
-        else if (cellValue(cell)) stats.normal++
-        else stats.empty++
-      }
-    }
-    return stats
-  })
-
-  async function select(address: CellAddress, extendRange = false) {
+  async function select(address: CellAddress | null) {
     ++editGeneration
     acquiring.value = null
     if (!sameCell(editing.value, address)) void finish()
-    const prev = selected.value
-    selected.value = { lexemeId: address.lexemeId, columnId: address.columnId }
-    if (extendRange && prev) {
-      selectionRange.value = {
-        anchor: selectionRange.value?.anchor ?? prev,
-        focus: address,
-      }
-    } else {
-      selectionRange.value = null
-    }
+    selected.value = address && { lexemeId: address.lexemeId, columnId: address.columnId }
     syncSelectionSnapshots(address)
     publishSelection()
   }
 
-  async function navigateCell(dx: number, dy: number, extendRange = false) {
+  async function navigateCell(dx: number, dy: number) {
     const ids = orderedIds.value
     const cols = visibleColumns.value
     if (!ids.length || !cols.length) return
@@ -915,7 +836,7 @@ export function useFaanjyutWorkspace(viewport?: {
     const col = Math.max(0, cols.findIndex(c => c.id === selected.value?.columnId))
     const next = Math.max(0, Math.min(ids.length - 1, row + dy))
     const column = cols[Math.max(0, Math.min(cols.length - 1, col + dx))]!
-    await select({ lexemeId: ids[next]!, columnId: column.id }, extendRange)
+    await select({ lexemeId: ids[next]!, columnId: column.id })
     await loadWindow(next)
   }
 
@@ -994,7 +915,6 @@ export function useFaanjyutWorkspace(viewport?: {
     writeEnabled.value = false
     orderChanged.value = false
     selected.value = null
-    selectionRange.value = null
     selectedRowMeta.value = null
     selectedCellSnapshot.value = undefined
     editing.value = null
@@ -1009,7 +929,6 @@ export function useFaanjyutWorkspace(viewport?: {
       frozenColumnIds: [],
       currentPresetId: null,
       density: 'compact',
-      showGroupHeaders: true,
     }
     lastQuery.value = workspaceQuery()
     preferencesLoaded = false
@@ -1046,10 +965,8 @@ export function useFaanjyutWorkspace(viewport?: {
     error,
     connected,
     orderChanged,
-    writeEnabled, canWrite,
+    writeEnabled, canWrite, syncColumns,
     selected,
-    selectionRange,
-    selectionStats,
     selectedRowMeta,
     selectedCellSnapshot,
     editing,
@@ -1088,8 +1005,6 @@ export function useFaanjyutWorkspace(viewport?: {
     flushPreferencesKeepalive,
     begin,
     select,
-    setSelectionRange,
-    getSelectedRangeCells,
     finish,
     parkDraft,
     awaitPendingSaves,

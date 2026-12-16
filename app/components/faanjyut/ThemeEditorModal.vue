@@ -1,47 +1,31 @@
 <template>
-  <UModal :open="open" title="編輯詞場分類" :ui="{ content: 'rounded-none' }" @update:open="close">
-    <template #content>
-      <div class="dialog">
-        <header>
-          <h2>編輯詞場分類</h2>
-          <button
-            type="button"
-            class="close-btn"
-            aria-label="關閉"
-            :disabled="saving"
-            @click="close(false)"
-          >
-            ×
-          </button>
-        </header>
-        <p v-if="loading">載入中…</p>
-        <fieldset v-else-if="lease" class="grid gap-2 min-w-0" :disabled="saving">
-          <p v-if="restoreNotice" class="draft">{{ restoreNotice }}</p>
-          <div v-if="savedDraft" class="draft">
-            有未儲存的分類草稿。
-            <button type="button" class="link" @click="restoreDraft">載入草稿</button>
-            <button type="button" class="link" @click="discardDraft">捨棄</button>
-          </div>
+  <UModal
+    :open="open"
+    title="編輯詞場分類"
+    :dismissible="!saving"
+    :ui="{ content: 'sm:max-w-xl', footer: 'justify-end' }"
+    @update:open="close"
+  >
+    <template #body>
+      <p v-if="loading">載入中…</p>
+      <fieldset v-else-if="lease" class="grid gap-2 min-w-0" :disabled="saving">
+        <p v-if="restoreNotice" class="draft">{{ restoreNotice }}</p>
+        <div v-if="savedDraft" class="draft">
+          有未儲存的分類草稿。
+          <button type="button" class="link" @click="restoreDraft">載入草稿</button>
+          <button type="button" class="link" @click="discardDraft">捨棄</button>
+        </div>
 
-          <ThemePicker
-            v-model:search="pathSearch"
-            :values="values"
-            @change="Object.assign(values, $event)"
-          />
-        </fieldset>
-        <p v-if="error" class="error">
-          {{ error }}
-          <button v-if="!lease" type="button" class="link" @click="acquire">重試</button>
-        </p>
-        <footer>
-          <UButton color="neutral" variant="soft" :disabled="saving" @click="close(false)">
-            取消
-          </UButton>
-          <UButton :loading="saving" :disabled="!lease || !valid" @click="save">
-            儲存
-          </UButton>
-        </footer>
-      </div>
+        <ThemePicker v-model:search="pathSearch" :values="values" @change="Object.assign(values, $event)" />
+      </fieldset>
+      <p v-if="error" class="error">
+        {{ error }}
+        <button v-if="!lease" type="button" class="link" @click="acquire">重試</button>
+      </p>
+    </template>
+    <template #footer>
+      <UButton color="neutral" variant="ghost" :disabled="saving" @click="close(false)">取消</UButton>
+      <UButton :loading="saving" :disabled="!lease || !valid" @click="save">儲存</UButton>
     </template>
   </UModal>
 </template>
@@ -395,34 +379,6 @@ async function save() {
 </script>
 
 <style scoped>
-.dialog {
-  background: var(--fj-surface);
-  color: var(--fj-ink);
-  padding: 14px;
-  display: grid;
-  gap: 10px;
-  width: 100%;
-  max-height: 90dvh;
-  overflow: auto;
-}
-.dialog header,
-.dialog footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-}
-.dialog h2 {
-  font-size: 16px;
-  font-weight: 700;
-}
-.close-btn {
-  font-size: 20px;
-  cursor: pointer;
-}
-.dialog footer {
-  justify-content: flex-end;
-  gap: 8px;
-}
 .error {
   color: var(--fj-danger);
   font-size: 12px;

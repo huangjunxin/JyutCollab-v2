@@ -43,6 +43,7 @@ export const DUPLICATE_DIALECT_MESSAGE = '初始方音格不得重複同一方�
 /** 請求形狀（handler 以 zod 校驗後傳入；純函數再作防禦性校驗） */
 export interface CreateLexemeInput {
   definitionRaw: string
+  pos?: string
   compositePronunciation?: string
   representativeChar?: string
   note?: string
@@ -106,6 +107,7 @@ const InitialCellSchema = z.object({
 export const CreateLexemeBodySchema = z.object({
   definitionRaw: z.string().transform(normalizeDefinition).pipe(z.string().min(1, DEFINITION_REQUIRED_MESSAGE).max(5000)),
   ackWarnings: z.array(z.string()).optional(),
+  pos: z.string().max(5000).optional(),
   compositePronunciation: z.string().trim().max(5000).optional(),
   representativeChar: z.string().trim().max(5000).optional(),
   note: z.string().trim().optional(),
@@ -118,7 +120,7 @@ export const CreateLexemeBodySchema = z.object({
     .optional(),
   initialCells: z.array(InitialCellSchema).min(INITIAL_CELLS_MIN).max(INITIAL_CELLS_MAX)
 }).superRefine((body, ctx) => {
-  if ([body.definitionRaw, body.compositePronunciation, body.representativeChar].includes('_')) {
+  if ([body.definitionRaw, body.pos?.trim(), body.compositePronunciation, body.representativeChar].includes('_')) {
     ctx.addIssue({ code: 'custom', message: '「無此詞」只適用於方音格' })
   }
   const { level1 = '', level2 = '', level3 = '' } = body.theme ?? {}
@@ -150,6 +152,7 @@ export function buildLexemeDoc(args: {
   id: string
   sourceKey: string
   definitionRaw: string
+  pos?: string
   compositePronunciation?: string
   representativeChar?: string
   note?: string
@@ -176,6 +179,7 @@ export function buildLexemeDoc(args: {
     createdBy: userId,
     updatedBy: userId
   }
+  if (args.pos?.trim()) meta.pos = args.pos
   if (compositePronunciation) {
     meta.compositePronunciation = buildCompositePronunciation(compositePronunciation)
   }
@@ -248,6 +252,7 @@ export async function createLexeme(
       id: lexemeId,
       sourceKey,
       definitionRaw,
+      pos: input.pos,
       compositePronunciation: input.compositePronunciation,
       representativeChar: input.representativeChar,
       note: input.note,

@@ -285,6 +285,7 @@ export function adaptMongooseCellsTx(
       const meta = (doc.meta ?? {}) as Record<string, any>
       const values: Record<string, string | undefined> = {
         CZ: meta.definitionRaw,
+        DD: meta.pos,
         K: meta.representativeChar?.raw,
         A: meta.compositePronunciation?.raw,
         DI: meta.theme?.level1,

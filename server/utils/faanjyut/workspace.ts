@@ -1,5 +1,5 @@
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
-import { resolveFaanjyutColumnMeta } from '../../../shared/faanjyut-groups'
+import { resolveFaanjyutColumnMeta } from '../../../shared/faanjyut-columns'
 import { canEditColumn } from './matrix'
 
 export function workspaceCanEdit(column: any, user: any): boolean {
@@ -12,7 +12,7 @@ export function workspaceCanEdit(column: any, user: any): boolean {
 
 export function workspaceColumnLabel(column: any): string {
   const meta = resolveFaanjyutColumnMeta(column)
-  return meta.roleGroup === 'meta' ? column.displayLabel?.trim() || meta.displayLabel : column.label
+  return meta.role === 'meta' ? column.displayLabel?.trim() || meta.displayLabel : column.label
 }
 
 export function workspaceColumns(
@@ -31,6 +31,7 @@ export function workspaceColumns(
       return {
         id: column.id,
         label: workspaceColumnLabel(column),
+        defaultWidth: column.defaultWidth,
         customLabel: column.displayLabel,
         rawLabel: column.label,
         shortLabel: column.shortLabel,

@@ -25,6 +25,7 @@ export interface FaanJyutLexemeDetail {
     } | null
     commonCharCandidates: string | null
     definitionRaw: string | null
+    pos: string | null
     publicationStatus: string | null
     matrixOrder: number | null
     mergedInto?: string | null
@@ -245,6 +246,7 @@ export interface FaanJyutExportBatchSummary {
 
 export interface FaanJyutCreateLexemePayload {
   definitionRaw: string
+  pos?: string
   compositePronunciation?: string
   representativeChar?: string
   note?: string

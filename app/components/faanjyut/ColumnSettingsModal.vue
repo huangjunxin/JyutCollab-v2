@@ -1,74 +1,84 @@
 <template>
-  <UModal :open="open" title="列設定與代表色" :ui="{ content: 'rounded-none' }" @update:open="close">
-    <template #content>
-      <div class="dialog">
-        <h2>列設定與代表色</h2>
-        <p v-if="column?.rawLabel" class="text-sm">原表名　{{ column.rawLabel }}</p>
-        <div class="grid2">
+  <UModal
+    :open="open"
+    :title="column?.label + ' 列設定'"
+    :dismissible="!saving"
+    :ui="{ content: 'sm:max-w-xl', body: 'overflow-auto min-h-0', footer: 'justify-end' }"
+    @update:open="close"
+  >
+    <template #body>
+      <form v-if="column" id="fj-column-settings" class="settings" @submit.prevent="save">
+        <section class="widths">
           <label>
-            表頭顯示
-            <input v-model.trim="label" class="field" maxlength="100" />
+            我的列寬
+            <input
+              v-model="personal"
+              type="number"
+              min="56"
+              max="640"
+              :placeholder="'跟隨預設 (' + shared + ' px)'"
+            />
           </label>
+          <label v-if="admin">
+            全體預設列寬
+            <input v-model="shared" type="number" min="56" max="640" required />
+          </label>
+          <button v-if="personal !== ''" type="button" class="reset" @click="personal = ''">跟隨預設</button>
+        </section>
+        <section v-if="admin" class="appearance">
+          <div class="pair">
+            <label>
+              表頭名稱
+              <input v-model.trim="label" required maxlength="100" />
+            </label>
+            <label>
+              簡稱
+              <input v-model.trim="shortLabel" maxlength="100" />
+            </label>
+          </div>
           <label>
-            簡稱
-            <input v-model.trim="shortLabel" class="field" maxlength="100" />
+            全稱
+            <input v-model.trim="fullName" maxlength="200" />
           </label>
-        </div>
-        <label>
-          全稱
-          <input v-model.trim="fullName" class="field" maxlength="200" />
-        </label>
-
-        <div class="colors">
-          <div class="color-group">
-            <label class="color-toggle">
-              <input v-model="customBg" type="checkbox" /> 自訂代表背景色
-            </label>
-            <input v-if="customBg" v-model="color" type="color" aria-label="背景色" />
-            <span v-else class="muted">無代表色</span>
-          </div>
-          <div class="color-group">
-            <label class="color-toggle">
-              <input v-model="customFg" type="checkbox" /> 自訂文字色
-            </label>
-            <input v-if="customFg" v-model="textColor" type="color" aria-label="文字色" />
-            <span v-else class="muted">按 WCAG 自動計算</span>
-          </div>
-        </div>
-
-        <div class="preview-box">
-          <div class="preview-title">表頭對比度 <span class="mx-2">亮色 {{ ratio(previewLightHeader) }}</span> 暗色 {{ ratio(previewDarkHeader) }}</div>
-          <div class="preview-row">
-            <div class="preview-col">
-              <div class="preview-cell head" :style="previewLightHeader">{{ label || '表頭' }}</div>
-              <div class="preview-cell" :style="previewLightCell">juot9（已填）</div>
-              <div class="preview-cell" :style="previewLightNull">（空白微染）</div>
+          <div class="pair">
+            <div class="palette">
+              <label>
+                <input v-model="customBg" type="checkbox" />
+                代表色
+              </label>
+              <input v-if="customBg" v-model="color" type="color" aria-label="代表色" />
             </div>
-            <div class="preview-col">
-              <div class="preview-cell head" :style="previewDarkHeader">{{ label || '表頭' }}</div>
-              <div class="preview-cell" :style="previewDarkCell">juot9（暗色映射）</div>
-              <div class="preview-cell" :style="previewDarkNull">（暗色微染）</div>
+            <div class="palette">
+              <label>
+                <input v-model="customFg" type="checkbox" />
+                文字色
+              </label>
+              <input v-if="customFg" v-model="textColor" type="color" aria-label="文字色" />
+              <small v-else>自動</small>
             </div>
           </div>
-          <p class="text-xs">已填格對比度 <span class="mx-2">亮色 {{ lightRatio }}</span> 暗色 {{ darkRatio }}</p>
-        <p v-if="contrastWarning" class="warn">{{ contrastWarning }}</p>
-        </div>
-
-        <label>
-          音系與記音備註
-          <textarea v-model="note" class="field" rows="4" maxlength="10000" />
+          <div class="pair">
+            <div v-for="sample in samples" :key="sample.name">
+              <small>{{ sample.name }}　表頭 {{ ratio(sample.header) }}　內容 {{ ratio(sample.cell) }}</small>
+              <div class="preview">
+                <strong :style="sample.header">{{ label }}</strong>
+                <span :style="sample.cell">juot9</span>
+                <span :style="sample.empty" />
+              </div>
+            </div>
+          </div>
+          <p v-if="contrastWarning" class="warn">{{ contrastWarning }}</p>
+        </section>
+        <label v-if="canNote">
+          音系與記音規範
+          <textarea v-model="note" maxlength="10000" rows="6" spellcheck="false" />
         </label>
-
-        <p v-if="error" class="error">{{ error }}</p>
-        <div class="actions">
-          <UButton color="neutral" variant="soft" :disabled="saving" @click="close(false)">
-            取消
-          </UButton>
-          <UButton :loading="saving" :disabled="!label || !writeEnabled" @click="save">
-            儲存
-          </UButton>
-        </div>
-      </div>
+        <p v-if="error" role="alert" class="text-error">{{ error }}</p>
+      </form>
+    </template>
+    <template #footer>
+      <UButton color="neutral" variant="ghost" :disabled="saving" @click="close(false)">取消</UButton>
+      <UButton type="submit" form="fj-column-settings" :loading="saving" :disabled="admin && !label">儲存</UButton>
     </template>
   </UModal>
 </template>
@@ -83,10 +93,22 @@ import {
   normalizeHex,
 } from '~/utils/faanjyutColor'
 
-import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-groups'
+import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 
-const props = defineProps<{ writeEnabled: boolean; open: boolean; column: WorkspaceColumn | null }>()
-const emit = defineEmits<{ 'update:open': [boolean]; saved: [] }>()
+import { defaultWidth } from '~/utils/faanjyutView'
+
+const props = defineProps<{
+  writeEnabled: boolean
+  isAdmin: boolean
+  open: boolean
+  column: WorkspaceColumn | null
+  width?: number
+}>()
+const emit = defineEmits<{ 'update:open': [boolean]; saved: []; resize: [id: string, width: number | null] }>()
+const admin = computed(() => props.writeEnabled && props.isAdmin)
+const canNote = computed(() => props.writeEnabled && (props.isAdmin || props.column?.canEdit))
+const shared = ref(0)
+const personal = ref<number | ''>('')
 
 const label = ref('')
 const shortLabel = ref('')
@@ -111,19 +133,16 @@ const previewColumn = computed<WorkspaceColumn>(() => ({
   },
 }))
 
-const previewLightHeader = computed(() => getColumnHeaderStyle(previewColumn.value, false))
-const previewLightCell = computed(() => getColumnCellStyle(previewColumn.value, 'normal', 'juot9', false))
-const previewLightNull = computed(() => getColumnCellStyle(previewColumn.value, 'null', '', false))
-const previewDarkHeader = computed(() => getColumnHeaderStyle(previewColumn.value, true))
-const previewDarkCell = computed(() => getColumnCellStyle(previewColumn.value, 'normal', 'juot9', true))
-const previewDarkNull = computed(() => getColumnCellStyle(previewColumn.value, 'null', '', true))
+const samples = computed(() => [false, true].map(dark => ({
+  name: dark ? '深色' : '淺色',
+  header: getColumnHeaderStyle(previewColumn.value, dark),
+  cell: getColumnCellStyle(previewColumn.value, 'normal', 'juot9', dark),
+  empty: getColumnCellStyle(previewColumn.value, 'null', '', dark),
+})))
 
 function ratio(style: { color: string; backgroundColor: string }) {
   return contrastRatio(style.color, style.backgroundColor).toFixed(2) + ':1'
 }
-
-const lightRatio = computed(() => ratio(previewLightCell.value))
-const darkRatio = computed(() => ratio(previewDarkCell.value))
 
 const contrastWarning = computed(() => {
   if (!customBg.value || !customFg.value) return ''
@@ -132,7 +151,7 @@ const contrastWarning = computed(() => {
   if (!bg || !fg) return ''
   const ratio = contrastRatio(bg, fg)
   return ratio < 4.5
-    ? `目前自訂文字與背景對比度為 ${ratio.toFixed(2)}:1（低於 WCAG AA 4.5:1），格內將自動調整文字色以確保可讀性。`
+    ? '文字與底色太接近，表格會自動調整文字色。'
     : ''
 })
 
@@ -144,6 +163,8 @@ watch(
   () => [props.open, props.column] as const,
   ([open, column]) => {
     if (!open || !column) return
+    shared.value = defaultWidth(column)
+    personal.value = props.width ?? ''
     label.value = column.label
     shortLabel.value = column.shortLabel ?? ''
     fullName.value = column.fullName ?? ''
@@ -160,32 +181,35 @@ watch(
 )
 
 async function save() {
-  if (!props.column || !label.value || !props.writeEnabled || saving.value) return
-  const meta = resolveFaanjyutColumnMeta(props.column)
+  const column = props.column
+  if (!column || saving.value) return
+  const changes: Record<string, unknown> = {}
+  if (canNote.value && note.value !== (column.sourceMeta?.note ?? '')) changes.note = note.value
+  if (admin.value) {
+    const meta = resolveFaanjyutColumnMeta(column)
+    if (shared.value !== defaultWidth(column)) changes.defaultWidth = shared.value
+    if (label.value !== column.label) {
+      if (meta.role === 'meta') changes.displayLabel = label.value === meta.displayLabel ? '' : label.value
+      else changes.label = label.value
+    }
+    if (shortLabel.value !== (column.shortLabel ?? '')) changes.shortLabel = shortLabel.value
+    if (fullName.value !== (column.fullName ?? '')) changes.fullName = fullName.value
+    const bg = customBg.value ? color.value : ''
+    const fg = customFg.value ? textColor.value : ''
+    if (bg !== (normalizeHex(column.style?.color) ?? '') || fg !== (normalizeHex(column.style?.defaultTextColor) ?? '')) {
+      changes.style = { color: bg, defaultTextColor: fg }
+    }
+  }
   saving.value = true
   error.value = ''
   try {
-    await $fetch('/api/faanjyut/columns/settings', {
-      method: 'PUT',
-      body: {
-        columns: [
-          {
-            id: props.column.id,
-            ...(meta.roleGroup === 'meta'
-              ? { displayLabel: label.value === meta.displayLabel ? '' : label.value }
-              : { label: label.value }),
-            shortLabel: shortLabel.value,
-            fullName: fullName.value,
-            note: note.value,
-            style: {
-              color: customBg.value ? color.value : '',
-              defaultTextColor: customFg.value ? textColor.value : '',
-            },
-          },
-        ],
-      },
-    })
-    emit('saved')
+    if (Object.keys(changes).length) {
+      await $fetch('/api/faanjyut/columns/settings', {
+        method: 'PUT', body: { columns: [{ id: column.id, ...changes }] },
+      })
+      emit('saved')
+    }
+    if (personal.value !== (props.width ?? '')) emit('resize', column.id, personal.value === '' ? null : personal.value)
     emit('update:open', false)
   } catch (e: unknown) {
     error.value = extractFaanJyutError(e, '儲存失敗')
@@ -196,92 +220,23 @@ async function save() {
 </script>
 
 <style scoped>
-.dialog {
-  padding: 16px;
-  width: min(500px, 95vw);
-  background: var(--fj-surface);
-  color: var(--fj-ink);
-  display: grid;
-  gap: 10px;
+.settings, .appearance { display: grid; gap: 18px; font-size: 14px; color: var(--fj-ink); }
+.appearance { gap: 12px; padding-block: 16px; border-block: 1px solid var(--fj-border); }
+.pair, .widths { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.widths { align-items: end; }
+label { min-width: 0; display: grid; gap: 6px; font-weight: 500; }
+input:not([type=checkbox], [type=color]), textarea {
+  width: 100%; min-width: 0; padding: 8px 10px; border: 1px solid var(--fj-border);
+  border-radius: 6px; color: inherit; background: var(--fj-surface); font-weight: 400;
 }
-.dialog h2 {
-  font-size: 16px;
-  font-weight: 700;
-}
-.dialog label {
-  display: grid;
-  gap: 4px;
-  font-size: 12px;
-}
-.grid2 {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.field {
-  border: 1px solid var(--fj-border);
-  padding: 5px 8px;
-  background: var(--fj-surface-soft);
-  color: inherit;
-  font-size: 13px;
-}
-.colors,
-.actions {
-  display: flex;
-  gap: 14px;
-}
-.color-group {
-  display: grid;
-  gap: 4px;
-  align-content: start;
-}
-.color-toggle {
-  display: flex !important;
-  align-items: center;
-  gap: 6px;
-}
-.preview-box {
-  border: 1px solid var(--fj-border);
-  padding: 8px;
-  display: grid;
-  gap: 6px;
-}
-.preview-title {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--fj-muted);
-}
-.preview-row {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 8px;
-}
-.preview-col {
-  border: 1px solid var(--fj-border);
-}
-.preview-cell {
-  padding: 4px 8px;
-  font-size: 12px;
-  border-bottom: 1px solid var(--fj-grid-line);
-}
-.preview-cell.head {
-  font-weight: 700;
-  text-align: center;
-  border-bottom-width: 2px;
-}
-.warn {
-  color: var(--fj-warn);
-  font-size: 11px;
-}
-.muted {
-  color: var(--fj-muted);
-  font-size: 12px;
-}
-.actions {
-  justify-content: flex-end;
-}
-.error {
-  color: var(--fj-danger);
-  font-size: 12px;
-}
+input:focus, textarea:focus { outline: 2px solid var(--jc-accent); outline-offset: -1px; }
+textarea { line-height: 1.65; resize: vertical; }
+.reset { justify-self: start; font-size: 13px; color: var(--jc-accent); }
+.palette, .palette label { display: flex; align-items: center; gap: 8px; min-height: 32px; }
+input[type=color] { width: 38px; height: 30px; cursor: pointer; }
+.preview { margin-top: 6px; text-align: center; border: 1px solid var(--fj-border); border-radius: 6px; overflow: hidden; }
+.preview > * { display: block; height: 30px; line-height: 30px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+small { color: var(--fj-muted); }
+.warn { color: var(--fj-warn); }
+@media (max-width: 480px) { .widths { grid-template-columns: 1fr; } }
 </style>

@@ -10,6 +10,7 @@ export type WorkspaceSortBy =
 export interface WorkspaceColumn {
   id: string
   label: string
+  defaultWidth?: number
   customLabel?: string
   aliases?: string[]
   rawLabel?: string
@@ -69,11 +70,6 @@ export interface CellAddress {
   columnId: string
 }
 
-export interface CellRange {
-  anchor: CellAddress
-  focus: CellAddress
-}
-
 export interface ColumnFilterRule {
   columnId: string
   state: 'null' | 'normal' | 'absent' | 'cleared'
@@ -121,7 +117,6 @@ export interface WorkspacePreferences {
   frozenColumnIds: string[]
   currentPresetId: string | null
   density: WorkspaceDensity
-  showGroupHeaders: boolean
 }
 
 export interface WorkspacePresence {
