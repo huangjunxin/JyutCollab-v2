@@ -189,7 +189,7 @@
         :description="fetchError"
       >
         <template #actions>
-          <UButton size="xs" color="error" variant="soft" @click="hasActiveAdvancedFilters ? fetchAllEntries() : fetchEntries()">
+          <UButton size="xs" color="error" variant="soft" @click="reloadCurrentEntries">
             重試
           </UButton>
         </template>
@@ -798,8 +798,7 @@ const suppressAutoFetch = ref(false)
 watch(includeFaanjyut, () => {
   if (isInitializing.value || suppressAutoFetch.value) return
   invalidateCache()
-  if (hasActiveAdvancedFilters.value) void fetchAllEntries()
-  else void fetchEntries()
+  void reloadCurrentEntries()
 }, { flush: 'sync' })
 
 // Handle URL parameters - will be processed in onMounted before fetchEntries
@@ -859,8 +858,7 @@ function setViewMode(v: string) {
     selectedViewId.value = null
   }
   if (isInitializing.value || suppressAutoFetch.value) return
-  if (hasActiveAdvancedFilters.value) fetchAllEntries()
-  else fetchEntries()
+  void reloadCurrentEntries()
 }
 
 function setMobileSortBy(key: string) {
@@ -987,6 +985,10 @@ const filteredEntries = advancedFilters.filteredEntries
 const filteredAggregatedGroups = advancedFilters.filteredAggregatedGroups
 const filteredLexemeGroups = advancedFilters.filteredLexemeGroups
 const hasActiveAdvancedFilters = advancedFilters.hasActiveAdvancedFilters
+
+function reloadCurrentEntries() {
+  return hasActiveAdvancedFilters.value ? fetchAllEntries() : fetchEntries()
+}
 const advancedEmptyStateActive = advancedFilters.advancedEmptyStateActive
 const visibleEntryCount = advancedFilters.visibleEntryCount
 const loadedEntryCount = advancedFilters.loadedEntryCount
@@ -1099,8 +1101,7 @@ function restoreSharedViewState(state: EntriesSharedViewState, refresh = true) {
   }
   if (refresh && !isInitializing.value && !suppressAutoFetch.value) {
     currentPage.value = 1
-    if (hasActiveAdvancedFilters.value) void fetchAllEntries()
-    else void fetchEntries()
+    void reloadCurrentEntries()
   }
   summarizeEntriesSharedView(state)
 }
@@ -1265,7 +1266,7 @@ const {
   batchDeleteSelected,
   confirmBatchDelete,
   cancelBatchDelete
-} = useEntriesSelection(currentPageEntries, () => hasActiveAdvancedFilters.value ? fetchAllEntries() : fetchEntries(), invalidateCache)
+} = useEntriesSelection(currentPageEntries, reloadCurrentEntries, invalidateCache, canDeleteEntry)
 
 const {
   aiSuggestion,
@@ -1657,7 +1658,100 @@ function canEditEntry(entry: Entry): boolean {
   const role = user.value?.role
   if (role === 'reviewer' || role === 'admin') return true
   if (entry._isNew) return true
-  return entry.createdBy === user.value?.id
+  if (entry.createdBy !== user.value?.id) return false
+  if (entry.status === 'approved') return !!entry._revisionEditing
+  return true
+}
+
+function canSubmitRevision(entry: Entry): boolean {
+  const currentUser = user.value
+  if (!currentUser) return false
+  if (currentUser.role === 'reviewer' || currentUser.role === 'admin') return false
+  return entry.createdBy === currentUser.id
+    && entry.status === 'approved'
+    && !isFaanJyutEntry(entry)
+}
+
+function canDeleteEntry(entry: Entry): boolean {
+  const currentUser = user.value
+  if (!currentUser || isFaanJyutEntry(entry)) return false
+  if (currentUser.role === 'admin') return true
+  return (entry.status === 'draft' || entry.status === 'rejected') && entry.createdBy === currentUser.id
+}
+
+function canWithdrawRevision(entry: Entry): boolean {
+  const currentUser = user.value
+  if (!currentUser || !entry.pendingRevision) return false
+  return currentUser.id === entry.pendingRevision.submittedBy
+    || currentUser.role === 'reviewer'
+    || currentUser.role === 'admin'
+}
+
+function applyRevisionProposal(entry: Entry, proposedData: Record<string, any>) {
+  const fields = ['headword', 'dialect', 'phonetic', 'entryType', 'senses', 'theme', 'meta', 'morphemeRefs']
+  for (const field of fields) {
+    if (proposedData[field] !== undefined) {
+      ;(entry as any)[field] = JSON.parse(JSON.stringify(proposedData[field]))
+    }
+  }
+}
+
+async function startRevision(entry: Entry) {
+  if (!canSubmitRevision(entry)) return
+  if (editingCell.value) saveCellEdit({ focusWrapper: false })
+  focusedCell.value = null
+
+  try {
+    const response = await $fetch<{
+      success: boolean
+      data: {
+        id: string
+        proposedData: Record<string, any>
+        changedFields: string[]
+        submittedBy: string
+        submittedAt: string
+        updatedAt: string
+        stale?: boolean
+      } | null
+    }>(`/api/entries/${entry.id}/revision`)
+    const revision = response.data
+    if (!revision) {
+      entry.pendingRevision = null
+      entry._revisionEditing = true
+      entry._isDirty = false
+      toast.add({
+        title: '修訂編輯模式',
+        description: '保存後將提交修訂審核，已發佈版本會保留',
+        color: 'neutral'
+      })
+      return
+    }
+    entry.pendingRevision = {
+      id: revision.id,
+      submittedBy: revision.submittedBy,
+      submittedAt: revision.submittedAt,
+      changedFields: revision.changedFields || [],
+      updatedAt: revision.updatedAt
+    }
+    if (revision.stale) {
+      toast.add({
+        title: '修訂已過期',
+        description: '詞條在修訂提交後已被更新或狀態已變更，請先撤回修訂再重新提交',
+        color: 'warning'
+      })
+      return
+    }
+    applyRevisionProposal(entry, revision.proposedData)
+    entry._revisionEditing = true
+    entry._isDirty = false
+    toast.add({
+      title: '修訂編輯模式',
+      description: '正在編輯已提交的修訂，保存後會更新修訂內容',
+      color: 'neutral'
+    })
+  } catch (error: any) {
+    toast.add({ title: error?.data?.message || '載入修訂失敗', color: 'error' })
+  }
 }
 
 // Cell editing handlers
@@ -1916,8 +2010,10 @@ const {
   makeEntryNewLexeme,
   mobileBatchDelete,
   confirmMobileBatchDelete,
-  mobileBatchStatusChange
+  mobileBatchStatusChange,
+  withdrawRevision
 } = useEntriesWorkbenchMutations({
+  canDeleteEntry,
   user,
   entries,
   allLoadedPageEntries,
@@ -1972,6 +2068,11 @@ provide(entriesWorkbenchKey, {
   duplicate: duplicateEntry,
   remove: deleteEntry,
   canEdit: canEditEntry,
+  canDelete: canDeleteEntry,
+  canSubmitRevision,
+  canWithdrawRevision,
+  startRevision,
+  withdrawRevision,
   isSaving: isEntrySaving
 })
 
@@ -2043,8 +2144,7 @@ function changePage(page: number) {
 watch([() => filters.dialect, () => filters.status, () => filters.theme, () => filters.createdBy], () => {
   if (isInitializing.value || suppressAutoFetch.value) return
   currentPage.value = 1
-  if (hasActiveAdvancedFilters.value) fetchAllEntries()
-  else fetchEntries()
+  void reloadCurrentEntries()
 }, { flush: 'sync' })
 
 watch(hasActiveAdvancedFilters, (active) => {
@@ -2066,8 +2166,7 @@ watch(
     suppressAutoFetch.value = false
     if (appliedSharedView || changed) {
       currentPage.value = 1
-      if (hasActiveAdvancedFilters.value) fetchAllEntries()
-      else fetchEntries()
+      void reloadCurrentEntries()
     }
   },
   { deep: true }

@@ -161,12 +161,19 @@ export default defineEventHandler(async (event): Promise<PaginatedResponse<EditH
           .lean()
       : []
     const userMap = new Map(users.map(u => [u._id.toString(), u]))
+    const entryObjectIds = [...new Set(histories.map(h => h.entryId).filter(Boolean))]
+    const validEntryObjectIds = entryObjectIds.filter(id => /^[a-f\d]{24}$/i.test(id))
+    const currentEntries = validEntryObjectIds.length > 0
+      ? await Entry.find({ _id: { $in: validEntryObjectIds } }).select('_id status').lean()
+      : []
+    const entryStatusMap = new Map(currentEntries.map((entry: any) => [entry._id.toString(), entry.status]))
 
     const data = histories.map(h => {
       const u = userMap.get(h.userId)
       return {
         id: h._id.toString(),
         entryId: h.entryId,
+        entryStatus: entryStatusMap.get(h.entryId),
         userId: h.userId,
         beforeSnapshot: h.beforeSnapshot,
         afterSnapshot: h.afterSnapshot,

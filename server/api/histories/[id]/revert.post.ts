@@ -85,6 +85,9 @@ export default defineEventHandler(async (event) => {
       const isAdmin = user.role === 'admin'
       const isReviewerOrAdmin = isAdmin || user.role === 'reviewer'
       const beforeSnap = (history.beforeSnapshot || {}) as Record<string, any>
+      if (!isReviewerOrAdmin && (entry?.status === 'approved' || beforeSnap.status === 'approved')) {
+        throw createError({ statusCode: 403, message: '已發佈詞條的撤銷需由審核員處理' })
+      }
 
       if (history.action === 'delete') {
         if (!isAdmin) {

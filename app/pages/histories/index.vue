@@ -712,6 +712,7 @@ const canRevertSelectedHistory = computed(() => {
   if (beforeSource === 'faanjyut' || afterSource === 'faanjyut') return false
 
   if (isAdmin.value) return true
+  if (h.entryStatus === 'approved' && (h.action === 'create' || !isReviewer.value)) return false
   if (isReviewer.value) return h.action !== 'delete'
 
   if (h.userId !== currentUser.id || h.action !== 'update') return false

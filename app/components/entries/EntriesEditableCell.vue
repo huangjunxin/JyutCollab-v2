@@ -195,6 +195,15 @@
               :lexeme-id="sourceLexemeId"
               class="ml-1"
             />
+            <UBadge
+              v-if="showPendingRevision"
+              color="warning"
+              variant="subtle"
+              size="xs"
+              class="ml-1"
+            >
+              修訂待審
+            </UBadge>
           </div>
           <!-- 按鈕區 -->
           <div class="flex items-center gap-1 flex-shrink-0" @click.stop>
@@ -394,6 +403,7 @@ const props = withDefaults(
     aiSuggestionHintTitle?: string
     /** 只讀規則覆蓋 metadata，用於條件格式及驗證警告 */
     cellMeta?: EntryCellOverlayMeta
+    showPendingRevision?: boolean
   }>(),
   {
     canEdit: true,
@@ -417,7 +427,8 @@ const props = withDefaults(
     isThemeExpanded: false,
     themeExpandHint: '',
     aiSuggestionHint: '',
-    aiSuggestionHintTitle: 'AI 建議'
+    aiSuggestionHintTitle: 'AI 建議',
+    showPendingRevision: false
   }
 )
 

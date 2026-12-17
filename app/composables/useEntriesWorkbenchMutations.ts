@@ -1,5 +1,5 @@
 import type { ComputedRef, Ref } from 'vue'
-import type { Entry } from '~/types'
+import type { Entry, PendingRevisionSummary } from '~/types'
 import { deepCopy } from '~/composables/useEntryBaseline'
 import { getEntryIdString, getEntryKey } from '~/utils/entryKey'
 
@@ -11,6 +11,7 @@ export interface ConfirmDialogOptions {
 }
 
 export interface UseEntriesWorkbenchMutationsOptions {
+  canDeleteEntry: (entry: Entry) => boolean
   user: Ref<{ id?: string; role?: string } | null | undefined>
   entries: Ref<Entry[]>
   allLoadedPageEntries: ComputedRef<Entry[]>
@@ -382,6 +383,20 @@ export function useEntriesWorkbenchMutations(options: UseEntriesWorkbenchMutatio
       await flushPendingIgnored()
 
       const putBody = buildPutBody(entry, statusToSave)
+      if (entry._revisionEditing) {
+        const { data } = await $fetch<{ data: PendingRevisionSummary }>('/api/entries/' + entry.id + '/revision', {
+          method: 'PUT',
+          body: { ...putBody, expectedUpdatedAt: entry.pendingRevision?.updatedAt }
+        })
+        entry.pendingRevision = data
+        entry._revisionEditing = false
+        restoreEntryFromBaseline(entry)
+        removeEntryFromLocalStorage(entry.id || '')
+        clearAcceptedAITrackersForEntry(entry)
+        invalidateCache()
+        if (!opts?.silent) toast.add({ title: '修訂已提交審核', color: 'success' })
+        return true
+      }
       const response = await $fetch<{ success: boolean; data?: { status?: string; version?: number } }>(`/api/entries/${entry.id}`, {
         method: 'PUT',
         body: putBody
@@ -489,6 +504,7 @@ export function useEntriesWorkbenchMutations(options: UseEntriesWorkbenchMutatio
         removeEntryFromLocalStorage((entry as any)._tempId || entry.id || '')
       }
     } else {
+      entry._revisionEditing = false
       const restored = restoreEntryFromBaseline(entry)
       if (!restored) {
         try {
@@ -507,7 +523,24 @@ export function useEntriesWorkbenchMutations(options: UseEntriesWorkbenchMutatio
     }
   }
 
+  async function withdrawRevision(entry: Entry) {
+    if (!entry.pendingRevision) return
+    if (!await requestConfirm({ title: '撤回修訂', message: `確定撤回詞條「${entry.headword?.display || entry.text || ''}」的待審修訂嗎？`, confirmText: '撤回修訂' })) return
+    try {
+      await $fetch(`/api/entries/${entry.id}/revision`, { method: 'DELETE' })
+      entry.pendingRevision = null
+      entry._revisionEditing = false
+      entry._isDirty = false
+      removeEntryFromLocalStorage(entry.id || '')
+      await reloadAfterWrite()
+      toast.add({ title: '已撤回修訂', color: 'success' })
+    } catch (error: any) {
+      toast.add({ title: error?.data?.message || '撤回修訂失敗', color: 'error' })
+    }
+  }
+
   async function deleteEntry(entry: Entry) {
+    if (!options.canDeleteEntry(entry)) return
     const confirmed = await requestConfirm({
       title: '確認刪除詞條',
       message: `確定要刪除詞條「${entry.headword?.display || entry.text || ''}」嗎？此操作不可撤銷。`,
@@ -668,7 +701,9 @@ export function useEntriesWorkbenchMutations(options: UseEntriesWorkbenchMutatio
 
   function mobileBatchDelete(entryIds: string[]) {
     if (!entryIds.length) return
-    const savedIds = entryIds.filter(id => !id.startsWith('new-') && !id.startsWith('dup-'))
+    const savedIds = allLoadedPageEntries.value
+      .filter(entry => !entry._isNew && entry.id && entryIds.includes(entry.id) && options.canDeleteEntry(entry))
+      .map(entry => entry.id!)
     if (!savedIds.length) return
     mobileBatchDeletePendingIds.value = savedIds
     mobileBatchDeleteSheetOpen.value = true
@@ -713,7 +748,7 @@ export function useEntriesWorkbenchMutations(options: UseEntriesWorkbenchMutatio
     if (!entryIds.length || !status) return
     const validEntries = allLoadedPageEntries.value.filter(e => {
       const id = e.id || (e as any)._tempId || ''
-      return entryIds.includes(id)
+      return entryIds.includes(id) && !e._revisionEditing
     })
     const existingEntries = validEntries.filter(e => !(e as any)._isNew)
     const newEntries = validEntries.filter(e => (e as any)._isNew)
@@ -775,6 +810,7 @@ export function useEntriesWorkbenchMutations(options: UseEntriesWorkbenchMutatio
     saveEntryChanges,
     saveAllChanges,
     cancelEdit,
+    withdrawRevision,
     deleteEntry,
     openExternalEtymonsForGroup,
     openMergeModalForGroup,

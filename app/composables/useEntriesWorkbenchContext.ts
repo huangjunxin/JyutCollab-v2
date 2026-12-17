@@ -10,6 +10,11 @@ export interface EntriesWorkbenchContext {
   duplicate: (entry: Entry) => void
   remove: (entry: Entry) => Promise<void>
   canEdit: (entry: Entry) => boolean
+  canDelete: (entry: Entry) => boolean
+  canSubmitRevision: (entry: Entry) => boolean
+  canWithdrawRevision: (entry: Entry) => boolean
+  startRevision: (entry: Entry) => Promise<void>
+  withdrawRevision: (entry: Entry) => Promise<void>
   isSaving: (entry: Entry) => boolean
 }
 

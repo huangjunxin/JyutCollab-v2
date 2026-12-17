@@ -11,6 +11,31 @@ export interface Entry extends EntryDTO {
   _tempId?: string
   _isNew?: boolean
   _isDirty?: boolean
+  _revisionEditing?: boolean
+  pendingRevision?: PendingRevisionSummary | null
+}
+
+export interface PendingRevisionSummary {
+  id: string
+  submittedBy: string
+  submittedAt: string
+  changedFields: string[]
+  updatedAt: string
+}
+
+export interface EntryRevision {
+  id: string
+  entryId: string
+  baseVersion: number
+  proposedData: Record<string, any>
+  changedFields: string[]
+  note?: string
+  status: 'pending' | 'approved' | 'rejected' | 'withdrawn'
+  submittedBy: string
+  submittedAt: string
+  reviewedBy?: string
+  reviewedAt?: string
+  reviewNotes?: string
 }
 
 // User types

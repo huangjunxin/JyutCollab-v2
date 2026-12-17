@@ -65,6 +65,9 @@
       :can-change-status="canChangeStatus"
       :can-edit-external-etymons="canEditExternalEtymons"
       :read-only="!canEditEntry(activeEntry)"
+      :can-delete="workbench.canDelete(activeEntry)"
+      :can-submit-revision="workbench.canSubmitRevision(activeEntry)"
+      :can-withdraw-revision="workbench.canWithdrawRevision(activeEntry)"
       :is-saving="isEntrySaving(activeEntry)"
       :theme-ai-suggestion="themeAISuggestionForActive"
       :definition-ai-suggestion="definitionAISuggestionForActive"
@@ -83,6 +86,8 @@
       @cancel="(entry) => { workbench.cancel(entry); closeRowEditor() }"
       @duplicate="handleDuplicate"
       @delete="(entry) => workbench.remove(entry)"
+      @start-revision="workbench.startRevision"
+      @withdraw-revision="workbench.withdrawRevision"
       @update:entry="(entry) => $emit('update:entry', entry)"
       @make-new-lexeme="(entry) => $emit('make-new-lexeme', entry)"
       @join-lexeme="(entry) => $emit('join-lexeme', entry)"
@@ -633,7 +638,10 @@ const activeEntry = computed<Entry | null>(() => {
 })
 
 // 若編輯中的詞條被刪除或從列表中移除，自動收起編輯器與子頁
-watch(activeEntry, (entry) => {
+watch(activeEntry, (entry, previous) => {
+  if (previous?._revisionEditing && !previous._isDirty && previous.id !== entry?.id) {
+    void workbench.cancel(previous)
+  }
   if (!entry && activeEntryKeyState.value) {
     activeSubPage.value = null
     activeEntryKeyState.value = null

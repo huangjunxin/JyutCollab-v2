@@ -1,3 +1,4 @@
+import { EntryRevision } from './EntryRevision'
 import mongoose from 'mongoose'
 import { nanoid } from 'nanoid'
 import { configureCloudinary } from './cloudinary'
@@ -91,7 +92,8 @@ export async function cleanupSenseImages() {
 
     const claim = { _id: image._id, checkAt: claimUntil, deleting: true }
     try {
-      if (await Entry.exists({ 'senses.images': image._id })) {
+      if (await Entry.exists({ 'senses.images': image._id })
+        || await EntryRevision.exists({ status: 'pending', 'proposedData.senses.images': image._id })) {
         await SenseImage.updateOne(claim, { $set: { checkAt: graceDeadline(), deleting: false } })
         continue
       }

@@ -6,7 +6,8 @@ import type { Entry } from '~/types'
 export function useEntriesSelection(
   currentPageEntries: ComputedRef<Entry[]>,
   reloadEntries: () => Promise<void>,
-  invalidateCache: () => void
+  invalidateCache: () => void,
+  canDeleteEntry?: (entry: Entry) => boolean
 ) {
   const selectedEntryIds = ref<Set<string>>(new Set())
 
@@ -32,7 +33,9 @@ export function useEntriesSelection(
     currentPageEntries.value.filter((e) => selectedEntryIds.value.has(String(getEntryKey(e)))).length
   )
   const selectedSavedEntries = computed(() =>
-    currentPageEntries.value.filter((e) => e.id && !(e as any)._isNew && selectedEntryIds.value.has(String(e.id)))
+    currentPageEntries.value.filter(
+      (e) => e.id && !e._isNew && selectedEntryIds.value.has(String(e.id)) && (!canDeleteEntry || canDeleteEntry(e))
+    )
   )
 
   function isEntrySelected(entry: Entry) {

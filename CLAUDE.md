@@ -32,7 +32,7 @@ Key capabilities:
 - Notion-style inline editing with keyboard navigation
 - AI-powered theme classification, definition and example generation
 - Multi-dialect entry management with cross-dialect linking
-- Review workflow with approval/rejection system
+- Review workflow with approval/rejection system and dual-track revisions for published entries
 - Full edit history with revert functionality
 - Real-time duplicate checking
 
@@ -56,9 +56,10 @@ MONGODB_URI=mongodb+srv://username:password@cluster.mongodb.net/jyutcollab
 # Session (nuxt-auth-utils) - at least 32 characters
 NUXT_SESSION_PASSWORD=your-session-password-at-least-32-chars-long
 
-# OpenRouter API Key and model (for AI features)
-OPENROUTER_API_KEY=sk-or-your-api-key
-OPENROUTER_MODEL=deepseek/deepseek-chat-v3-0324
+# AI provider and key (DeepSeek by default; openrouter / openai / custom supported)
+# When AI_PROVIDER is unset and only OPENROUTER_API_KEY is configured, OpenRouter is used automatically
+AI_PROVIDER=deepseek
+DEEPSEEK_API_KEY=sk-your-deepseek-api-key
 
 # Cloudinary (sense images)
 NUXT_CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -78,7 +79,7 @@ NUXT_PUBLIC_SITE_NAME=JyutCollab v2
 - **UI**: @nuxt/ui (Tailwind CSS + Radix Vue components)
 - **Database**: MongoDB with Mongoose ODM
 - **Auth**: nuxt-auth-utils with HttpOnly cookie sessions
-- **AI**: OpenRouter API (`deepseek/deepseek-chat-v3-0324` by default, configurable via `OPENROUTER_MODEL`)
+- **AI**: DeepSeek API (`deepseek-flash` by default, provider switchable via `AI_PROVIDER` / `AI_MODEL`; agent runs use thinking mode with high effort, JSON assistance calls disable thinking)
 - **State**: Pinia stores
 - **Validation**: Zod schemas
 - **Image**: Cloudinary for upload and optimization
@@ -114,7 +115,7 @@ server/
   api/                # REST endpoints
     auth/             # /api/auth/register, login, logout, me
     entries/          # /api/entries CRUD + check-duplicate, search-morphemes
-    reviews/          # /api/reviews with approve/reject
+    reviews/          # /api/reviews with approve/reject and revisions list/approve/reject
     histories/        # /api/histories with revert
     ai/               # /api/ai/categorize, definitions, examples
     stats/            # /api/stats, /api/stats/mine, /api/stats/reviewer
@@ -130,6 +131,7 @@ server/
     cloudinary.ts     # Image upload and optimization
     validation.ts     # Zod error formatting
     Entry.ts          # Entry model (complex nested schema)
+    EntryRevision.ts  # Pending revisions for already-published entries
     User.ts           # User model with roles and dialect permissions
     Theme.ts          # Theme model (3-level hierarchy)
     EditHistory.ts    # Edit history with snapshots
@@ -164,6 +166,11 @@ shared/
 - Full before/after snapshots
 - Change field tracking
 - Revert support
+
+**EntryRevision** (`server/utils/EntryRevision.ts`):
+- Separate revision draft for an already-published entry (`entryId`, `baseVersion`, `proposedData`, `status`)
+- Status lifecycle: pending → approved / rejected / withdrawn
+- Published entry stays live until a reviewer approves the revision; only reviewers/admins can approve or reject
 
 ### Entry Table Architecture
 
@@ -213,7 +220,7 @@ The server APIs for review (`/api/reviews`) and histories (`/api/histories`) als
 
 ### AI Integration (`server/utils/ai.ts`)
 
-Uses OpenRouter with `deepseek/deepseek-chat-v3-0324` by default:
+Uses DeepSeek `deepseek-flash` by default (provider switchable via `AI_PROVIDER`), with thinking mode enabled at high effort for the agent and disabled for the JSON assistance calls below:
 - **Categorization** (temp 0.2): Returns themeId (60-498), confidence, explanation
 - **Definitions** (temp 0.4): Returns definition, usageNotes, formalityLevel, frequency
 - **Examples** (temp 0.6): Returns 3 examples with sentence, explanation, scenario

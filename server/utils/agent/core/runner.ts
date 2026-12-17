@@ -1,11 +1,12 @@
 import type OpenAI from 'openai'
 import { z } from 'zod'
-import { getLLMModel, getOpenAIClient } from '../../ai'
+import { createChatCompletionStream, getLLMModel, getOpenAIClient, isThinkingSupported } from '../../ai'
 import { isExecutableWithoutConfirmation } from '../policies/confirmation'
 import type { AgentActor, AgentChannel, AgentToolResult, ConfirmationRequest, ToolRisk } from './contracts'
 import type { AgentToolRegistry } from './registry'
 
 type AgentChatMessage = OpenAI.Chat.Completions.ChatCompletionMessageParam
+type AgentStreamDelta = OpenAI.Chat.Completions.ChatCompletionChunk.Choice['delta'] & { reasoning_content?: string }
 
 const MAX_TOOL_RESULT_CHARS = 6000
 
@@ -184,7 +185,7 @@ function historyToMessages(history?: AgentRunnerHistoryMessage[]): AgentChatMess
 async function completeFinalAnswer(input: RunAgentInput, messages: AgentChatMessage[], toolCalls: AgentRunnerToolCall[]) {
   if (input.signal?.aborted) return ''
   const client = getOpenAIClient()
-  const completion = await client.chat.completions.create({
+  const completion = await createChatCompletionStream(client, {
     model: getLLMModel(),
     messages: [
       ...messages,
@@ -199,7 +200,7 @@ async function completeFinalAnswer(input: RunAgentInput, messages: AgentChatMess
     tool_choice: 'none',
     temperature: 0.1,
     stream: true
-  }, { signal: input.signal })
+  }, input.signal)
 
   let content = ''
   let textStarted = false
@@ -243,16 +244,17 @@ export async function runAgent(input: RunAgentInput): Promise<AgentRunnerRespons
       return { content: '', toolCalls, confirmation: latestConfirmation }
     }
 
-    const completion = await client.chat.completions.create({
+    const completion = await createChatCompletionStream(client, {
       model: getLLMModel(),
       messages,
       tools,
       tool_choice: 'auto',
       temperature: 0.1,
       stream: true
-    }, { signal: input.signal })
+    }, input.signal)
 
     let streamedContent = ''
+    let streamedReasoning = ''
     let textStarted = false
     const streamedToolCalls = new Map<number, { id: string, name: string, arguments: string }>()
 
@@ -260,8 +262,11 @@ export async function runAgent(input: RunAgentInput): Promise<AgentRunnerRespons
       if (input.signal?.aborted) {
         return { content: streamedContent, toolCalls, confirmation: latestConfirmation }
       }
-      const delta = chunk.choices[0]?.delta
+      const delta = chunk.choices[0]?.delta as AgentStreamDelta | undefined
       if (!delta) continue
+      if (delta.reasoning_content) {
+        streamedReasoning += delta.reasoning_content
+      }
       if (delta.content) {
         streamedContent += delta.content
         if (!textStarted) {
@@ -296,7 +301,10 @@ export async function runAgent(input: RunAgentInput): Promise<AgentRunnerRespons
         id: call.id,
         type: 'function' as const,
         function: { name: call.name, arguments: call.arguments }
-      }))
+      })),
+      ...(streamedReasoning || (isThinkingSupported() && streamedToolCalls.size > 0)
+        ? { reasoning_content: streamedReasoning }
+        : {})
     }
     messages.push(choice)
 

@@ -59,8 +59,15 @@ export default defineNuxtConfig({
   runtimeConfig: {
     // Server-side only
     mongodbUri: process.env.NUXT_MONGODB_URI || process.env.MONGODB_URI || '',
+    // AI 供應商：deepseek（預設）| openrouter | openai | custom；未設定時由 resolveAiConfig 判斷（只有 OPENROUTER_API_KEY 則沿用 openrouter）
+    aiProvider: process.env.AI_PROVIDER || '',
+    aiBaseUrl: process.env.AI_BASE_URL || '',
+    aiApiKey: process.env.AI_API_KEY || '',
+    aiModel: process.env.AI_MODEL || '',
+    deepseekApiKey: process.env.DEEPSEEK_API_KEY || '',
     openrouterApiKey: process.env.NUXT_OPENROUTER_API_KEY || process.env.OPENROUTER_API_KEY || '',
-    openrouterModel: process.env.NUXT_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL || 'deepseek/deepseek-chat-v3-0324',
+    openrouterModel: process.env.NUXT_OPENROUTER_MODEL || process.env.OPENROUTER_MODEL || '',
+    openaiApiKey: process.env.OPENAI_API_KEY || '',
     session: {
       name: 'nuxt-session',
       password: process.env.NUXT_SESSION_PASSWORD || '',

@@ -21,6 +21,7 @@ export type EntryBaselineSnapshot = {
   reviewNotes?: any
   lexemeId?: string
   morphemeRefs?: any[]
+  version?: number
 }
 
 /** 僅用於已保存詞條的 baseline key（不含 _tempId） */
@@ -43,7 +44,8 @@ export function makeBaselineSnapshot(entry: Entry): EntryBaselineSnapshot {
     status: (entry as any).status,
     reviewNotes: (entry as any).reviewNotes,
     lexemeId: (entry as any).lexemeId,
-    morphemeRefs: (entry as any).morphemeRefs
+    morphemeRefs: (entry as any).morphemeRefs,
+    version: (entry as any).version
   })
 }
 
@@ -75,6 +77,7 @@ export function useEntryBaseline(entryBaselineById: Ref<Map<string, any>>) {
     ;(entry as any).reviewNotes = snap.reviewNotes
     ;(entry as any).lexemeId = snap.lexemeId
     ;(entry as any).morphemeRefs = snap.morphemeRefs ? deepCopy(snap.morphemeRefs) : undefined
+    if (snap.version !== undefined) (entry as any).version = snap.version
     entry._isDirty = false
     return true
   }
@@ -94,8 +97,10 @@ export function useEntryBaseline(entryBaselineById: Ref<Map<string, any>>) {
     ;(target as any).reviewNotes = (draft as any).reviewNotes
     if ((draft as any).lexemeId !== undefined) (target as any).lexemeId = (draft as any).lexemeId
     if ((draft as any).morphemeRefs !== undefined) (target as any).morphemeRefs = (draft as any).morphemeRefs ? deepCopy((draft as any).morphemeRefs) : undefined
+    if ((draft as any).version !== undefined) (target as any).version = (draft as any).version
     ;(target as any)._isNew = (draft as any)._isNew ?? false
     ;(target as any)._isDirty = (draft as any)._isDirty ?? false
+    ;(target as any)._revisionEditing = (draft as any)._revisionEditing ?? false
     if ((draft as any)._tempId) (target as any)._tempId = (draft as any)._tempId
   }
 

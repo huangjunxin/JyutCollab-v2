@@ -5,33 +5,73 @@ import { convertToHongKongTraditional } from './textConversion'
 import { THEME_AI_PROMPT_LIST } from '../../shared/themes'
 import type { Register } from '../../shared/types/entries'
 import type { MultiCategorizationResult, DefinitionResult, ExampleResult, RegisterSuggestionResult } from './types'
+import {
+  getThinkingParams,
+  resolveAiConfig,
+  type AiConfigSource,
+  type ResolvedAiConfig,
+  type ThinkingOptions,
+  type ThinkingParams
+} from './aiProvider'
 
-// Configure OpenRouter client
+const getAiConfig = (): ResolvedAiConfig => resolveAiConfig(useRuntimeConfig() as AiConfigSource)
+
 export const getOpenAIClient = () => {
-  const config = useRuntimeConfig()
-  const apiKey = config.openrouterApiKey
+  const runtimeConfig = useRuntimeConfig()
+  let config: ResolvedAiConfig
+  try {
+    config = resolveAiConfig(runtimeConfig as AiConfigSource)
+  } catch (error: any) {
+    console.error('[AI] AI configuration error:', error?.message)
+    throw createError({ statusCode: 503, message: error?.message || 'AI 服務未配置' })
+  }
 
-  if (!apiKey) {
-    console.error('[AI] OPENROUTER_API_KEY is not configured')
-    throw createError({
-      statusCode: 503,
-      message: 'AI 服務暫時不可用，請稍後再試'
-    })
+  if (!config.apiKey) {
+    console.error(`[AI] ${config.apiKeyEnv} is not configured`)
+    throw createError({ statusCode: 503, message: 'AI 服務暫時不可用，請稍後再試' })
   }
 
   return new OpenAI({
-    baseURL: 'https://openrouter.ai/api/v1',
-    apiKey: apiKey,
+    baseURL: config.baseURL,
+    apiKey: config.apiKey,
     timeout: 30_000,
     maxRetries: 1,
-    defaultHeaders: {
-      'HTTP-Referer': config.public.siteUrl,
-      'X-Title': config.public.siteName
-    }
+    ...(config.provider === 'openrouter'
+      ? {
+          defaultHeaders: {
+            'HTTP-Referer': runtimeConfig.public.siteUrl,
+            'X-Title': runtimeConfig.public.siteName
+          }
+        }
+      : {})
   })
 }
 
-export const getLLMModel = () => useRuntimeConfig().openrouterModel
+export const getLLMModel = () => getAiConfig().model
+
+export const isThinkingSupported = () => getAiConfig().thinkingSupported
+
+const withThinking = <T extends object>(params: T, options: ThinkingOptions = {}): T & Partial<ThinkingParams> => {
+  const { thinkingSupported } = getAiConfig()
+  return { ...params, ...getThinkingParams(thinkingSupported, options) }
+}
+
+export const createChatCompletion = (
+  client: OpenAI,
+  params: OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming,
+  thinking: ThinkingOptions = {}
+) => client.chat.completions.create(
+  withThinking(params, thinking) as OpenAI.Chat.Completions.ChatCompletionCreateParamsNonStreaming
+)
+
+export const createChatCompletionStream = (
+  client: OpenAI,
+  params: OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
+  signal?: AbortSignal
+) => client.chat.completions.create(
+  withThinking(params) as OpenAI.Chat.Completions.ChatCompletionCreateParamsStreaming,
+  { signal }
+)
 
 // Zod validation schemas
 const ThemeSchema = z.object({
@@ -111,7 +151,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
 
 ${THEME_AI_PROMPT_LIST}`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -125,7 +165,7 @@ ${THEME_AI_PROMPT_LIST}`
       ],
       response_format: { type: 'json_object' },
       temperature: 0.2
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -142,8 +182,8 @@ ${THEME_AI_PROMPT_LIST}`
       }))
     }
   } catch (error: any) {
-    console.error('Error categorizing expression:', error)
     if (error?.statusCode) throw error
+    console.error('Error categorizing expression:', error)
     throw createError({
       statusCode: 502,
       message: 'AI 主題分類服務暫時異常，請稍後再試'
@@ -200,7 +240,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
 
 請返回JSON格式。`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -214,7 +254,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
       ],
       response_format: { type: 'json_object' },
       temperature: 0.4
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -230,8 +270,8 @@ ${context ? `語境：${context}` : ''}${referenceText}
       frequency: parsed.frequency
     }
   } catch (error: any) {
-    console.error('Error generating definitions:', error)
     if (error?.statusCode) throw error
+    console.error('Error generating definitions:', error)
     throw createError({
       statusCode: 502,
       message: 'AI 釋義生成服務暫時異常，請稍後再試'
@@ -297,7 +337,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
 - explanation: 判斷理由
 - confidence: 置信度（0-1之間）`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -311,7 +351,7 @@ ${context ? `語境：${context}` : ''}${referenceText}
       ],
       response_format: { type: 'json_object' },
       temperature: 0.2
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -326,8 +366,8 @@ ${context ? `語境：${context}` : ''}${referenceText}
       confidence: parsed.confidence
     }
   } catch (error: any) {
-    console.error('Error generating register suggestion:', error)
     if (error?.statusCode) throw error
+    console.error('Error generating register suggestion:', error)
     throw createError({
       statusCode: 502,
       message: 'AI 語域判斷服務暫時異常，請稍後再試'
@@ -363,7 +403,7 @@ export async function generateExamples(
 
 請返回JSON格式。`
 
-    const completion = await openai.chat.completions.create({
+    const completion = await createChatCompletion(openai, {
       model: getLLMModel(),
       messages: [
         {
@@ -377,7 +417,7 @@ export async function generateExamples(
       ],
       response_format: { type: 'json_object' },
       temperature: 0.6
-    })
+    }, { enabled: false })
 
     const result = completion.choices[0]?.message?.content
     if (!result) {
@@ -392,8 +432,8 @@ export async function generateExamples(
       scenario: convertToHongKongTraditional(example.scenario)
     }))
   } catch (error: any) {
-    console.error('Error generating examples:', error)
     if (error?.statusCode) throw error
+    console.error('Error generating examples:', error)
     throw createError({
       statusCode: 502,
       message: 'AI 例句生成服務暫時異常，請稍後再試'

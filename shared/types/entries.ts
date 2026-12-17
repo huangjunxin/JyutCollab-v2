@@ -131,6 +131,7 @@ export interface EntryDTO {
 export type EditHistoryAction = 'create' | 'update' | 'delete' | 'status_change'
 
 export interface EditHistory {
+  entryStatus?: string
   id: string
   entryId: string
   userId: string

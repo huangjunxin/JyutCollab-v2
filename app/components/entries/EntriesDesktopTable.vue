@@ -179,7 +179,10 @@
           <tr
             v-else
             class="group hover:bg-[var(--jc-accent-soft)] dark:hover:bg-red-950/10 transition-colors"
-            :class="{ 'bg-amber-50 dark:bg-amber-900/10': row.entry._isDirty }"
+            :class="{
+              'bg-amber-50 dark:bg-amber-900/10': row.entry._isDirty,
+              'bg-blue-50 dark:bg-blue-900/10': row.entry._revisionEditing
+            }"
           >
             <td
               class="w-10 px-2 py-1 text-center border-r border-gray-200 dark:border-gray-700 text-xs text-gray-400"
@@ -215,6 +218,7 @@
               :show-ai-theme="col.key === 'theme' && !!row.entry.headword?.display && !row.entry.theme?.level3Id"
               :show-ai-register="col.key === 'register' && !!row.entry.headword?.display && !row.entry.meta?.register"
               :show-source-badge="col.key === 'headword' && isFaanJyutEntry(row.entry)"
+              :show-pending-revision="col.key === 'status' && !!row.entry.pendingRevision"
               :source-lexeme-id="row.entry.lexemeId"
               :ai-loading-definition="(aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'definition') || (!!aiLoadingInlineFor && aiLoadingInlineFor.field === 'definition' && getEntryIdString(row.entry) === aiLoadingInlineFor.entryId)"
               :ai-loading-theme="(aiLoadingFor?.entryKey === getEntryKey(row.entry) && aiLoadingFor?.action === 'theme') || (!!aiLoadingInlineFor && getEntryIdString(row.entry) === aiLoadingInlineFor.entryId)"
@@ -245,6 +249,9 @@
               :show-lexeme-actions="viewMode === 'lexeme' && canEditExternalEtymons"
               :is-morpheme-refs-expanded="expandedMorphemeRefsEntryId === getEntryIdString(row.entry)"
               :is-saving="isEntrySaving(row.entry)"
+              :can-delete="workbench.canDelete(row.entry)"
+              :can-submit-revision="workbench.canSubmitRevision(row.entry)"
+              :has-pending-revision="!!row.entry.pendingRevision"
               @save="workbench.save(row.entry)"
               @duplicate="workbench.duplicate(row.entry)"
               @delete="workbench.remove(row.entry)"
@@ -252,6 +259,8 @@
               @make-new-lexeme="$emit('make-new-lexeme', row.entry)"
               @join-lexeme="$emit('join-lexeme', row.entry)"
               @toggle-morpheme-refs="$emit('toggle-morpheme-refs', row.entry)"
+              @start-revision="workbench.startRevision(row.entry)"
+              @withdraw-revision="workbench.withdrawRevision(row.entry)"
             />
           </tr>
           <!-- 行內 AI 釋義建議（Tab 落在釋義格且有待處理建議時顯示） -->

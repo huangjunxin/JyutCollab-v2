@@ -1,3 +1,4 @@
+import { EntryRevision } from '../../utils/EntryRevision'
 import { z } from 'zod'
 import type { Types } from 'mongoose'
 import { loadEntryCreators } from '../../utils/entry-creators'
@@ -166,6 +167,32 @@ export default defineEventHandler(async (event) => {
     const skip = (page - 1) * effectiveLimit
 
     const creators = new Map<string, string>()
+    const attachPendingRevisions = async (entries: any[]) => {
+      if (!viewer || entries.length === 0) return entries
+      const ids = [...new Set(entries.map(e => e.id).filter(Boolean))]
+      if (ids.length === 0) return entries
+      const pendingRevisions = await EntryRevision.find({
+        entryId: { $in: ids },
+        status: 'pending'
+      })
+        .select('entryId submittedBy submittedAt changedFields updatedAt')
+        .lean()
+      const revisionMap = new Map(pendingRevisions.map((r: any) => [r.entryId, r]))
+      for (const entry of entries) {
+        const revision: any = revisionMap.get(entry.id)
+        const canSeeRevision = viewer.id === entry.createdBy || isGlobalReviewerOrAdmin
+          || (Array.isArray(reviewScope) && reviewScope.includes(entry.dialect?.name))
+        entry.pendingRevision = revision && canSeeRevision ? {
+          id: revision._id.toString(),
+          submittedBy: revision.submittedBy,
+          submittedAt: revision.submittedAt?.toISOString?.() ?? revision.submittedAt,
+          changedFields: revision.changedFields,
+          updatedAt: revision.updatedAt?.toISOString?.() ?? revision.updatedAt
+        } : null
+      }
+      return entries
+    }
+
     const transformEntry = (entry: any) => {
       const canSeeInternal = isGlobalReviewerOrAdmin
         || (viewer != null && entry.createdBy === viewer.id)
@@ -265,6 +292,7 @@ export default defineEventHandler(async (event) => {
           entries
         }
       })
+      await attachPendingRevisions(groups.flatMap(group => group.entries))
       const total = counts[0]?.count ?? 0
 
       return {
@@ -282,7 +310,7 @@ export default defineEventHandler(async (event) => {
       Entry.countDocuments(finalFilter).maxTimeMS(5000)
     ])
     for (const [id, display] of await loadEntryCreators(entries.map(entry => entry.createdBy))) creators.set(id, display)
-    const data = entries.map(transformEntry)
+    const data = await attachPendingRevisions(entries.map(transformEntry))
 
     return {
       data,

@@ -1,3 +1,4 @@
+import { EntryRevision } from './EntryRevision'
 import type { ClientSession, HydratedDocument } from 'mongoose'
 import { AISuggestion } from './AISuggestion'
 import { Entry, type IEntry } from './Entry'
@@ -10,6 +11,7 @@ export async function removeEntry(entry: HydratedDocument<IEntry>, session: Clie
   const identifiers = [entry.id, entry._id.toString()]
   await queueUnusedSenseImages(collectSenseImages(entry.senses), session)
   await entry.deleteOne({ session })
+  await EntryRevision.updateMany({ entryId: entry.id, status: 'pending' }, { $set: { status: 'withdrawn' } }, { session })
   await Entry.updateMany(
     { 'morphemeRefs.targetEntryId': { $in: identifiers } },
     { $unset: { 'morphemeRefs.$[ref].targetEntryId': '' }, $inc: { __v: 1 } },

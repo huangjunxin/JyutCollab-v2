@@ -102,6 +102,7 @@
 
     <!-- 內容：釋義、例句、使用説明、備註、提交信息 -->
     <div class="card-body px-4 sm:px-6 py-4">
+      <slot name="diff" />
       <div
         v-for="(sense, senseIdx) in displayEntry.senses"
         :key="senseIdx"

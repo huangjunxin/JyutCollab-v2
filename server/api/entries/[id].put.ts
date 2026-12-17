@@ -1,5 +1,4 @@
 import { z } from 'zod'
-import { DIALECT_IDS } from '../../../shared/dialects'
 import { canContributeToDialect, canReviewDialect } from '../../utils/auth'
 import { formatZodErrorToMessage, isValidObjectId } from '../../utils/validation'
 import { connectDB } from '../../utils/db'
@@ -7,8 +6,10 @@ import { AISuggestion } from '../../utils/AISuggestion'
 import { Lexeme } from '../../utils/Lexeme'
 import { collectSenseImages, protectSenseImages, queueUnusedSenseImages } from '../../utils/sense-images'
 import { createNotificationSafely, getEntryNotificationRecipients } from '../../utils/Notification'
-import { assertNotFaanJyutEntry, assertNotFaanJyutLexeme, isFaanJyutEntry } from '../../utils/faanjyut/intercept'
+import { assertNotFaanJyutEntry, assertNotFaanJyutLexeme } from '../../utils/faanjyut/intercept'
 import { ENTRY_VERSION_CONFLICT_MESSAGE, entryVersion, isEntryVersionConflict } from '../../utils/entry-version'
+import { EntryContentPatchSchema, applyEntryContentPatch } from '../../utils/entryContentPatch'
+import { syncMorphemeHeadwordReferences } from '../../utils/entryMorphemeSync'
 
 function formatMongoDuplicateMessage(error: any) {
   const key = error.keyValue || {}
@@ -82,82 +83,11 @@ async function resolvePendingAISuggestions(entryDoc: any, entryId: string, userI
   }
 }
 
-const ExampleUpdateSchema = z.object({
-  text: z.string().max(500),
-  jyutping: z.string().max(500).optional(),
-  translation: z.string().max(500).optional(),
-  explanation: z.string().max(1000).optional(),
-  scenario: z.string().max(200).optional(),
-  source: z.enum(['user_generated', 'ai_generated', 'literature', 'media']).optional(),
-  isFeatured: z.boolean().optional()
-})
-
-const UpdateEntrySchema = z.object({
+const UpdateEntrySchema = EntryContentPatchSchema.extend({
   baseVersion: z.number().int().min(0),
-  headword: z.object({
-    display: z.string().max(200).optional(),
-    normalized: z.string().max(200).optional(),
-    variants: z.array(z.string().max(200)).max(30).optional()
-  }).optional(),
-  dialect: z.object({
-    name: z.enum(DIALECT_IDS as unknown as [string, ...string[]]),
-    regionCode: z.string().max(50).optional()
-  }).optional(),
-  phonetic: z.object({
-    original: z.union([z.string().max(200), z.array(z.string().max(200)).max(20)]).optional(),
-    jyutping: z.array(z.string().max(200)).max(20).optional(),
-    toneSandhi: z.array(z.string().max(200)).max(20).optional()
-  }).optional(),
-  entryType: z.enum(['character', 'word', 'phrase']).optional(),
-  senses: z.array(z.object({
-    definition: z.string().min(1, '釋義不能為空').max(2000),
-    label: z.string().max(100).optional(),
-    examples: z.array(ExampleUpdateSchema).max(20).optional(),
-    images: z.array(z.string().max(300)).max(3).optional(),
-    subSenses: z.array(z.object({
-      label: z.string().max(100),
-      definition: z.string().max(2000),
-      examples: z.array(ExampleUpdateSchema).max(20).optional()
-    })).max(20).optional()
-  })).max(30).optional(),
-  theme: z.object({
-    level1: z.string().max(100).optional(),
-    level2: z.string().max(100).optional(),
-    level3: z.string().max(100).optional(),
-    level1Id: z.number().optional(),
-    level2Id: z.number().optional(),
-    level3Id: z.number().optional()
-  }).optional(),
-  meta: z.object({
-    register: z.enum(['', '口語', '書面', '粗俗', '文雅', '中性']).optional(),
-    usage: z.string().max(2000).optional(),
-    notes: z.string().max(2000).optional(),
-    etymology: z.string().max(2000).optional(),
-    pos: z.string().max(100).optional()
-  }).optional(),
   status: z.enum(['draft', 'pending_review', 'approved', 'rejected']).optional(),
-  reviewNotes: z.string().trim().max(500, '拒絕原因最多500個字符').optional(),
-  lexemeId: z.string().max(64).optional(),
-  morphemeRefs: z.array(z.object({
-    targetEntryId: z.string().max(64).optional(),
-    position: z.number().int().min(0).max(200).optional(),
-    char: z.string().max(20).optional(),
-    jyutping: z.string().max(100).optional(),
-    note: z.string().max(500).optional()
-  })).max(30).optional()
+  reviewNotes: z.string().trim().max(500, '拒絕原因最多500個字符').optional()
 })
-
-function mapExample(ex: z.infer<typeof ExampleUpdateSchema>) {
-  return {
-    text: convertToHongKongTraditional(ex.text),
-    jyutping: ex.jyutping,
-    translation: ex.translation !== undefined ? convertToHongKongTraditional(ex.translation) : '',
-    explanation: ex.explanation !== undefined ? convertToHongKongTraditional(ex.explanation) : undefined,
-    scenario: ex.scenario !== undefined ? convertToHongKongTraditional(ex.scenario) : undefined,
-    source: ex.source || ('user_generated' as const),
-    ...(ex.isFeatured !== undefined ? { isFeatured: ex.isFeatured } : {})
-  }
-}
 
 export default defineEventHandler(async (event) => {
   try {
@@ -230,7 +160,7 @@ export default defineEventHandler(async (event) => {
     if (existingEntry.status === 'approved' && !canReviewThisEntry) {
       throw createError({
         statusCode: 403,
-        message: '已通過審核的詞條不可直接修改，請提交修訂建議'
+        message: '已通過審核的詞條不可直接修改，請使用「提交修訂」功能'
       })
     }
 
@@ -243,90 +173,7 @@ export default defineEventHandler(async (event) => {
 
     const beforeSnapshot = existingEntry.toObject()
     const beforeImages = new Set(collectSenseImages(beforeSnapshot.senses))
-    const changedFields: string[] = []
-
-    if (data.headword) {
-      const displayRaw = data.headword.display ?? existingEntry.headword?.display ?? ''
-      const displayText = convertToHongKongTraditional(displayRaw)
-
-      let variants: string[] = existingEntry.headword?.variants ?? []
-      if (Array.isArray(data.headword.variants)) {
-        variants = data.headword.variants.map(v => convertToHongKongTraditional(v))
-      }
-
-      existingEntry.headword = {
-        display: displayText,
-        normalized: convertToHongKongTraditional(data.headword.normalized || displayText),
-        isPlaceholder: displayText.includes('□'),
-        variants
-      }
-      changedFields.push('headword')
-    }
-
-    if (data.dialect) {
-      existingEntry.dialect = data.dialect
-      changedFields.push('dialect')
-    }
-
-    if (data.phonetic) {
-      existingEntry.phonetic = data.phonetic
-      changedFields.push('phonetic')
-    }
-
-    if (data.entryType) {
-      existingEntry.entryType = data.entryType
-      changedFields.push('entryType')
-    }
-
-    if (data.senses) {
-      const validSenses = data.senses.filter(s => typeof s.definition === 'string' && s.definition.trim().length > 0)
-      if (validSenses.length > 0) {
-        existingEntry.senses = validSenses.map(sense => ({
-          definition: convertToHongKongTraditional(sense.definition.trim()),
-          label: sense.label,
-          examples: sense.examples?.map(mapExample),
-          images: Array.isArray(sense.images) ? sense.images.slice(0, 3) : undefined,
-          subSenses: sense.subSenses?.map(sub => ({
-            label: sub.label || '',
-            definition: convertToHongKongTraditional((sub.definition || '').trim()),
-            examples: sub.examples?.map(mapExample)
-          }))
-        }))
-        changedFields.push('senses')
-      }
-    }
-
-    if (data.theme) {
-      const existingTheme = (existingEntry.theme as any)?.toObject?.() ?? { ...(existingEntry.theme || {}) }
-      existingEntry.theme = {
-        ...existingTheme,
-        ...data.theme
-      }
-      changedFields.push('theme')
-    }
-
-    if (data.meta) {
-      const existingMeta = (existingEntry.meta as any)?.toObject?.() ?? { ...(existingEntry.meta || {}) }
-      const nextMeta: Record<string, any> = { ...existingMeta }
-      if ('register' in data.meta) {
-        nextMeta.register = data.meta.register || undefined
-      }
-      if (data.meta.usage !== undefined) {
-        nextMeta.usage = data.meta.usage ? convertToHongKongTraditional(data.meta.usage) : ''
-      }
-      if (data.meta.notes !== undefined) {
-        nextMeta.notes = data.meta.notes ? convertToHongKongTraditional(data.meta.notes) : ''
-      }
-      if (data.meta.etymology !== undefined) {
-        nextMeta.etymology = data.meta.etymology
-      }
-      if (data.meta.pos !== undefined) {
-        nextMeta.pos = data.meta.pos
-      }
-      existingEntry.meta = nextMeta
-      changedFields.push('meta')
-    }
-
+    const changedFields = applyEntryContentPatch(existingEntry, data)
     // 禁止普通貢獻者修改既有詞條的 lexemeId，並對變更執行泛粵隔離攔截
     if (data.lexemeId !== undefined && data.lexemeId !== '' && !String(data.lexemeId).startsWith('__unassigned__:')) {
       if (data.lexemeId !== existingEntry.lexemeId) {
@@ -342,10 +189,6 @@ export default defineEventHandler(async (event) => {
       }
     }
 
-    if (data.morphemeRefs !== undefined) {
-      existingEntry.morphemeRefs = Array.isArray(data.morphemeRefs) ? data.morphemeRefs : []
-      changedFields.push('morphemeRefs')
-    }
 
     if (data.status) {
       const statusActuallyChanged = data.status !== existingEntry.status
@@ -464,72 +307,8 @@ export default defineEventHandler(async (event) => {
     // 詞素詞頭同步：僅在已審核詞條由審核員/管理員修改時觸發，且跳過泛粵詞條並以 existingEntry.id 查詢
     if (changedFields.includes('headword') && existingEntry.status === 'approved' && isGlobalReviewerOrAdmin) {
       const oldDisplay = beforeSnapshot.headword?.display ?? ''
-      const newDisplay = convertToHongKongTraditional((existingEntry.headword?.display ?? '').trim())
-      const targetKey = existingEntry.id
-      if (oldDisplay !== newDisplay && newDisplay !== '' && targetKey) {
-        const affected = await Entry.find({
-          'morphemeRefs.targetEntryId': targetKey,
-          sourceBook: { $ne: 'faanjyut' }
-        } as any).sort({ id: 1 }).exec()
-
-        const newChars = Array.from(newDisplay)
-        for (const E of affected) {
-          if (isFaanJyutEntry(E)) continue
-          const refs = E.morphemeRefs || []
-          const matchingRefs = refs
-            .map((r: { targetEntryId?: string; position?: number; char?: string }, i: number) => ({ ref: r, i }))
-            .filter(({ ref }: { ref: { targetEntryId?: string } }) => ref.targetEntryId === targetKey)
-          if (matchingRefs.length === 0) continue
-
-          const beforeCascade = E.toObject()
-          const rawDisplay = (E.headword?.display ?? '') || ''
-          const normalizedWasDisplay = (E.headword?.normalized ?? '') === rawDisplay
-          const displayChars = Array.from(rawDisplay)
-
-          const sorted = [...matchingRefs].sort(
-            (a, b) => (a.ref.position ?? 0) - (b.ref.position ?? 0)
-          )
-          for (const { ref } of sorted) {
-            const position = ref.position
-            const oldLen = (ref.char ? Array.from(String(ref.char)).length : 0) || 1
-            ref.char = newDisplay
-            if (position != null && position >= 0) {
-              const end = position + oldLen
-              if (end > displayChars.length) continue
-              const replacementChars = newChars.length === oldLen
-                ? newChars
-                : newChars.slice(0, oldLen)
-              displayChars.splice(position, oldLen, ...replacementChars)
-            }
-          }
-
-          const display = displayChars.join('')
-          if (!E.headword) {
-            E.headword = { display: '', normalized: '', isPlaceholder: false, variants: [] }
-          }
-          E.headword.display = display
-          if (normalizedWasDisplay) {
-            E.headword.normalized = display
-          }
-          E.headword.isPlaceholder = display.includes('□')
-          E.morphemeRefs = refs
-          E.updatedBy = userId
-          try {
-            await E.save()
-            await EditHistory.create({
-              entryId: E._id.toString(),
-              userId,
-              beforeSnapshot: beforeCascade,
-              afterSnapshot: E.toObject(),
-              changedFields: ['headword', 'morphemeRefs'],
-              action: 'update',
-              comment: `詞素詞頭同步：${oldDisplay} → ${newDisplay}（源自詞條 ${targetKey}）`
-            })
-          } catch (err: any) {
-            console.error('Morpheme headword sync: failed to update entry', E.id, err?.message)
-          }
-        }
-      }
+      const newDisplay = (existingEntry.headword?.display ?? '').trim()
+      await syncMorphemeHeadwordReferences(existingEntry.id, oldDisplay, newDisplay, userId)
     }
 
     await resolvePendingAISuggestions(existingEntry, existingEntry.id, userId)

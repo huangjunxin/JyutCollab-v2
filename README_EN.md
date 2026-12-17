@@ -49,7 +49,7 @@ Collecting and organizing Cantonese dialect vocabulary has long faced challenges
 
 ```bash
 git clone https://github.com/huangjunxin/JyutCollab-v2.git && cd JyutCollab-v2
-cp .env.example .env   # Edit .env — at minimum set MONGODB_URI, NUXT_SESSION_PASSWORD, and OPENROUTER_API_KEY
+cp .env.example .env   # Edit .env — at minimum set MONGODB_URI, NUXT_SESSION_PASSWORD, and DEEPSEEK_API_KEY
 npm install && npm run dev
 ```
 
@@ -74,9 +74,9 @@ NUXT_SESSION_PASSWORD=your-session-password-at-least-32-chars-long
 
 # JWT secret (required in production, at least 32 characters)
 
-# OpenRouter API key and model
-OPENROUTER_API_KEY=sk-or-your-api-key
-OPENROUTER_MODEL=deepseek/deepseek-chat-v3-0324
+# AI provider and key (DeepSeek by default)
+AI_PROVIDER=deepseek
+DEEPSEEK_API_KEY=sk-your-deepseek-api-key
 
 # Cloudinary settings
 NUXT_CLOUDINARY_CLOUD_NAME=your_cloud_name
@@ -178,7 +178,7 @@ Once the dev server is running, access the main workspaces at:
 | UI | @nuxt/ui, Tailwind CSS, Iconify icons |
 | Database | MongoDB, Mongoose ODM |
 | Auth | nuxt-auth-utils, HttpOnly cookies, Google OAuth, Cloudflare Turnstile |
-| AI | OpenRouter API (deepseek/deepseek-chat-v3-0324, configurable via `OPENROUTER_MODEL`) |
+| AI | DeepSeek API (deepseek-flash, switchable to OpenRouter and other compatible providers via `AI_PROVIDER` / `AI_MODEL`) |
 | State management | Pinia |
 | Validation | Zod |
 | Image storage | Cloudinary |
@@ -190,7 +190,7 @@ Once the dev server is running, access the main workspaces at:
 
 - Node.js 20.19+ (or 22.12+)
 - MongoDB 5.2+ replica set or MongoDB Atlas
-- OpenRouter API key (for AI features)
+- DeepSeek API key (for AI features)
 - Cloudinary account (for image uploads)
 
 Optional: Google OAuth credentials, Cloudflare Turnstile keys.
@@ -214,7 +214,7 @@ flowchart LR
   Browser --> NuxtApp[Nuxt 4 / Vue 3 Frontend]
   NuxtApp --> Nitro[Nuxt Nitro API]
   Nitro --> Mongo[(MongoDB / Mongoose)]
-  Nitro --> OpenRouter[OpenRouter AI]
+  Nitro --> DeepSeek[DeepSeek AI]
   Nitro --> Cloudinary[Cloudinary Images]
   Nitro --> Google[Google OAuth]
   Nitro --> Turnstile[Cloudflare Turnstile]
