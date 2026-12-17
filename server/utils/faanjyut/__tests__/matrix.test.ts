@@ -206,6 +206,26 @@ describe('faanjyut/matrix computeCellState 四態推導', () => {
 })
 
 describe('faanjyut/matrix pivotMatrix', () => {
+  it('共用詞條原文，批註保留格版本，清空及還原空格優先', () => {
+    const [row] = pivotMatrix({
+      columns: ['A', 'CZ', 'DI', 'DD', 'Q'].map(id => ({
+        id, sourceColumnLetter: id, sourceRole: id === 'Q' ? 'domestic' : 'meta', dialectId: 'guangzhou',
+      })),
+      lexemes: [{ id: 'r', meta: { compositePronunciation: { raw: 'n.haan1', display: 'haan1' },
+        definitionRaw: '節省', theme: { level1: '動作' }, pos: 'v.' } }],
+      entries: [entry('r', 'guangzhou')],
+      cells: [
+        cell('r', 'CZ', { version: 3, status: { flags: { hasOldNote: true } } }),
+        cell('r', 'DD', { status: { flags: { explicitlyCleared: true } } }),
+        cell('r', 'Q', { status: { flags: { restoredNull: true } } }),
+      ],
+    })
+    expect(row!.cells).toMatchObject({
+      A: { raw: 'n.haan1' }, CZ: { raw: '節省', version: 3 }, DI: { raw: '動作' },
+      DD: { state: 'cleared' }, Q: { state: 'null' },
+    })
+  })
+
   const columns = [{ id: 'c1' }, { id: 'c2' }]
 
   it('組裝行摘要 + cells: Record<columnId, CellView>，缺格為 null', () => {
@@ -350,14 +370,14 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
     })
     expect(rows[0]!.cells.c1).toMatchObject({ state: 'normal', raw: 'jyut6' })
 
-    // 無 entry 值時保持原 view（normal 無 raw，不無中生有）
+    // 僅有備註的空格仍可補錄
     const rowsNoEntry = pivotMatrix({
       lexemes: [lexeme('l1')],
       cells: [cell('l1', 'c1', { status: { flags: { hasOldNote: true } } })],
       columns: [domesticCol],
       entries: []
     })
-    expect(rowsNoEntry[0]!.cells.c1).toMatchObject({ state: 'normal' })
+    expect(rowsNoEntry[0]!.cells.c1).toMatchObject({ state: 'null' })
     expect(rowsNoEntry[0]!.cells.c1?.raw).toBeUndefined()
 
     // external 列不回退（域外值一律在 cell_state）
@@ -367,7 +387,7 @@ describe('faanjyut/matrix pivotMatrix entries 回退（domestic 格無 cell_stat
       columns: [externalCol],
       entries: [entry('l1', 'guangzhou', { phonetic: { original: 'jyut6' } })]
     })
-    expect(rowsExternal[0]!.cells.ext1).toMatchObject({ state: 'normal' })
+    expect(rowsExternal[0]!.cells.ext1).toMatchObject({ state: 'null' })
     expect(rowsExternal[0]!.cells.ext1?.raw).toBeUndefined()
   })
 

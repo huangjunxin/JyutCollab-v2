@@ -15,15 +15,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import mongoose from 'mongoose'
-import { FAANJYUT_INDEXED_COLLECTIONS } from '../server/utils/faanjyut/import-models'
-import {
-  computeIndexPlan,
-  expectedIndexPlan,
-  type IndexPlan,
-  type IndexPlanItem,
-  type ExistingIndex
-} from '../server/utils/faanjyut/index-plan'
-import { adaptMongooseDb } from '../server/utils/faanjyut/mongo-db'
+import { applyIndexPlan, keyText, readIndexPlan } from './faanjyut-indexes'
 
 const scriptDir = dirname(fileURLToPath(import.meta.url))
 const root = resolve(scriptDir, '..')
@@ -35,8 +27,8 @@ function loadDotEnv() {
     const trimmed = line.trim()
     if (!trimmed || trimmed.startsWith('#')) continue
     const match = trimmed.match(/^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
-    if (!match || process.env[match[1]] !== undefined) continue  // 显式空值（如测试传 ''）不被 .env 覆盖
-    process.env[match[1]] = match[2].replace(/^['"]|['"]$/g, '')
+    if (!match || process.env[match[1]!] !== undefined) continue  // 显式空值（如测试传 ''）不被 .env 覆盖
+    process.env[match[1]!] = match[2]!.replace(/^['"]|['"]$/g, '')
   }
 }
 
@@ -61,7 +53,7 @@ function parseArgs(argv: string[]): CliArgs {
     help: false
   }
   for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i]
+    const arg = argv[i]!
     const next = () => {
       i += 1
       return argv[i]
@@ -103,17 +95,6 @@ function usage(): string {
     '  npm run migrate:faanjyut-indexes -- --apply --confirm-write <db> --environment production --confirm-production  # P6 生產切換（drop 前需備份完成）',
     ''
   ].join('\n')
-}
-
-function keyText(item: IndexPlanItem): string {
-  const key = Object.entries(item.key).map(([p, d]) => `${p}:${d}`).join(', ')
-  const opts = [
-    item.options.unique ? 'unique' : '',
-    item.options.sparse ? 'sparse' : '',
-    item.options.partialFilterExpression ? `partial(${JSON.stringify(item.options.partialFilterExpression)})` : '',
-    item.options.expireAfterSeconds !== undefined ? `ttl(${item.options.expireAfterSeconds}s)` : ''
-  ].filter(Boolean).join(' ')
-  return `${item.collection} {${key}} ${opts}${item.name ? ` (name=${item.name})` : ''}${item.reason === 'plan_b_residue' ? ' [方案B殘留]' : ''}`
 }
 
 function main(): void {
@@ -170,37 +151,12 @@ async function runIndexPlan(reportDir: string, mongoUri: string, confirmWrite: s
       console.error(`錯誤：--confirm-write '${confirmWrite}' 與實際連接的 db '${dbName}' 不一致，拒絕 apply（防誤寫）`)
       return 1
     }
-    const db = adaptMongooseDb(mongoose.connection)
-    const collectionNames = await db.listCollectionNames()
-
-    const existingByCollection: Record<string, ExistingIndex[]> = {}
-    for (const { collection } of FAANJYUT_INDEXED_COLLECTIONS) {
-      if (!collectionNames.includes(collection)) {
-        console.log(`[info] collection 不存在（索引將隨 P2 導入創建）：${collection}`)
-        continue
-      }
-      const idxs = await db.indexes(collection)
-      existingByCollection[collection] = idxs.map((i) => ({
-        collection,
-        name: i.name,
-        key: i.key,
-        options: {
-          unique: i.unique,
-          sparse: i.sparse,
-          partialFilterExpression: i.partialFilterExpression,
-          expireAfterSeconds: i.expireAfterSeconds
-        }
-      }))
-    }
-
-    const expectedByCollection = expectedIndexPlan(FAANJYUT_INDEXED_COLLECTIONS)
-    const plan = computeIndexPlan(existingByCollection, expectedByCollection)
-
+    const plan = await readIndexPlan()
     const output = {
       schemaVersion: 1,
       generatedAt: new Date().toISOString(),
       dbName: mongoose.connection.name,
-      collections: [...new Set([...Object.keys(existingByCollection), ...Object.keys(expectedByCollection)])].sort(),
+      collections: [...new Set([...plan.existing, ...plan.expected].map(i => i.collection))].sort(),
       summary: plan.summary,
       existing: plan.existing.map((i) => ({ collection: i.collection, name: i.name, key: i.key, options: i.options })),
       expected: plan.expected.map((i) => ({ collection: i.collection, key: i.key, options: i.options })),
@@ -243,34 +199,6 @@ async function runIndexPlan(reportDir: string, mongoUri: string, confirmWrite: s
   } finally {
     await mongoose.disconnect()
   }
-}
-
-async function applyIndexPlan(plan: IndexPlan): Promise<{ created: IndexPlanItem[]; dropped: IndexPlanItem[] }> {
-  const db = mongoose.connection.db
-  if (!db) throw new Error('MongoDB 未連接')
-  const created: IndexPlanItem[] = []
-  const dropped: IndexPlanItem[] = []
-
-  for (const item of plan.create) {
-    const options: Record<string, unknown> = {}
-    if (item.options.unique) options.unique = true
-    if (item.options.sparse) options.sparse = true
-    if (item.options.partialFilterExpression) options.partialFilterExpression = item.options.partialFilterExpression
-    if (item.options.expireAfterSeconds !== undefined) options.expireAfterSeconds = item.options.expireAfterSeconds
-    await db.collection(item.collection).createIndex(item.key as Record<string, number>, options)
-    created.push(item)
-    console.log(`  [created] ${keyText(item)}`)
-  }
-  for (const item of plan.drop) {
-    if (!item.name) {
-      console.log(`  [skip-drop] 無索引名，跳過：${keyText(item)}`)
-      continue
-    }
-    await db.collection(item.collection).dropIndex(item.name)
-    dropped.push(item)
-    console.log(`  [dropped] ${keyText(item)}`)
-  }
-  return { created, dropped }
 }
 
 main()

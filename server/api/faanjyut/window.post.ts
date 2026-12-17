@@ -37,15 +37,13 @@ export default defineEventHandler(async (event) => {
       'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
       'status.publicationStatus': trash ? 'archived' : { $ne: 'archived' },
     })
-      .select(
-        'id meta.sourceKey meta.sourceRow meta.definitionRaw meta.representativeChar meta.compositePronunciation meta.theme meta.mergedInto meta.splitRevertedInto',
-      )
+      .select('id meta')
       .lean(),
     FaanJyutColumn.find({
       id: { $in: columnIds },
       sourceBook: FAANJYUT_SOURCE_BOOK,
     })
-      .select('id sourceRole dialectId')
+      .select('id sourceRole dialectId sourceColumnLetter')
       .lean(),
     FaanJyutCellState.find({
       lexemeId: { $in: ids },

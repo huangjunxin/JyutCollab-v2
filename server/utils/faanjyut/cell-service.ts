@@ -9,7 +9,7 @@ import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration
 import { Entry } from '../Entry'
 import { Lexeme } from '../Lexeme'
 import { FaanJyutCellState } from '../FaanJyutCellState'
-import { computeCellState, entryCellView, type MatrixCellDoc, type MatrixCellStateName } from './matrix'
+import { resolveMatrixCell, type MatrixValueColumn, type MatrixCellDoc, type MatrixCellStateName } from './matrix'
 import { normalizeDefinition } from '../../../shared/faanjyut-senses'
 import { buildCompositePronunciation } from './composite'
 import {
@@ -31,45 +31,27 @@ export interface ResolvedCellCurrent {
   cellState: MatrixCellDoc | null
 }
 
-/**
- * 統一的格現值解析：
- * 當列為 domestic 且無 FaanJyutCellState 或其為 normal 但無 raw 時，在同一 session 內回退查詢 Entry.phonetic.original。
- */
 export async function resolveCellCurrentValue(args: {
-  lexemeId: string
-  column: { id: string; sourceRole?: string; dialectId?: string }
+  lexeme: CellsLexemeDoc
+  column: MatrixValueColumn
   cellState?: MatrixCellDoc | null
   session?: mongoose.ClientSession
 }): Promise<ResolvedCellCurrent> {
-  const { lexemeId, column, session } = args
+  const { lexeme: { id: lexemeId, meta }, column, session } = args
   const cellState = args.cellState !== undefined
     ? args.cellState
     : (await FaanJyutCellState.findOne({ lexemeId, columnId: column.id })
         .session(session ?? null)
         .lean()) as MatrixCellDoc | null
 
-  const view = computeCellState(cellState)
   const version = cellState?.version ?? 0
-
-  if (
-    column.sourceRole === 'domestic' &&
-    column.dialectId &&
-    (view.state === 'null' || (view.state === 'normal' && !view.raw))
-  ) {
+  let view = resolveMatrixCell(column, cellState, meta)
+  if (column.sourceRole === 'domestic' && column.dialectId && view.state === 'null' && !cellState?.status?.flags?.restoredNull) {
     const entry = await Entry.findOne({
-      lexemeId,
-      'dialect.name': column.dialectId,
-      sourceBook: FAANJYUT_SOURCE_BOOK
-    })
-      .select('phonetic.original meta.sourceCell meta.editedAfterImport')
-      .session(session ?? null)
-      .lean()
-    const entryView = entryCellView(entry as any)
-    if (entryView.raw) {
-      return { state: 'normal', value: entryView.raw, version, cellState }
-    }
+      lexemeId, 'dialect.name': column.dialectId, sourceBook: FAANJYUT_SOURCE_BOOK,
+    }).select('phonetic.original').session(session ?? null).lean()
+    view = resolveMatrixCell(column, cellState, meta, entry)
   }
-
   const value =
     view.state === 'absent'
       ? '_'
@@ -134,7 +116,7 @@ export async function writeWorkspaceCell(
       : args.rawValue.trim()
 
   const current = await resolveCellCurrentValue({
-    lexemeId: lexeme.id,
+    lexeme,
     column,
     session
   })

@@ -118,7 +118,7 @@ export default defineEventHandler(async (event) => {
       if (!row) throw createError({ statusCode: 409, message: '詞條已移除' })
 
       const current = await resolveCellCurrentValue({
-        lexemeId: body.lexemeId,
+        lexeme: row,
         column,
         session,
       })

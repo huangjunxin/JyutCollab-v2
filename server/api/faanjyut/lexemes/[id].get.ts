@@ -36,7 +36,7 @@ export default defineEventHandler(async (event) => {
 
     const [allActiveColumns, cells, entries, etymons, links] = await Promise.all([
       FaanJyutColumn.find({ sourceBook: 'faanjyut', status: 'active' })
-        .select('id label shortLabel sourceRole dialectId languageCode regionCode order style status')
+        .select('id label shortLabel sourceRole sourceColumnLetter dialectId languageCode regionCode order style status')
         .lean(),
       FaanJyutCellState.find({ lexemeId: id })
         .select('id columnId raw status projection source')

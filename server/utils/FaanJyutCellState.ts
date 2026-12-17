@@ -122,10 +122,6 @@ const FaanJyutCellStateSchema = new mongoose.Schema<IFaanJyutCellState>({
 FaanJyutCellStateSchema.index({ id: 1 }, { unique: true })
 FaanJyutCellStateSchema.index({ lexemeId: 1, columnId: 1 }, { unique: true })
 FaanJyutCellStateSchema.index({ columnId: 1, 'status.workflow': 1 })
-FaanJyutCellStateSchema.index({ lexemeId: 1 })
-FaanJyutCellStateSchema.index({ 'source.sourceRow': 1, 'source.sourceColumn': 1 })
-FaanJyutCellStateSchema.index({ 'projection.entryId': 1 })
-FaanJyutCellStateSchema.index({ editedAfterImport: 1 })
 FaanJyutCellStateSchema.index({ 'source.importBatchId': 1 })
 
 export const FaanJyutCellState: mongoose.Model<IFaanJyutCellState> = mongoose.models.FaanJyutCellState as mongoose.Model<IFaanJyutCellState> || mongoose.model<IFaanJyutCellState>('FaanJyutCellState', FaanJyutCellStateSchema)

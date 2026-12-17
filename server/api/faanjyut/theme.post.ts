@@ -206,7 +206,7 @@ export default defineEventHandler(async (event) => {
 
         if (body.action === 'renew') continue
         const current = await resolveCellCurrentValue({
-          lexemeId: body.lexemeId,
+          lexeme: row,
           column,
           session,
         })

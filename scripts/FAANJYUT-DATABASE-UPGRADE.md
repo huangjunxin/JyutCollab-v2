@@ -1,58 +1,59 @@
-# 泛粵字表資料升級
+# 泛粵字表資料庫升級
 
-泛粵字表寫入使用 MongoDB 事務。資料庫須運行在可用的副本集或分片叢集，應用和升級工具使用具備資料讀寫、事務及索引管理權限的連線帳戶。副本集的連線字串包含所有節點及 replicaSet 名稱；啟動服務後先檢查主節點狀態：
+已有正式匯入批次的 MongoDB 使用 `npm run db:migrate`。工具讀取現有集合，同時處理資料和索引。無須原始 Excel、轉換工具或匯出包。全新資料庫的首次匯入另用 `seed:faanjyut`。
 
-```sh
-mongosh "$FAANJYUT_MONGODB_URI" --eval 'rs.status().ok'
-```
+## 資料如何保存
 
-新建自管副本集時，各節點以相同的 `--replSet` 名稱啟動 `mongod`；按部署的節點位址執行 `rs.initiate()`，待選出主節點後再連接應用。既有副本集沿用部署管理系統的啟動方式。分片叢集使用 `mongos` 連線並檢查叢集狀態。
+| 內容 | 來源 |
+| --- | --- |
+| 綜合音、代表字、釋義、語法、詞場等 | `lexemes.meta`，取原文而非顯示用的正規化字形 |
+| 域內讀音 | `entries.phonetic.original` |
+| 域外讀音 | `external_etymons` 存解析結果，格內保留整段原文及對應關係 |
+| 原文差異、未投影的資料列、明確標記、批註定位和人工編輯版本 | `faanjyut_cell_states` |
+| 討論、編輯歷史 | 批註和歷史集合 |
 
-執行以下命令前設定 `FAANJYUT_MONGODB_URI` 和 `FAANJYUT_DB_NAME`。升級工具也接受 `MONGODB_URI`。準備 MongoDB Database Tools，並在維護期間停止整個應用的寫入和背景任務，直至核對完成。升級涉及共用的詞條、方音和編輯歷史集合。
+未建立格記錄也可顯示、搜尋及編輯。明確清空、還原空格和「無此詞」優先於主資料。只有批註的空格仍可補錄。新匯入會略過無批註的試算表輔助計算列。已有格記錄全部保留。
 
-## 備份與升級
+## 預演
 
-1. 以 `PanJ2MongoDB.py` 匯出完整字表，將匯出目錄複製至執行升級工具的環境。
-2. 備份整個目標資料庫，連同索引定義，並將備份存放於獨立位置：
-
-   ```sh
-   mongodump --uri "$FAANJYUT_MONGODB_URI" --db "$FAANJYUT_DB_NAME" --out "$DB_BACKUP_DIR"
-   ```
-
-   `DB_BACKUP_DIR` 指向新的資料庫備份目錄。先在獨立資料庫演練還原，核對資料與索引。
-
-3. 執行預演，核對資料庫名、校驗結果和各集合的新增、既有及更新數量：
-
-   ```sh
-   npx tsx scripts/upgrade-faanjyut.ts --input "$EXPORT_DIR"
-   ```
-
-4. 指定尚未存在的升級備份目錄並執行：
-
-   ```sh
-   npx tsx scripts/upgrade-faanjyut.ts --input "$EXPORT_DIR" --apply --backup "$UPGRADE_BACKUP_DIR" --confirm-db "$FAANJYUT_DB_NAME"
-   ```
-
-   工具先將下列集合完整備份為逐行 Extended JSON，並在 `manifest.json` 記錄資料庫名和各集合筆數：`lexemes`、`entries`、`external_etymons`、`faanjyut_columns`、`faanjyut_cell_states`、`faanjyut_comments`、`faanjyut_links`、`faanjyut_row_gates`、`faanjyut_row_history`、`faanjyut_cell_history`、`faanjyut_leases`、`faanjyut_mutations`、`faanjyut_presence`、`faanjyut_events`、`faanjyut_import_batches`、`faanjyut_export_batches`、`edit_histories`。完成後 `upgrade-summary.json` 記錄來源雜湊及各集合結果。
-
-5. 審閱索引計劃並應用：
-
-   ```sh
-   npm run migrate:faanjyut-indexes -- --dry-run
-   npm run migrate:faanjyut-indexes -- --apply --confirm-write "$FAANJYUT_DB_NAME"
-   ```
-
-   生產環境的 apply 命令另加 `--environment production --confirm-production`。升級工具亦會建立格租約 `(lexemeId, columnId)`、修改請求 `(userId, mutationId)`、在線狀態 `(userId, sessionId)` 唯一索引，以及租約、在線狀態、事件的到期索引和格歷史、行歷史的查詢索引。建立唯一索引若遇到重複資料，先檢查和處理重複記錄，再重跑升級；每次正式執行使用新的升級備份目錄。
-
-6. 部署應用並啟動服務，檢查主表、欄設定、分類、協作編輯和人工修改過的詞條。再次執行預演核對待新增筆數，完成後恢復寫入。
-
-## 回退
-
-回退會將整個目標資料庫恢復至 `mongodump` 快照，包括共用資料與索引。先停止所有應用寫入和背景任務，核對連線、資料庫名和備份時間。以下命令先刪除整個目標資料庫，連同升級後新增的集合，再還原備份：
+使用新版原始碼和包含開發依賴的 npm 安裝目錄。MongoDB 須為副本集或分片叢集。將應用實際使用的連線字串透過環境變數傳入，URI 中須包含目標庫名。工具直接讀取終端環境，請勿把密碼寫入版本庫。
 
 ```sh
-mongosh "$FAANJYUT_MONGODB_URI" --eval 'db.getSiblingDB(process.env.FAANJYUT_DB_NAME).dropDatabase()'
-mongorestore --uri "$FAANJYUT_MONGODB_URI" --drop --nsInclude "$FAANJYUT_DB_NAME.*" "$DB_BACKUP_DIR"
+export FAANJYUT_MONGODB_URI="${NUXT_MONGODB_URI:-$MONGODB_URI}"
+export FAANJYUT_DB_NAME="test"
+npm run db:migrate -- --environment production --dry-run
 ```
 
-核對集合筆數、主要索引及人工修改的詞條，部署升級前的應用版本並啟動服務，確認正常後恢復寫入。`UPGRADE_BACKUP_DIR` 的 Extended JSON 是升級前集合資料的另一份快照；其 `manifest.json` 可供核對筆數。若使用該目錄逐集合還原，須先確認所還原的完整集合及索引，然後以 `mongoimport --drop` 匯入，並從資料庫備份恢復相應索引。
+將範例中的 `test` 換成實際庫名。核對叢集、庫名、原始工作簿名、批次編號、原匯入跳過的行數和索引清單。未指定 `--apply` 時只讀取資料。演練使用還原到獨立副本集的資料庫，連線及庫名指向副本，環境選 `local`。
+
+- 工具識別舊表的資料列，補上欄位對應，啟用原先跳過的標、訓、舊例音及參考義。保留自訂欄名、顏色、寬度與權限。
+- 依原始欄名修正「孖胎潛在」和「導向」的來源。只為沒有格記錄、未經人工修改且欠缺轉指的詞條補入原有導向值。
+- 建立缺少的索引。移除格狀態集合過去的單列詞條索引、來源位置索引、投影詞條索引及編輯標誌索引。保留兩個唯一索引、列查詢索引、批次索引和自訂索引。
+- 原匯入跳過的行，以及未保存的標、訓、IDS、擬構等原文須另行核對。缺少資料時留空。補錄時按詞條鍵和欄位含義比對，勿按另一版試算表的行列位置覆蓋。
+
+## 正式升級
+
+暫停應用寫入和背景任務。先用 MongoDB Database Tools 備份整個資料庫和索引，驗證可在獨立環境還原。備份存放在應用目錄以外的受限位置。下例使用 Bash。
+
+```sh
+set -eu
+umask 077
+BACKUP_ROOT="$(mktemp -d "$HOME/faanjyut-backup.XXXXXXXX")"
+mongodump --uri "$FAANJYUT_MONGODB_URI" --db "$FAANJYUT_DB_NAME" --out "$BACKUP_ROOT/dump"
+```
+
+備份核對完成後執行一次升級。每次使用尚未建立的 `--backup` 子目錄。
+
+```sh
+npm run db:migrate -- --environment production --apply \
+  --confirm-production --confirm-db "$FAANJYUT_DB_NAME" \
+  --backup "$BACKUP_ROOT/upgrade"
+```
+
+工具在寫入前保存 `before.json`，記錄要變更的欄位、引用、轉指目標和索引。索引操作先執行，資料更新在同一個事務中完成。工具會重新計算計劃，待處理項目歸零後寫出 `completed.json`。無須再執行全量索引同步。
+
+部署新版應用，確認連線指向相同資料庫，編輯開關為 `NUXT_FAANJYUT_WRITE_ENABLED=true`。驗證主表、進度、搜尋、備註、人工修改過的讀音和協作鎖，完成後恢復寫入。
+
+## 失敗時
+
+保持停寫，查閱錯誤和預演結果。索引操作獨立於資料事務，已成功的索引操作會保留。修正問題後可重新預演並以新備份目錄重跑。需要完整回退時，將整庫備份還原至獨立資料庫，核對資料和索引後讓原版應用指向還原庫。保留升級現場至驗收完成。

@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
   const { cell, perPage } = validated.data
 
   await connectDB()
-  const coordinate = /^(?:[A-Za-z]+)?(\d+)$/.exec(cell)
+  const coordinate = /^(?:[^!]+!)?(?:[A-Za-z]+)?(\d+)$/.exec(cell)
   const key = cell.startsWith('>') || cell.startsWith('JC-')
   const cellState = !coordinate && !key
     ? await FaanJyutCellState.findOne({ 'source.sourceCell': cell }).select('lexemeId').lean()

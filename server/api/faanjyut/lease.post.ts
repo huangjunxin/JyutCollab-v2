@@ -164,7 +164,7 @@ export default defineEventHandler(async (event) => {
   }
 
   const current = await resolveCellCurrentValue({
-    lexemeId: body.lexemeId,
+    lexeme: row,
     column,
   })
   return {

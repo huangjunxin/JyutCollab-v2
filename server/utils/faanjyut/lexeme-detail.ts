@@ -1,3 +1,4 @@
+import { computeCellState, resolveMatrixCell, type MatrixCellView } from './matrix'
 /**
  * 泛粵字表詞條詳情聚合純函數（FaanjyutV1Design §7 七區塊）。
  *
@@ -32,6 +33,7 @@ export interface DetailColumnInput {
   label: string
   shortLabel?: string
   sourceRole?: string
+  sourceColumnLetter?: string
   dialectId?: string
   languageCode?: string
   regionCode?: string
@@ -140,17 +142,20 @@ export type CellView =
   | { state: 'cleared' }
   | { state: 'normal'; raw: string | null }
 
-/**
- * 由 CellState 文檔推導四態：
- *   無文檔 → null；flags.explicitlyAbsent → absent；flags.explicitlyCleared → cleared；否則 normal+raw。
- */
+function detailView({ state, raw }: MatrixCellView): CellView {
+  return state === 'normal' ? { state, raw: raw ?? null } : { state }
+}
+
 export function cellViewForCellState(cell: DetailCellInput | null | undefined): CellView {
-  if (!cell) return { state: 'null' }
-  const flags = cell.status?.flags ?? {}
-  if (flags.restoredNull === true) return { state: 'null' }
-  if (flags.explicitlyAbsent === true) return { state: 'absent' }
-  if (flags.explicitlyCleared === true) return { state: 'cleared' }
-  return { state: 'normal', raw: cell.raw ?? null }
+  return detailView(computeCellState(cell && { raw: cell.raw, status: cell.status }))
+}
+
+function detailCell(col: DetailColumnInput, cell: DetailCellInput | undefined,
+  lexeme: DetailLexemeInput, entry?: DetailEntryInput | null) {
+  const value = entry?.phonetic?.original
+  const original = typeof value === 'string' || Array.isArray(value) ? value : undefined
+  return resolveMatrixCell(col, cell && { raw: cell.raw, status: cell.status },
+    lexeme.meta, { phonetic: { original } })
 }
 
 // ---- 時間處理 ----
@@ -332,19 +337,7 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
         (cell?.projection?.entryId ? entryById.get(cell.projection.entryId) : undefined) ??
         null
     }
-    const cellView = cellViewForCellState(cell)
-    // 2026-08-07：與矩陣 pivot 一致——domestic 正常值回退 Entry（導入正常格無 cell_state，
-    // 值在 entry.phonetic.original；有 hasOldNote 的 cell_state 無 raw 同樣回退，用戶實測）
-    const entryOriginal = entry
-      ? String((entry.phonetic as { original?: unknown } | null | undefined)?.original ?? '')
-      : ''
-    const cellNeedsEntryFallback =
-      column.sourceRole === 'domestic' && entryOriginal !== '' &&
-      (cellView.state === 'null' || (cellView.state === 'normal' && !cellView.raw))
-    const effectiveCell: CellView =
-      cellNeedsEntryFallback
-        ? { state: 'normal', raw: entryOriginal }
-        : cellView
+    const effectiveCell = detailView(detailCell(column, cell, lexeme, entry))
     return {
       columnId: column.id,
       label: column.label,
@@ -438,29 +431,16 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
   const etymonIds = new Set(etymons.map((etymon) => etymon.id))
   const cellById = new Map(cells.map((cell) => [cell.id, cell]))
 
-  /** 批注所在格的值：entry 方音原文優先 → cell_state.raw → absent/cleared 符號 → null */
   function cellValueFor(comment: DetailCommentInput): string | null {
     if (comment.targetType !== 'cell' || !comment.targetId) return null
     const cell = cellById.get(comment.targetId)
-    if (!cell) {
-      const col = columnByCellId.get(comment.targetId)
-      if (col?.sourceRole === 'domestic' && col.dialectId) {
-        const entry = entryByDialectName.get(col.dialectId)
-        const original = (entry?.phonetic as { original?: unknown } | null | undefined)?.original
-        if (typeof original === 'string' && original.trim() !== '') return original
-      }
-      return null
-    }
-    const flags = cell.status?.flags ?? {}
-    if (flags.restoredNull === true) return null
-    if (flags.explicitlyAbsent === true) return '_'
-    if (flags.explicitlyCleared === true) return '∅'
-    if (cell.projection?.entryId) {
-      const entry = entryById.get(cell.projection.entryId)
-      const original = (entry?.phonetic as { original?: unknown } | null | undefined)?.original
-      if (typeof original === 'string' && original.trim() !== '') return original
-    }
-    return cell.raw ?? null
+    const col = columnByCellId.get(comment.targetId) ?? { id: comment.targetId, label: '' }
+    const entry = (col.dialectId ? entryByDialectName.get(col.dialectId) : undefined) ??
+      (cell?.projection?.entryId ? entryById.get(cell.projection.entryId) : undefined)
+    const view = detailCell(col, cell, lexeme, entry)
+    if (view.state === 'absent') return '_'
+    if (view.state === 'cleared') return '∅'
+    return view.raw ?? null
   }
 
   const commentCards: LexemeDetailData['comments'] = comments

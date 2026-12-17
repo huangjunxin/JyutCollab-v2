@@ -1,3 +1,5 @@
+import type { PipelineStage } from 'mongoose'
+import { metadataPath, metadataValue, type MatrixValueColumn, type MatrixCellStateName } from '../../utils/faanjyut/matrix'
 import { lexemeId } from '../../utils/faanjyut/stable-id'
 import { defaultMatrix } from '../../../shared/faanjyut-columns'
 import { z } from 'zod'
@@ -63,7 +65,7 @@ function compileSafeRegex(pattern: string, isRegex: boolean): RegExp {
 const boundedDistinct = (model: Parameters<typeof boundedDistinctIds>[0], match: Record<string, unknown>, field: string) =>
   boundedDistinctIds(model, match, field, MAX_SEARCH_LEXEMES)
 
-async function searchIdsWithRegex(regex: RegExp): Promise<string[]> {
+async function searchIdsWithRegex(regex: RegExp, columns: MatrixValueColumn[]): Promise<string[]> {
   const [lexemeIds, entryLexemeIds, cellLexemeIds] = await Promise.all([
     boundedDistinct(
       Lexeme,
@@ -74,11 +76,9 @@ async function searchIdsWithRegex(regex: RegExp): Promise<string[]> {
           { id: { $regex: regex } },
           { 'meta.sourceKey': { $regex: regex } },
           { 'meta.compositePronunciation.display': { $regex: regex } },
-          { 'meta.compositePronunciation.raw': { $regex: regex } },
+          ...projectedColumns(columns).map(({ path }) => ({ ['meta.' + path]: { $regex: regex } })),
           { 'meta.representativeChar.display': { $regex: regex } },
-          { 'meta.representativeChar.raw': { $regex: regex } },
           { 'meta.commonCharCandidates': { $regex: regex } },
-          { 'meta.definitionRaw': { $regex: regex } },
         ],
       },
       'id',
@@ -108,117 +108,90 @@ async function searchIdsWithRegex(regex: RegExp): Promise<string[]> {
   return [...new Set([...lexemeIds, ...entryLexemeIds, ...cellLexemeIds])]
 }
 
-async function computeFilledCounts(docs: any[]) {
-  const lexemeIds = await Lexeme.distinct('id', {
+function projectedColumns(columns: MatrixValueColumn[]) {
+  return columns.flatMap(column => {
+    const path = metadataPath(column)
+    return path ? [{ id: column.id, path }] : []
+  })
+}
+
+function projection(fields: ReturnType<typeof projectedColumns>) {
+  return ['id', ...fields.map(f => 'meta.' + f.path), 'meta.commonCharCandidates'].join(' ')
+}
+
+// 按列合併詞條、方音和格狀態。進度查詢只傳回各列計數。
+function statePipeline(candidateIds: string[], columns: MatrixValueColumn[]): PipelineStage[] {
+  const lexemeId = { $in: candidateIds }
+  const fields = projectedColumns(columns)
+  const dialects = columns.filter(c => c.sourceRole === 'domestic' && c.dialectId)
+  const pipeline: PipelineStage[] = [
+    { $match: { lexemeId, columnId: { $in: columns.map(c => c.id) } } },
+    { $project: {
+      columnId: 1, lexemeId: 1,
+      state: { $switch: { branches: [
+        { case: '$status.flags.restoredNull', then: 'null' },
+        { case: '$status.flags.explicitlyAbsent', then: 'absent' },
+        { case: '$status.flags.explicitlyCleared', then: 'cleared' },
+        { case: { $ne: [{ $ifNull: ['$raw', ''] }, ''] }, then: 'normal' },
+      ], default: null } },
+    } },
+  ]
+  if (dialects.length) {
+    const names = dialects.map(c => c.dialectId)
+    pipeline.push({ $unionWith: { coll: Entry.collection.name, pipeline: [
+      { $match: { lexemeId, sourceBook: FAANJYUT_SOURCE_BOOK, 'dialect.name': { $in: names },
+        'phonetic.original': { $exists: true, $nin: ['', null, []] } } },
+      { $project: { lexemeId: 1, state: 'normal',
+        columnId: { $arrayElemAt: [dialects.map(c => c.id), { $indexOfArray: [names, '$dialect.name'] }] } } },
+    ] } })
+  }
+  if (fields.length) {
+    const filled = fields.map(({ id, path }) => ({
+      $cond: [{ $ne: [{ $ifNull: ['$meta.' + path, ...(path === 'headword' ? ['$meta.commonCharCandidates'] : []), ''] }, ''] }, id, null],
+    }))
+    pipeline.push({ $unionWith: { coll: Lexeme.collection.name, pipeline: [
+      { $match: { id: lexemeId } },
+      { $project: { lexemeId: '$id', state: 'normal', columnId: { $setDifference: [filled, [null]] } } },
+      { $unwind: '$columnId' },
+    ] } })
+  }
+  const rows = (state: MatrixCellStateName) => ({ $addToSet: {
+    $cond: [{ $eq: ['$state', state] }, '$lexemeId', '$$REMOVE'],
+  } })
+  pipeline.push(
+    { $group: { _id: '$columnId', normal: rows('normal'), absent: rows('absent'), cleared: rows('cleared'), restored: rows('null') } },
+    { $project: { absent: 1, cleared: 1,
+      normal: { $setDifference: ['$normal', { $setUnion: ['$absent', '$cleared', '$restored'] }] },
+    } },
+  )
+  return pipeline
+}
+
+async function buildCellStateMap(candidateIds: string[], columns: MatrixValueColumn[]) {
+  const byRow = new Map<string, Map<string, MatrixCellStateName>>()
+  if (!candidateIds.length || !columns.length) return byRow
+  const result = await FaanJyutCellState.aggregate(statePipeline(candidateIds, columns))
+  for (const column of result) {
+    for (const state of ['normal', 'absent', 'cleared'] as const) {
+      for (const id of column[state]) {
+        if (!byRow.has(id)) byRow.set(id, new Map())
+        byRow.get(id)!.set(column._id, state)
+      }
+    }
+  }
+  return byRow
+}
+
+async function computeFilledCounts(columns: MatrixValueColumn[]) {
+  const ids = await Lexeme.distinct('id', {
     id: { $ne: exampleRowId },
     'meta.sourceBook': FAANJYUT_SOURCE_BOOK, 'status.publicationStatus': { $ne: 'archived' },
   })
-  const dialects = docs.filter(c => c.sourceRole === 'domestic' && c.dialectId)
-  const counts = new Map<string, number>()
-  const states = await FaanJyutCellState.aggregate([
-    { $match: { lexemeId: { $in: lexemeIds } } },
-    { $project: {
-      lexemeId: 1, columnId: 1,
-      blocked: { $eq: ['$status.flags.explicitlyCleared', true] },
-      filled: { $and: [
-        { $ne: ['$status.flags.restoredNull', true] },
-        { $or: [{ $ne: [{ $ifNull: ['$raw', ''] }, ''] }, '$status.flags.explicitlyAbsent'] },
-      ] },
-    } },
-    { $unionWith: { coll: Entry.collection.name, pipeline: [
-      { $match: {
-        sourceBook: FAANJYUT_SOURCE_BOOK, lexemeId: { $in: lexemeIds },
-        'dialect.name': { $in: dialects.map(c => c.dialectId) },
-        'phonetic.original': { $exists: true, $ne: '' },
-      } },
-      { $project: {
-        lexemeId: 1, filled: { $literal: true },
-        columnId: { $arrayElemAt: [dialects.map(c => c.id), { $indexOfArray: [dialects.map(c => c.dialectId), '$dialect.name'] }] },
-      } },
-    ] } },
-    { $group: { _id: { row: '$lexemeId', col: '$columnId' }, filled: { $max: '$filled' }, blocked: { $max: '$blocked' } } },
-    { $match: { filled: true, blocked: { $ne: true } } },
-    { $group: { _id: '$_id.col', count: { $sum: 1 } } },
-  ]).allowDiskUse(true)
-  for (const item of states) counts.set(item._id, item.count)
-  return { counts, total: lexemeIds.length }
-}
-
-async function buildCellStateMap(candidateIds: string[], targetColumns: any[]) {
-  const selectedIds = targetColumns.map((column) => column.id)
-  const domesticColumns = targetColumns.filter(
-    (c) => c.sourceRole === 'domestic' && c.dialectId,
-  )
-  const columnIdByDialect = new Map<string, string>(
-    domesticColumns.map((c) => [c.dialectId as string, c.id as string]),
-  )
-  const domesticDialectIds = [...columnIdByDialect.keys()]
-
-  const [cellStates, domesticEntries] = await Promise.all([
-    FaanJyutCellState.aggregate([
-      {
-        $match: {
-          lexemeId: { $in: candidateIds },
-          columnId: { $in: selectedIds },
-        },
-      },
-      {
-        $project: {
-          _id: 0,
-          lexemeId: 1,
-          columnId: 1,
-          state: {
-            $switch: {
-              branches: [
-                { case: { $eq: ['$status.flags.restoredNull', true] }, then: 'null' },
-                { case: { $eq: ['$status.flags.explicitlyAbsent', true] }, then: 'absent' },
-                { case: { $eq: ['$status.flags.explicitlyCleared', true] }, then: 'cleared' },
-                { case: { $ne: [{ $ifNull: ['$raw', ''] }, ''] }, then: 'normal' },
-              ],
-              default: 'null',
-            },
-          },
-        },
-      },
-    ]),
-    domesticDialectIds.length
-      ? Entry.aggregate([
-          {
-            $match: {
-              sourceBook: FAANJYUT_SOURCE_BOOK,
-              lexemeId: { $in: candidateIds },
-              'dialect.name': { $in: domesticDialectIds },
-              'phonetic.original': { $exists: true, $ne: '' },
-            },
-          },
-          { $project: { _id: 0, lexemeId: 1, dialectName: '$dialect.name' } },
-        ])
-      : Promise.resolve([]),
+  const result = await FaanJyutCellState.aggregate([
+    ...statePipeline(ids, columns),
+    { $project: { count: { $add: [{ $size: '$normal' }, { $size: '$absent' }] } } },
   ])
-
-  const stateByLexeme = new Map<string, Map<string, string>>()
-  for (const cell of cellStates) {
-    let colMap = stateByLexeme.get(cell.lexemeId)
-    if (!colMap) {
-      colMap = new Map()
-      stateByLexeme.set(cell.lexemeId, colMap)
-    }
-    colMap.set(cell.columnId, cell.state)
-  }
-  for (const entry of domesticEntries) {
-    const colId = columnIdByDialect.get(entry.dialectName)
-    if (!colId) continue
-    let colMap = stateByLexeme.get(entry.lexemeId)
-    if (!colMap) {
-      colMap = new Map()
-      stateByLexeme.set(entry.lexemeId, colMap)
-    }
-    const existingState = colMap.get(colId)
-    if (!existingState || existingState === 'null') {
-      colMap.set(colId, 'normal')
-    }
-  }
-  return stateByLexeme
+  return { counts: new Map<string, number>(result.map(c => [c._id, c.count])), total: ids.length }
 }
 
 export default defineEventHandler(async (event) => {
@@ -292,13 +265,13 @@ export default defineEventHandler(async (event) => {
   const regex = query.q && (literal ? buildSearchRegex(query.q, { flags: '' }) : compileSafeRegex(query.q, query.regex === 'true'))
   if (regex) {
     if (scope === 'all') {
-      conditions.push({ id: { $in: await searchIdsWithRegex(regex) } })
+      conditions.push({ id: { $in: await searchIdsWithRegex(regex, docs) } })
     } else {
       const fields: Record<string, string[]> = {
         definition: ['meta.definitionRaw'],
         key: ['id', 'meta.sourceKey'],
         headword: [
-          'meta.headword',
+          'meta.headword', 'meta.commonCharCandidates',
           'meta.representativeChar.raw',
           'meta.representativeChar.display',
           'meta.readingHeadword',
@@ -547,15 +520,20 @@ export default defineEventHandler(async (event) => {
       const ids = matchColumns[entry.lexemeId] ??= []
       if (!ids.includes(col)) ids.push(col)
     }
-    if (literal) {
-      const composite = candidates.find(c => c.sourceColumnLetter === 'A')
-      if (composite) {
-        const linked = await Lexeme.find({ id: lexemeId, 'meta.compositePronunciation.raw': regex }).select('id').lean()
-        for (const row of linked) {
+    const fields = projectedColumns(candidates)
+    if (fields.length) {
+      const matcher = RE2JS.compile(regex.source, regex.ignoreCase ? RE2JS.CASE_INSENSITIVE : 0)
+      const projected = await Lexeme.find({ id: lexemeId }).select(projection(fields)).lean()
+      for (const row of projected) {
+        for (const { id, path } of fields) {
+          const raw = metadataValue(row.meta, path)
+          if (!raw || !matcher.matcher(raw).find()) continue
           const ids = matchColumns[row.id] ??= []
-          if (!ids.includes(composite.id)) ids.push(composite.id)
+          if (!ids.includes(id)) ids.push(id)
         }
       }
+    }
+    if (literal) {
       rows = rows.filter(row => matchColumns[row.id]?.length)
     }
   }

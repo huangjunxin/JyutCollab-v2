@@ -1,3 +1,4 @@
+import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
 /**
  * 泛粵矩陣只讀 API 純邏輯（見 FaanjyutV1Design.md §6/§12）：
  * 列選擇與 canEdit 計算、格四態推導、內存 pivot、響應體積估算。
@@ -93,6 +94,8 @@ export interface MatrixLexemeDoc {
       markers?: { hasQuestion?: boolean; hasBang?: boolean }
     }
     definitionRaw?: string
+    pos?: string
+    theme?: { level1?: string; level2?: string; level3?: string }
   }
   status?: { publicationStatus?: string }
 }
@@ -171,7 +174,9 @@ export function buildColumnSelection(args: {
  * 無文檔 → null；flags.explicitlyAbsent → absent；flags.explicitlyCleared → cleared；
  * 否則 normal（有值，顯示 raw）。absent 優先於 cleared。
  */
-export function computeCellState(cell: MatrixCellDoc | null | undefined): MatrixCellView {
+type CellContent = Pick<MatrixCellDoc, 'status' | 'raw' | 'source' | 'version' | 'editedAfterImport'>
+
+export function computeCellState(cell: CellContent | null | undefined): MatrixCellView {
   if (!cell) return { state: 'null' }
   const flags = cell.status?.flags ?? {}
   const base = {
@@ -185,13 +190,7 @@ export function computeCellState(cell: MatrixCellDoc | null | undefined): Matrix
   return { ...base, state: 'normal', raw: cell.raw }
 }
 
-/**
- * 由 Entry 推導 domestic 格視圖（§6.3 之 normal）：
- * ETL 對 domestic 正常值不生成 cell_state，值只存在於 entries.phonetic.original
- *（實測：entries 80884 條 ↔ cell_states 僅 48438 條，後者幾乎全為 absent/域外/批注格），
- * 故無 cell_state 的 domestic 格須回退查 Entry。本函數僅在格無 cell_state 時被調用
- *（cell_state 優先——P4 編輯過的格 cell_state.raw 才是最新值）。entry 缺失 → null 態。
- */
+/** 域內方音的原文取自 Entry。 */
 export function entryCellView(entry: MatrixEntryDoc | null | undefined): MatrixCellView {
   if (!entry) return { state: 'null' }
   const original = entry.phonetic?.original
@@ -208,19 +207,44 @@ export function entryCellView(entry: MatrixEntryDoc | null | undefined): MatrixC
   }
 }
 
-/**
- * 內存 pivot（§12）：行 = 詞條摘要 + cells: Record<columnId, CellView>。
- * 格視圖推導優先序：
- *   1. 有 cell_state → computeCellState（cell_state 優先，P4 編輯過的格以 cell_state 為準）；
- *   2. 無 cell_state 且列為 domestic → 按 (lexemeId, dialectId) 回退查 Entry
- *      （domestic 正常值只在 entries.phonetic.original，ETL 不落 cell_state）；
- *   3. 其餘（無 cell_state 且 external / 無 dialectId 可匹配）→ null 態。
- * cellFilter 指定時，只保留在所選列中至少一格命中該態的行（§6.5 篩選 chip）。
- */
+export type MatrixValueColumn = { id: string; sourceRole?: string; dialectId?: string; sourceColumnLetter?: string }
+
+export function metadataPath(column: MatrixValueColumn) {
+  if (column.sourceRole !== 'meta') return
+  const field = FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter ?? '']
+  if (field === 'compositePronunciation' || field === 'representativeChar') return field + '.raw'
+  return field
+}
+
+export function metadataValue(meta: Record<string, unknown> | undefined, path: string): string {
+  if (!meta) return ''
+  const [field, sub] = path.split('.')
+  const value = meta[field!]
+  const raw = sub ? (value as Record<string, unknown> | null)?.[sub]
+    : field === 'headword' ? value ?? meta.commonCharCandidates : value
+  return typeof raw === 'string' ? raw : ''
+}
+
+/** 格狀態保存明確操作及原文例外。只有批註的格亦沿用詞條或方音的值。 */
+export function resolveMatrixCell(
+  column: MatrixValueColumn, cell: CellContent | null | undefined,
+  meta?: Record<string, unknown>, entry?: MatrixEntryDoc | null,
+): MatrixCellView {
+  const view = computeCellState(cell)
+  if (view.state === 'absent' || view.state === 'cleared' || view.raw || cell?.status?.flags?.restoredNull) return view
+  const path = metadataPath(column)
+  const projected = column.sourceRole === 'domestic' ? entryCellView(entry) : undefined
+  const raw = path ? metadataValue(meta, path) : projected?.raw
+  if (!raw) return cell ? { ...view, state: 'null' } : { state: 'null' }
+  const result: MatrixCellView = { ...projected, state: 'normal', raw }
+  if (cell) result.version = cell.version ?? 0
+  return result
+}
+
 export function pivotMatrix(args: {
   lexemes: MatrixLexemeDoc[]
   cells: MatrixCellDoc[]
-  columns: Array<{ id: string; sourceRole?: string; dialectId?: string }>
+  columns: MatrixValueColumn[]
   entries?: MatrixEntryDoc[]
   cellFilter?: MatrixCellStateName
 }): MatrixRow[] {
@@ -239,21 +263,7 @@ export function pivotMatrix(args: {
     for (const col of columns) {
       const entry = entryByLexemeDialect.get(`${lex.id}::${col.dialectId}`)
       const cell = cellByKey.get(`${lex.id}::${col.id}`)
-      if (cell) {
-        // ① cell_state 優先
-        const view = computeCellState(cell)
-        // 審計 M26：normal 但無 raw 的 cell_state（hasOldNote 批注格等）→ domestic 回退 Entry，
-        // 與詳情頁 cellNeedsEntryFallback 條件一致（P5 修復只做了一半，此處補齊）
-        const entryView = col.sourceRole === 'domestic' && col.dialectId ? entryCellView(entry) : null
-        const needEntryFallback = view.state === 'null' || (view.state === 'normal' && !view.raw)
-        cellViews[col.id] = needEntryFallback && entryView?.raw ? { ...entryView, version: view.version ?? 0 } : view
-      } else if (col.sourceRole === 'domestic' && col.dialectId) {
-        // ② domestic 正常值回退 Entry
-        cellViews[col.id] = entryCellView(entry)
-      } else {
-        // ③ external 值一律在 cell_states；無 cell_state → null
-        cellViews[col.id] = { state: 'null' }
-      }
+      cellViews[col.id] = resolveMatrixCell(col, cell, lex.meta, entry)
     }
     return {
       id: lex.id,
