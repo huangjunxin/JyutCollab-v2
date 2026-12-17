@@ -108,7 +108,7 @@
             排序方式
             <div class="fp-sort-row">
               <select v-model="localSortBy" class="fp-field flex-1">
-                <option value="matrixOrder">原表序</option>
+                <option value="matrixOrder">原表順序</option>
                 <option value="composite">綜合音</option>
                 <option value="headword">代表字</option>
                 <option value="updatedAt">最近修改</option>

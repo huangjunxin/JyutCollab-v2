@@ -32,8 +32,7 @@ const Body = z.object({
 
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
-  if (!user || user.role !== 'admin')
-    throw createError({ statusCode: 403, message: '需要管理員權限' })
+  if (!user) throw createError({ statusCode: 401, message: '請先登入' })
   if (useRuntimeConfig(event).faanjyutWriteEnabled !== true)
     throw createError({ statusCode: 503, message: '泛粵字表寫入功能未開啟' })
   const body = parseFaanjyutInput(Body, await readBody(event))

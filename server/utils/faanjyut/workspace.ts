@@ -4,9 +4,8 @@ import { canEditColumn } from './matrix'
 
 export function workspaceCanEdit(column: any, user: any): boolean {
   if (column.status !== 'active') return false
-  if (column.sourceColumnLetter === 'I') return true
-  if (FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter])
-    return user.role === 'admin'
+  if (!user) return false
+  if (FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter]) return true
   return canEditColumn(column, user)
 }
 

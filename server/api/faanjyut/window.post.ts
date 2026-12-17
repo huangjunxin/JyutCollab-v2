@@ -38,7 +38,7 @@ export default defineEventHandler(async (event) => {
       'status.publicationStatus': trash ? 'archived' : { $ne: 'archived' },
     })
       .select(
-        'id meta.sourceKey meta.definitionRaw meta.representativeChar meta.compositePronunciation meta.theme meta.mergedInto meta.splitRevertedInto',
+        'id meta.sourceKey meta.sourceRow meta.definitionRaw meta.representativeChar meta.compositePronunciation meta.theme meta.mergedInto meta.splitRevertedInto',
       )
       .lean(),
     FaanJyutColumn.find({
@@ -145,6 +145,7 @@ export default defineEventHandler(async (event) => {
           sourceKey: row.sourceKey,
           definitionRaw: row.definitionRaw,
           representativeChar: row.representativeChar,
+          sourceRow: rawLex?.meta?.sourceRow,
           compositePronunciation: rawLex?.meta?.compositePronunciation,
           theme: rawLex?.meta?.theme,
           links: linksByLexeme.get(row.id) ?? [],

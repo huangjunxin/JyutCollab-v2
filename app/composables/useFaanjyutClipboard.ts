@@ -76,7 +76,7 @@ export function useFaanjyutClipboard(
       const columnId = cells[0]!.columnId
       const snapshot = await readGridRows(cells.map(c => c.lexemeId), [columnId], loadingWindow.value || format === 'keyed' ? [] : rows.value)
       const definition = workspace.columns.value.find(c => c.sourceColumnLetter === 'CZ')
-      await copyText(copyGridText(snapshot, cells, format, definition?.id))
+      await copyText(copyGridText(snapshot, cells, format, definition?.id, workspace.preferences.value.display.brief))
       if (format === 'raw' && snapshot.get(cells[0]!.lexemeId)?.cells[columnId]?.state === 'cleared') {
         toast.add({ title: '已清空的儲存格會複製為空白' })
       }

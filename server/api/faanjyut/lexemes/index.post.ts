@@ -22,6 +22,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, message: '請先登錄' })
   }
 
+  if (user.role !== 'admin') throw createError({ statusCode: 403, message: '新增詞條需管理員權限' })
   const config = useRuntimeConfig(event)
   const flagError = checkWriteFlag(config)
   if (flagError) {

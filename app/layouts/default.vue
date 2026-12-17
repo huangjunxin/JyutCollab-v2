@@ -1,7 +1,7 @@
 <template>
   <div class="jc-paper-shell flex h-screen overflow-hidden">
     <div class="flex min-w-0 flex-1 flex-col">
-      <LayoutAppHeader />
+      <LayoutAppHeader v-if="!isFaanjyutMatrix || !focusMode || isMobile" />
       <main
         class="flex-1 min-h-0"
         :class="isFaanjyutMatrix ? 'p-0 overflow-hidden' : 'p-3 sm:p-4 md:p-6 overflow-y-auto overflow-x-hidden'"
@@ -35,6 +35,7 @@ const { open: agentOpen } = useAgentChat()
 const { isMobile } = useMobileBreakpoint()
 const route = useRoute()
 const isFaanjyutMatrix = computed(() => route.name === 'faanjyut-matrix')
+const focusMode = useState('faanjyut-focus', () => false)
 const faanjyutPanelOpen = useState<boolean>('faanjyut-panel-open', () => false)
 
 function isNarrowDesktop(): boolean {

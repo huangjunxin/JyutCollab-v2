@@ -6,20 +6,19 @@
           v-if="!jumping"
           type="button"
           class="fj-fb-row-badge"
-          title="跳至目前篩選及排序中的行號 (Ctrl+G)"
+          title="輸入匯入時原表座標、詞條鍵或 #結果行 (Ctrl+G)"
           @click="openJump"
         >
-          結果行 {{ rowIndex > 0 ? `#${rowIndex}` : '#—' }}
+          {{ selectedRow?.sourceRow && selectedColumn?.sourceColumnLetter ? selectedColumn.sourceColumnLetter + selectedRow.sourceRow : rowIndex > 0 ? '#' + rowIndex : '定位' }}
         </button>
         <input
           v-else
           ref="jumpInput"
           v-model="jumpText"
-          type="number"
-          min="1"
-          :max="totalRows || 1"
+          type="text"
+          placeholder="AC9160 或 #行號"
           class="fj-fb-jump-input"
-          aria-label="輸入目前結果的行號"
+          aria-label="匯入時原表座標、詞條鍵或 #結果行"
           @keydown.enter.prevent="!$event.isComposing && submitJump()"
           @keydown.esc.prevent="jumping = false"
           @blur="jumping = false"
@@ -39,7 +38,7 @@
         <span v-else class="fj-fb-col-empty">未選中</span>
 
         <button
-          v-if="selectedRow"
+          v-if="selectedRow && visibleColumns.some(c => c.sourceColumnLetter === 'K')"
           type="button"
           class="fj-fb-headword jc-headword-rare-font"
           title="開啟詞條詳情"
@@ -58,7 +57,7 @@
           :value="currentText"
           :class="expanded ? 'fj-fb-textarea' : 'fj-fb-input'"
           :readonly="!canEditSelected"
-          :placeholder="selected ? (canEditSelected ? '輸入內容，Enter 儲存，Alt+Enter 換行' : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
+          :placeholder="selected ? (canEditSelected ? (survey ? 'Enter 儲存並前往下一未填格' : 'Enter 儲存後' + (enterUp ? '上移' : '下移') + '，Alt+Enter 換行') : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
           :rows="expanded ? 4 : 1"
           spellcheck="false"
           @focus="handleFocus"
@@ -69,6 +68,16 @@
       </div>
 
       <div class="fj-fb-actions">
+        <UPopover v-if="selectedColumn && isLanguageColumn(selectedColumn) && canEditSelected && !survey">
+          <button class="fj-fb-btn">補錄</button>
+          <template #content="{ close }">
+            <div class="grid text-sm p-2 gap-1">
+              <button class="text-left p-2 hover:bg-muted" @click="emit('surveyStart', selectedColumn!.id, true); close()">從表底往上填</button>
+              <button class="text-left p-2 hover:bg-muted" @click="emit('surveyStart', selectedColumn!.id, false); close()">從這裏開始</button>
+            </div>
+          </template>
+        </UPopover>
+        <button v-if="selectedColumn && isLanguageColumn(selectedColumn) && !survey" class="fj-fb-btn" @click="emit('compare', selectedColumn.id)">比較</button>
         <button v-if="isTheme && selected && !blockedReason" class="fj-fb-btn" @click="emit('begin', selected)">編輯詞場</button>
         <button v-if="selected && (isDefinition || selectedColumn?.sourceColumnLetter === 'DD')" type="button"
           class="fj-fb-btn" @click="emit('meanings', selected.lexemeId)">釋義與語法</button>
@@ -164,7 +173,7 @@
       v-if="symbolsVisible"
       class="fj-fb-symbols"
     >
-      <span class="fj-fb-sym-label">符號</span>
+      <FaanjyutNotationGuide :column="selectedColumn" />
       <button
         v-for="(sym, i) in symbolButtons"
         :key="i"
@@ -215,6 +224,7 @@ import { isLanguageColumn } from '~/utils/faanjyutGrid'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 const props = defineProps<{
+  enterUp?: boolean
   survey?: boolean
   selected: CellAddress | null
   selectedRow?: Omit<WorkspaceRow, 'cells'> & { cells?: WorkspaceRow['cells'] }
@@ -236,10 +246,12 @@ const emit = defineEmits<{
   begin: [address: CellAddress]
   input: [value: string]
   sense: [value: { row: string; symbol: string; columns: string[] } | null]
-  advance: []
+  commit: [event: KeyboardEvent]
+  compare: [id: string]
+  surveyStart: [id: string, bottom: boolean]
   finish: [cancel?: boolean]
   nextEditable: []
-  jumpRow: [row: number]
+  coordinate: [text: string]
   reference: [address: CellAddress]
   editTab: [event: KeyboardEvent]
   markAbsent: []
@@ -373,10 +385,11 @@ function jumpReference(columnId: string) {
   if (props.selected) emit('reference', { lexemeId: props.selected.lexemeId, columnId })
 }
 
-const symbolButtons = computed(() => senseSymbols(isDefinition.value ? currentText.value : props.selectedRow?.definitionRaw || '', isDefinition.value))
+const symbolButtons = computed(() => senseSymbols(isDefinition.value ? currentText.value : props.selectedRow?.definitionRaw || '', isDefinition.value, props.selectedColumn))
 
 function openJump() {
-  jumpText.value = props.rowIndex > 0 ? String(props.rowIndex) : ''
+  jumpText.value = props.selectedRow?.sourceRow && props.selectedColumn?.sourceColumnLetter
+    ? props.selectedColumn.sourceColumnLetter + props.selectedRow.sourceRow : props.rowIndex > 0 ? '#' + props.rowIndex : ''
   jumping.value = true
   void nextTick(() => {
     jumpInput.value?.focus()
@@ -385,10 +398,8 @@ function openJump() {
 }
 
 function submitJump() {
-  const n = Number(jumpText.value)
-  jumping.value = !Number.isInteger(n) || n < 1 || n > props.totalRows
-  if (jumping.value) jumpInput.value?.select()
-  emit('jumpRow', n)
+  jumping.value = false
+  if (jumpText.value.trim()) emit('coordinate', jumpText.value.trim())
 }
 
 function handleFocus() {
@@ -413,7 +424,7 @@ function handleKeydown(e: KeyboardEvent) {
     emit('editTab', e)
     return
   }
-  if (e.key === 'Enter' && (e.altKey || e.shiftKey)) {
+  if (e.key === 'Enter' && e.altKey) {
     e.preventDefault()
     expanded.value = true
     insertSymbol('\n')
@@ -421,11 +432,7 @@ function handleKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Enter') {
     e.preventDefault()
-    if (props.survey && (e.ctrlKey || e.metaKey)) {
-      emit('advance')
-      return
-    }
-    emit('finish', false)
+    emit('commit', e)
     editorEl.value?.blur()
   } else if (e.key === 'Escape') {
     e.preventDefault()
@@ -492,7 +499,7 @@ defineExpose({ openJump })
   cursor: pointer;
 }
 .fj-fb-jump-input {
-  width: 68px;
+  width: 126px;
   height: 24px;
   border: 1px solid var(--jc-accent);
   padding: 0 4px;

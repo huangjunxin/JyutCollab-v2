@@ -1,5 +1,5 @@
 <template>
-  <UModal v-model:open="open" title="未完成事項">
+  <UModal v-model:open="open" title="草稿與待辦">
     <template #body>
       <div class="flex flex-wrap items-center gap-3">
         <button v-if="!connected" @click="emit('reconnect')">重新連線</button>

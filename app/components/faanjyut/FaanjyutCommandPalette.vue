@@ -7,7 +7,7 @@
             ref="searchInput"
             v-model="query"
             class="fj-cmd-input"
-            placeholder="輸入列名、別名、列字母或 :行號…"
+            placeholder="列名、AC9160、詞條鍵或 #結果行"
             aria-label="搜尋列或指令"
             role="combobox"
             aria-expanded="true"
@@ -105,6 +105,7 @@ const emit = defineEmits<{
   'update:open': [boolean]
   jumpColumn: [columnId: string]
   jumpRow: [row: number]
+  coordinate: [text: string]
   loadPreset: [presetId: string]
 }>()
 
@@ -119,6 +120,9 @@ const items = computed<PaletteItem[]>(() => {
   const result: PaletteItem[] = []
   for (const item of props.actions ?? []) {
     if (item.label.includes(q)) result.push({ ...item, kind: 'action', badge: '本列' })
+  }
+  if (/^(?:[a-z]+\d+|>\d+|JC-\S+|\d+)$/i.test(q)) {
+    result.push({ kind: 'action', key: 'coordinate', label: q, badge: /^(>|JC-)/i.test(q) ? '詞條鍵' : '匯入時原表', action: () => emit('coordinate', q) })
   }
   const rowMatch = q.match(/^[:#]?(\d+)$/)
   if (rowMatch) {

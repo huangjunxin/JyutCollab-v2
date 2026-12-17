@@ -8,7 +8,7 @@
     :aria-activedescendant="activeDescendantId"
     :aria-rowcount="ids.length + 1"
     :aria-colcount="columns.length + 1"
-    @scroll.passive="onScroll"
+    @scroll.passive="onScroll(); emit('closeNote')"
   >
     <textarea
       ref="inputProxy"
@@ -37,7 +37,7 @@
     >
       <div class="fj-grid-header-wrap" :style="{ width: `${totalWidth}px`, height: `${headerHeight}px` }">
         <div role="row" class="fj-grid-header">
-          <div role="columnheader" class="fj-grid-number fj-grid-header-number" title="行號">行</div>
+          <div role="columnheader" class="fj-grid-number fj-grid-header-number" title="行號">{{ display.sourceRows ? '原行' : '行' }}</div>
           <template v-for="item in renderedColumns" :key="item.column.id">
             <div v-if="item.gap" aria-hidden="true" :style="{ flex: '0 0 ' + item.gap + 'px' }" />
             <div
@@ -72,7 +72,13 @@
               @drop.prevent="onColDrop(item.column.id)"
               @dragend="dragColumnId = dragOverColumnId = null"
             >
-              <span class="truncate fj-heading-label">{{ item.column.label }}</span>
+              <span class="fj-heading-label" :class="{ 'current-label': selected?.columnId === item.column.id }">
+                <small v-if="display.letters">{{ item.column.sourceColumnLetter }}</small>
+                <span class="block truncate">{{ heading(item) }}</span>
+                <small v-if="!display.hideProgress" title="全表已填格數，計入 _ 和 ?，略過示例行">
+                  <template v-if="item.column.sourceRole === 'domestic' || item.column.sourceRole === 'external'">{{ item.column.filledCount ?? '–' }}</template>
+                </small>
+              </span>
               <button
                 type="button"
                 class="fj-pin"
@@ -93,9 +99,9 @@
                 aria-orientation="vertical"
                 :aria-label="`調整${item.column.label}列寬`"
                 :aria-valuenow="item.width"
-                aria-valuemin="56"
+                aria-valuemin="32"
                 aria-valuemax="640"
-                @keydown.left.prevent.stop="emit('resize', item.column.id, Math.max(56, item.width - 10))"
+                @keydown.left.prevent.stop="emit('resize', item.column.id, Math.max(32, item.width - 10))"
                 @keydown.right.prevent.stop="emit('resize', item.column.id, Math.min(640, item.width + 10))"
                 @pointerdown.prevent.stop="startResize($event, item)"
                 @click.stop
@@ -127,7 +133,7 @@
           class="fj-grid-number"
           tabindex="-1"
           :aria-label="`第 ${item.index + 1} 行`"
-          :class="{ 'fj-row-hit': searching && !matchColumns[item.id]?.length }"
+          :class="{ 'fj-row-hit': (searching || !!matchColumns[item.id]) && !matchColumns[item.id]?.length }"
           :title="rowTitle(item)"
           @dblclick.stop="locateHidden(item.id)"
           @click="emit('rowMenu', item.id, $event)"
@@ -136,7 +142,7 @@
           @keydown.context-menu.prevent.stop="openRowMenu(item.id, $event)"
         >
           <span>
-            {{ item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : '' }}
+            {{ display.sourceRows ? (item.row?.sourceRow ?? (item.row ? '新增' : '')) : item.index + 1 }}{{ hiddenMatch(item.id) ? '↗' : '' }}
             <sup v-if="item.row?.unresolvedCount" class="ml-1 text-warning">{{ item.row.unresolvedCount }}</sup>
           </span>
           <span
@@ -193,7 +199,7 @@
               :class="[valueAlignmentClass(column.column), { invisible: isEditing(item.id, column.column.id) }]"
               :text="displayValue(item.row.cells[column.column.id])"
               :definition="column.column.sourceColumnLetter === 'CZ'"
-              :density="density"
+              :brief="display.brief" :column="column.column"
             />
             <template v-if="!isEditing(item.id, column.column.id)">
               <span
@@ -216,15 +222,12 @@
                 class="fj-comment-mark"
                 :class="{ resolved: !item.row.cells[column.column.id]?.unresolvedCount }"
                 :aria-label="`${item.row.cells[column.column.id]?.unresolvedCount ?? 0} 則未歸檔，共 ${item.row.cells[column.column.id]?.commentCount} 則批註`"
-                :title="`${item.row.cells[column.column.id]?.unresolvedCount ?? 0} 則未歸檔，共 ${item.row.cells[column.column.id]?.commentCount} 則批註`"
-                @click.stop="
-                  emit('comments', {
-                    lexemeId: item.id,
-                    columnId: column.column.id,
-                  })
-                "
+                @pointerenter="emit('note', { lexemeId: item.id, columnId: column.column.id }, true)"
+                @pointerleave="emit('leaveNote')"
+                @pointerdown.stop
+                @dblclick.stop
+                @click.stop="emit('note', { lexemeId: item.id, columnId: column.column.id }, false)"
               >
-                ◥
               </button>
 
               <span
@@ -297,7 +300,7 @@ import type {
   WorkspacePresence,
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
-import { layoutColumns, gutterWidth, reorderBefore } from '~/utils/faanjyutView'
+import { densities, layoutColumns, gutterWidth, reorderBefore } from '~/utils/faanjyutView'
 import { parseGridText, readGridRows } from '~/utils/faanjyutGrid'
 import { useVirtualizer, defaultRangeExtractor } from '@tanstack/vue-virtual'
 import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
@@ -308,7 +311,6 @@ type LayoutColumn = ReturnType<typeof layoutColumns>['items'][number]
 
 const props = defineProps<{
   sense?: { row: string; symbol: string; columns: string[] } | null
-  survey?: boolean
   ids: string[]
   rows: WorkspaceRow[]
   columns: WorkspaceColumn[]
@@ -327,6 +329,7 @@ const props = defineProps<{
   writeEnabled: boolean
   loading: boolean
   failed: boolean
+  display: import('~/types/faanjyut-workspace').WorkspaceDisplay
   density: WorkspaceDensity
   isDark: boolean
   matchColumns: Record<string, string[]>
@@ -341,7 +344,7 @@ const emit = defineEmits<{
   select: [address: CellAddress | null]
   begin: [address: CellAddress, replacement?: string]
   input: [value: string]
-  advance: []
+  commit: [event: KeyboardEvent]
   finish: [cancel?: boolean]
   navigate: [dx: number, dy: number]
   editTab: [event: KeyboardEvent]
@@ -353,7 +356,9 @@ const emit = defineEmits<{
   cellMenu: [address: CellAddress, event: MouseEvent]
   rowMenu: [id: string, event: MouseEvent]
   toggleFreeze: [id: string]
-  comments: [address: CellAddress]
+  note: [address: CellAddress, preview: boolean]
+  leaveNote: []
+  closeNote: []
   copy: [address: CellAddress]
   pasteMatrix: [start: CellAddress, matrix: string[][], text: string]
   batchEdit: [items: Array<{ lexemeId: string; columnId: string; value: string }>]
@@ -366,8 +371,8 @@ const visibleIds = computed(() => new Set(props.columns.map(c => c.id)))
 function hiddenMatch(id: string) {
   return props.matchColumns[id]?.find(col => !visibleIds.value.has(col))
 }
-function rowTitle(item: { id: string; row?: WorkspaceRow }) {
-  return [item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
+function rowTitle(item: { index: number; id: string; row?: WorkspaceRow }) {
+  return ['結果行 ' + (item.index + 1), item.row?.sourceRow && '匯入時原表行 ' + item.row.sourceRow, item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
     item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未歸檔批註' : ''].filter(Boolean).join('，')
 }
 function locateHidden(lexemeId: string) {
@@ -387,20 +392,15 @@ const headerId = defineModel<string>('headerId', { default: '' })
 const dragColumnId = ref<string | null>(null)
 const dragOverColumnId = ref<string | null>(null)
 const scrollingIndicator = ref('')
-const headerHeight = 32
-
-const rowHeight = computed(() => {
-  switch (props.density) {
-    case 'ultra':
-      return 32
-    case 'compact':
-      return 38
-    case 'comfortable':
-      return 68
-    default:
-      return 44
-  }
-})
+const headerHeight = computed(() => 28 + (props.display.letters ? 15 : 0) + (props.display.hideProgress ? 0 : 16))
+const rowHeight = computed(() => densities[props.density].height)
+const shortNames: Record<string, string> = { I: '標', J: '訓', K: '繁', M: 'IDS', A: '綜' }
+function heading(item: LayoutColumn) {
+  const c = item.column
+  if (props.display.brief && c.sourceColumnLetter === 'CZ') return '簡釋'
+  if (c.label.length * 12 + 8 <= item.width || c.customLabel) return c.label
+  return shortNames[c.sourceColumnLetter ?? ''] || c.shortLabel || c.label
+}
 
 let observer: ResizeObserver | undefined
 let resizeRaf = 0
@@ -417,7 +417,7 @@ let compositionBlur: {
 
 const rowMap = computed(() => new Map(props.rows.map((row) => [row.id, row])))
 const rawFrozenSet = computed(() => new Set(props.frozenColumnIds))
-const geometry = computed(() => layoutColumns(props.columns, props.widths, props.frozenColumnIds, viewportWidth.value))
+const geometry = computed(() => layoutColumns(props.columns, props.widths, props.frozenColumnIds, viewportWidth.value, props.density))
 const layout = computed(() => geometry.value.items)
 const totalWidth = computed(() => geometry.value.width)
 const suspended = computed(() => geometry.value.suspended)
@@ -447,8 +447,8 @@ const virtualRows = useVirtualizer<HTMLElement, HTMLElement>(computed(() => {
     getScrollElement: () => viewport.value ?? null,
     getItemKey: rowKey.value,
     estimateSize: () => rowHeight.value,
-    paddingStart: headerHeight,
-    scrollPaddingStart: headerHeight,
+    paddingStart: headerHeight.value,
+    scrollPaddingStart: headerHeight.value,
     overscan: 6,
     rangeExtractor(range: Parameters<typeof defaultRangeExtractor>[0]) {
       const indices = defaultRangeExtractor(range)
@@ -468,11 +468,11 @@ const renderedRows = computed(() => virtualRows.value.getVirtualItems().map(({ i
 }))
 
 function rowAt(offset: number) {
-  return virtualRows.value.getVirtualItemForOffset(offset + headerHeight)?.index ?? 0
+  return virtualRows.value.getVirtualItemForOffset(offset + headerHeight.value)?.index ?? 0
 }
 
 function rowTop(index: number) {
-  return (virtualRows.value.measurementsCache[index]?.start ?? headerHeight) - headerHeight
+  return (virtualRows.value.measurementsCache[index]?.start ?? headerHeight.value) - headerHeight.value
 }
 
 const rowIndexMap = computed(() => new Map(props.ids.map((id, i) => [id, i])))
@@ -486,7 +486,7 @@ const inputPosition = computed(() => {
   const y = row == null ? scrollTop.value : rowTop(row)
   return {
     left: Math.max(scrollLeft.value + gutterWidth, Math.min(x, scrollLeft.value + viewportWidth.value - 8)) + 'px',
-    top: Math.max(scrollTop.value + headerHeight, Math.min(y + headerHeight, scrollTop.value + viewportHeight.value - 24)) + 'px',
+    top: Math.max(scrollTop.value + headerHeight.value, Math.min(y + headerHeight.value, scrollTop.value + viewportHeight.value - 24)) + 'px',
   }
 })
 
@@ -536,7 +536,7 @@ function presenceTitle(id: string, columnId: string) {
 }
 const visibleRange = computed(() => ({
   start: rowAt(scrollTop.value),
-  end: rowAt(scrollTop.value + viewportHeight.value - headerHeight - 1) + 1,
+  end: rowAt(scrollTop.value + viewportHeight.value - headerHeight.value - 1) + 1,
 }))
 
 const remotePositions = computed(() => {
@@ -566,6 +566,7 @@ const personColor = (id: string) =>
 
 function columnTitle(column: WorkspaceColumn) {
   const meta = resolveFaanjyutColumnMeta(column)
+  if (column.sourceColumnLetter === 'I') return '行標記，問題詳情見此格備註'
   return [...new Set([column.sourceColumnLetter, column.label, column.fullName, column.rawLabel, ...meta.aliases].filter(Boolean))].join('，')
 }
 
@@ -609,11 +610,14 @@ function cellStyle(item: LayoutColumn, row?: WorkspaceRow) {
     cell?.state,
     value,
     props.isDark,
+    props.display.darkEmpty,
   )
 
   return {
     ...columnPosition(item),
     zIndex,
+    fontSize: densities[props.density].font + 'px',
+    paddingInline: item.width < 65 ? '2px' : '4px',
     backgroundColor: palette.backgroundColor,
     color: palette.color,
     ...(palette.backgroundImage ? { backgroundImage: palette.backgroundImage } : {}),
@@ -636,7 +640,7 @@ function fitEditor() {
   if (!el || !viewport.value || !el.parentElement) return
   const parent = el.parentElement.getBoundingClientRect()
   const bounds = viewport.value.getBoundingClientRect()
-  const top = bounds.top + headerHeight
+  const top = bounds.top + headerHeight.value
   if (parent.bottom < top || parent.top > bounds.bottom) return
   el.style.height = 'auto'
   const height = Math.min(240, bounds.bottom - top, Math.max(el.scrollHeight + 4, rowHeight.value))
@@ -748,7 +752,7 @@ function onScroll() {
   const dy = Math.abs(scrollTop.value - viewport.value.scrollTop)
   scrollLeft.value = viewport.value.scrollLeft
   if (dx >= 60 && dx > dy) {
-    const visible = layout.value.filter(c => !c.frozen && c.left + c.width > scrollLeft.value + gutterWidth && c.left < scrollLeft.value + viewportWidth.value)
+    const visible = layout.value.filter(c => !c.frozen && c.left + c.width > scrollLeft.value + gutterWidth + c.before && c.left < scrollLeft.value + viewportWidth.value)
     if (visible.length) showIndicator(visible[0]!.column.label + ' — ' + visible.at(-1)!.column.label)
   }
   if (!dy) return
@@ -757,13 +761,13 @@ function onScroll() {
   const topIndex = rowAt(scrollTop.value)
   const topRow = props.ids[topIndex] ? rowMap.value.get(props.ids[topIndex]!) : undefined
   if (dy >= rh && dy >= dx && props.ids.length) {
-    const label = topRow?.representativeChar?.display || topRow?.sourceKey || ''
+    const label = topRow?.compositePronunciation?.display || topRow?.sourceKey || ''
     showIndicator('第 ' + (topIndex + 1) + ' / ' + props.ids.length.toLocaleString() + ' 行，' + label)
   }
   cancelAnimationFrame(frame)
   frame = requestAnimationFrame(() => {
     if (!composing.value && props.ids.length) {
-      emit('viewport', rowAt(scrollTop.value + (viewportHeight.value - headerHeight) / 2))
+      emit('viewport', rowAt(scrollTop.value + (viewportHeight.value - headerHeight.value) / 2))
     }
   })
 }
@@ -781,7 +785,7 @@ function reveal(address: CellAddress) {
   if (index === undefined) return
   const top = rowTop(index)
   const height = virtualRows.value.measurementsCache[index]?.size ?? rowHeight.value
-  const available = el.clientHeight - headerHeight
+  const available = el.clientHeight - headerHeight.value
   const readingLongRow = height > available && top <= el.scrollTop && top + height > el.scrollTop
   if (!readingLongRow && (top < el.scrollTop || top + height > el.scrollTop + available)) {
     el.scrollTop = top < el.scrollTop ? top : top + Math.min(height - available, 0)
@@ -875,6 +879,11 @@ function onGridKey(event: KeyboardEvent) {
     emit('openCommandPalette')
     return
   }
+  if (mod && event.altKey && key === 'm' && props.selected) {
+    event.preventDefault()
+    emit('note', props.selected, false)
+    return
+  }
   if (mod && key === 'c' && props.selected) {
     event.preventDefault()
     emit('copy', props.selected)
@@ -932,7 +941,7 @@ function onGridKey(event: KeyboardEvent) {
     event.preventDefault()
     const index = rowIndexMap.value.get(props.selected.lexemeId) ?? 0
     const step = event.key === 'PageUp' ? -1 : 1
-    const next = rowAt(rowTop(index) + step * (viewportHeight.value - headerHeight))
+    const next = rowAt(rowTop(index) + step * (viewportHeight.value - headerHeight.value))
     emit('navigate', 0, next === index ? step : next - index)
     return
   }
@@ -1011,7 +1020,7 @@ function editorInput(event: Event, lexemeId: string, columnId: string) {
 function onEditorKey(event: KeyboardEvent, lexemeId: string, columnId: string) {
   if (!matchesEditor(event, lexemeId, columnId)) return
   if (event.isComposing || composing.value) return
-  if (event.key === 'Enter' && (event.altKey || event.shiftKey)) {
+  if (event.key === 'Enter' && event.altKey) {
     event.preventDefault()
     const input = event.currentTarget as HTMLTextAreaElement
     input.setRangeText('\n', input.selectionStart, input.selectionEnd, 'end')
@@ -1020,12 +1029,7 @@ function onEditorKey(event: KeyboardEvent, lexemeId: string, columnId: string) {
   }
   if (event.key === 'Enter') {
     event.preventDefault()
-    if (props.survey && (event.ctrlKey || event.metaKey)) {
-      emit('advance')
-      return
-    }
-    emit('finish', false)
-    void nextTick(focusGrid)
+    emit('commit', event)
   } else if (event.key === 'Escape') {
     event.preventDefault()
     emit('finish', true)
@@ -1117,7 +1121,7 @@ function startResize(event: PointerEvent, item: LayoutColumn) {
     emit(
       'resize',
       item.column.id,
-      Math.max(56, Math.min(640, width + next.clientX - start)),
+      Math.max(32, Math.min(640, width + next.clientX - start)),
     )
   const onEnd = () => {
     window.removeEventListener('pointermove', onMove)
@@ -1140,7 +1144,7 @@ function clearCompositionState() {
   pendingSelect = null
 }
 
-watch([rowHeight, () => layout.value.find(c => c.column.sourceColumnLetter === 'CZ')?.width], () => {
+watch([rowHeight, headerHeight, () => props.display.brief, () => layout.value.find(c => c.column.sourceColumnLetter === 'CZ')?.width], () => {
   const index = visibleRange.value.start
   virtualRows.value.measure()
   if (props.ids.length) scrollToRow(index)
@@ -1221,8 +1225,9 @@ defineExpose({
 
 <style scoped>
 .fj-grid-number.fj-row-hit { color: var(--jc-accent); font-weight: 700; text-decoration: underline; }
-.fj-comment-mark.resolved { color: var(--fj-muted); }
+.fj-comment-mark.resolved { color: #a8b1c0; }
 .fj-grid {
+  isolation: isolate;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -1244,7 +1249,7 @@ defineExpose({
 .fj-grid-header {
   position: absolute;
   left: 0;
-  height: 32px;
+  height: 100%;
   display: flex;
   align-items: stretch;
 }
@@ -1252,12 +1257,12 @@ defineExpose({
   position: relative;
   min-width: 0;
   top: 0;
-  height: 32px;
+  height: 100%;
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 2px;
-  padding: 0 9px 0 6px;
+  padding: 0 3px;
   border-right: 1px solid var(--fj-grid-head-border);
   border-bottom: 2px solid var(--fj-grid-head-bottom);
   font-size: 12px;
@@ -1267,6 +1272,8 @@ defineExpose({
 .fj-grid-heading.fj-col-drag-over {
   box-shadow: inset 3px 0 0 var(--jc-accent);
 }
+.fj-heading-label small { display: block; height: 15px; line-height: 15px; font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.current-label > span { text-decoration: underline 2px; text-underline-offset: 2px; }
 .fj-heading-label {
   flex: 1;
   min-width: 0;
@@ -1299,7 +1306,7 @@ defineExpose({
   content: '';
   position: absolute;
   inset: 0;
-  background: rgba(211, 41, 19, 0.045);
+  border-block: 1px solid color-mix(in srgb, currentColor 32%, transparent);
   pointer-events: none;
 }
 .fj-grid-pinned {
@@ -1400,14 +1407,19 @@ defineExpose({
   background: var(--jc-accent);
 }
 .fj-pin {
+  position: absolute;
+  top: 0;
+  right: 5px;
+  line-height: 14px;
   font-size: 9px;
   opacity: 0;
   cursor: pointer;
   flex-shrink: 0;
 }
 .fj-grid-heading:hover .fj-pin,
-.fj-pin:focus-visible,
-.fj-pin.active {
+.fj-pin:focus-visible {
+  background: var(--fj-editor-bg);
+  color: var(--fj-ink);
   opacity: 0.85;
 }
 .fj-badge-bottom-right {
@@ -1425,13 +1437,23 @@ defineExpose({
   position: absolute;
   top: 0;
   right: 0;
-  padding: 0 2px;
-  line-height: 11px;
-  font-size: 10px;
-  background: #0f172a;
+  width: 16px;
+  height: 16px;
   color: #fbbf24;
   cursor: pointer;
   z-index: 8;
+}
+.fj-comment-mark::before, .fj-comment-mark::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  right: 0;
+  border-left: 10px solid transparent;
+  border-top: 10px solid #0f172a;
+}
+.fj-comment-mark::after {
+  border-width: 7px 0 0 7px;
+  border-top-color: currentColor;
 }
 .fj-error-mark {
   position: absolute;

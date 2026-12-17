@@ -140,11 +140,11 @@ describe('faanjyut/matrix canEditColumn', () => {
     expect(canEditColumn(col('zhongshan'), user)).toBe(false)
   })
 
-  it('external 列 admin 可編輯，非 admin 不可（含命中方言）', () => {
+  it('已登入成員皆可編輯域外列', () => {
     const extCol = col('ext_thai', { sourceRole: 'external', dialectId: 'taishan', languageCode: 'th' })
     expect(canEditColumn(extCol, admin)).toBe(true)
     const user: MatrixUser = { role: 'contributor', dialectPermissions: [{ dialectName: 'taishan' }] }
-    expect(canEditColumn(extCol, user)).toBe(false)
+    expect(canEditColumn(extCol, user)).toBe(true)
   })
 
   it('inactive 列不可編輯（含 admin 與有權限用戶）', () => {

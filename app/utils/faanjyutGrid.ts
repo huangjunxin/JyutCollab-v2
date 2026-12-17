@@ -1,5 +1,5 @@
 import type { CellAddress, WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
-import { parseFaanjyutSenses } from '~shared/faanjyut-senses'
+import { definitionLines } from '~shared/faanjyut-senses'
 import { faanJyutCellInputValue } from './faanjyutFormat'
 
 export function isLanguageColumn(col?: WorkspaceColumn) {
@@ -58,16 +58,14 @@ export async function readGridRows(ids: string[], columnIds: string[], loaded: W
 export const keyedHeader = ['sourceKey', '代表字', 'columnId', '原狀態', '原版本', '原文']
 export type CopyFormat = 'raw' | 'display' | 'keyed'
 
-function displayText(value: string, state: string | undefined, definition: boolean) {
+function displayText(value: string, state: string | undefined, definition: boolean, brief: boolean) {
   if (state === 'absent' || value === '_') return '—'
   if (state === 'cleared') return '∅'
   if (!definition || !value) return value
-  const { senses } = parseFaanjyutSenses(value)
-  const numbered = senses.length > 1 || /\{\d+\}/.test(value)
-  return senses.map(s => numbered ? s.index + '. ' + s.text : s.text).join('\n') || value
+  return definitionLines(value, brief).map(s => (s.index ? s.index + '. ' : '') + s.text).join('\n')
 }
 
-export function copyGridText(rows: Map<string, WorkspaceRow>, cells: CellAddress[], format: CopyFormat = 'raw', definitionId?: string) {
+export function copyGridText(rows: Map<string, WorkspaceRow>, cells: CellAddress[], format: CopyFormat = 'raw', definitionId?: string, brief = false) {
   const lines: string[][] = []
   if (format === 'keyed') lines.push(keyedHeader)
   let current = ''
@@ -86,7 +84,7 @@ export function copyGridText(rows: Map<string, WorkspaceRow>, cells: CellAddress
         columnId, cell?.state ?? 'null', String(cell?.version ?? 0), value,
       ].map(encodeGridText))
     } else {
-      lines.at(-1)!.push(encodeGridText(format === 'display' ? displayText(value, cell?.state, columnId === definitionId) : value))
+      lines.at(-1)!.push(encodeGridText(format === 'display' ? displayText(value, cell?.state, columnId === definitionId, brief) : value))
     }
   }
   return lines.map(row => row.length === 1 && row[0] === '' ? '""' : row.join('\t')).join('\n')

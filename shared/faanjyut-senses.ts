@@ -27,6 +27,37 @@ export function normalizeDefinition(value: string): string {
   return text.endsWith('$') && !stack.length ? result.slice(0, -1).trimEnd() : result
 }
 
+function senseGloss(text: string): string {
+  const stack: string[] = []
+  let gloss = ''
+  for (const char of text) {
+    if (!stack.length && (char === '：' || char === '『' || (char === ':' && !/\d$/.test(gloss)))) break
+    if (char === stack.at(-1)) {
+      const example = stack[0] === '〕'
+      stack.pop()
+      if (example) continue
+    } else if (closing[char]) stack.push(closing[char]!)
+    if (stack[0] !== '〕') gloss += char
+  }
+  return stack.length ? text : gloss.trim()
+}
+
+export function definitionLines(text: string, brief = false) {
+  let { senses, warnings } = parseFaanjyutSenses(text)
+  if (brief && warnings.length) {
+    const repaired = text.replace(/〔([^〔〕；：]*～[^〔〕；：]*?)[］）]/gu, '〔$1〕')
+      .replace(/〔([^〔〕；：（～]+)）/gu, '（$1）')
+      .replace(/⟨([^⟨⟩；：]+)〉/gu, '⟨$1⟩')
+      .replace(/[(（]([^()（）；：]+)[）〕]/gu, '（$1）')
+    senses = parseFaanjyutSenses(repaired).senses
+  }
+  if (!senses.length || (!brief && warnings.length)) return [{ index: null, text }]
+  const lines = brief ? senses.map(s => ({ index: s.index, text: senseGloss(s.text) })).filter(s => s.text) : senses
+  if (!lines.length) return [{ index: null, text: '' }]
+  const numbered = lines.length > 1 || /\{\d+\}/.test(text)
+  return lines.map(s => ({ index: numbered ? s.index : null, text: s.text }))
+}
+
 export function parseFaanjyutSenses(definition: string): FaanjyutSenseParseResult {
   const text = normalizeDefinition(definition)
   const senses: FaanjyutSense[] = []

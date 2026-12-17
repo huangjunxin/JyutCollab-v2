@@ -6,6 +6,8 @@ interface Progress {
   columnId: string
   preset: string | null
   params: Record<string, string>
+  up?: boolean
+  bottom?: boolean
   cursor?: string
   next?: string
   deferred: Record<string, string>
@@ -93,7 +95,7 @@ export function useFaanjyutSurvey(
   function rememberPosition(id: string) {
     if (!active.value) return
     active.value.cursor = id
-    active.value.next = orderedIds.value[positions.value.get(id) ?? 0]
+    active.value.next = orderedIds.value[(positions.value.get(id) ?? 0) - (active.value.up ? 2 : 0)]
     persist()
   }
   watch(current, id => { if (id && !busy.value) rememberPosition(id) })
@@ -101,18 +103,20 @@ export function useFaanjyutSurvey(
   async function seek(direction = 1, start?: number) {
     if (!active.value || busy.value || workspace.loading.value || workspace.queryFailed.value) return
     const ids = orderedIds.value
-    let i = start ?? (ids.indexOf(current.value ?? active.value.cursor ?? '') + direction)
+    const step = active.value.up ? -direction : direction
+    const currentIndex = ids.indexOf(current.value ?? active.value.cursor ?? '')
+    let i = start ?? (currentIndex < 0 ? (active.value.up ? ids.length - 1 : 0) : currentIndex + step)
     const token = generation
     busy.value = true
     try {
-      for (; i >= 0 && i < ids.length; i += direction) {
+      for (; i >= 0 && i < ids.length; i += step) {
         const id = ids[i]!
         if (direction > 0 && status(id) !== '餘下') continue
         await view.locate(address(id))
         if (token !== generation || workspace.error.value) return
         const cell = workspace.getCell(address(id))
-        if (!cell) return
-        if (direction > 0 && cell.state !== 'null') {
+        if (current.value !== id) return
+        if (direction > 0 && cell && cell.state !== 'null' && !(cell.state === 'normal' && !cell.raw)) {
           fillResults.set(id, 'other')
           continue
         }
@@ -133,7 +137,7 @@ export function useFaanjyutSurvey(
     }
   }
 
-  async function start(columnId: string, resume?: Progress) {
+  async function start(columnId: string, resume?: Progress, bottom = false) {
     const column = columns.value.find(c => c.id === columnId)
     if (!column?.canEdit || !workspace.writeEnabled.value) {
       toast.add({ title: '此列目前無法補錄，仍可查看資料', color: 'warning' })
@@ -142,7 +146,12 @@ export function useFaanjyutSurvey(
     }
     view.remember()
     await workspace.parkDraft()
-    const cursor = resume?.cursor ?? selected.value?.lexemeId
+    const up = resume?.up ?? (bottom || workspace.preferences.value.display.enterUp)
+    const cursor = bottom ? undefined : resume?.cursor ?? selected.value?.lexemeId
+    if (bottom) {
+      query.sortBy = 'matrixOrder'
+      query.sortDir = 'asc'
+    }
     const before = orderedIds.value
     if (resume) {
       Object.assign(query, workspaceQuery(resume.params))
@@ -152,11 +161,12 @@ export function useFaanjyutSurvey(
     const params = queryParams(query)
     if (query.cellFilter) params.columns = workspace.filterColumns.value.join(',')
     const prior = recent.value.find(t => t.columnId === columnId && t.preset === preset)
-    const progress = resume ?? { columnId, preset, params, deferred: prior?.deferred ?? {} }
+    const progress = resume ?? { columnId, preset, params, up, bottom, deferred: prior?.deferred ?? {} }
     recent.value = [progress, ...recent.value.filter(t => t.columnId !== columnId || t.preset !== preset)].slice(0, 3)
     active.value = recent.value[0]
     fillResults.clear()
     workspace.temporaryColumns.value = []
+    workspace.fromBottom.value = !!progress.bottom
     fillColumn.value = columnId
     persist()
     const token = ++generation
@@ -169,10 +179,10 @@ export function useFaanjyutSurvey(
     if (index < 0 && resume?.next) index = ids.indexOf(resume.next)
     if (index < 0 && cursor && !resume) {
       const candidates = new Set(ids)
-      const next = before.slice(before.indexOf(cursor)).find(id => candidates.has(id))
-      index = next ? ids.indexOf(next) : 0
+      const next = (up ? before.slice(0, before.indexOf(cursor) + 1).reverse() : before.slice(before.indexOf(cursor))).find(id => candidates.has(id))
+      index = next ? ids.indexOf(next) : -1
     }
-    await seek(1, Math.max(0, index))
+    await seek(1, index >= 0 ? index : up ? ids.length - 1 : 0)
   }
 
   function stop() {
@@ -180,6 +190,7 @@ export function useFaanjyutSurvey(
     busy.value = false
     review.value = false
     active.value = undefined
+    workspace.fromBottom.value = false
     fillColumn.value = ''
     fillResults.clear()
   }

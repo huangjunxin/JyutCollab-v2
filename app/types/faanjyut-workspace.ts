@@ -56,6 +56,7 @@ export interface WorkspaceRow {
   unresolvedCount?: number
   archive?: { reason: string; userDisplay?: string; createdAt?: string; canRestore: boolean }
   id: string
+  sourceRow?: number
   sourceKey?: string
   definitionRaw?: string
   representativeChar?: { raw?: string; display?: string }
@@ -107,10 +108,22 @@ export interface WorkspacePreset {
   frozenColumnIds: string[]
   density?: WorkspaceDensity
   filters?: WorkspaceFilterSnapshot
+  pinned?: boolean
   builtin?: boolean
 }
 
+export interface WorkspaceDisplay {
+  brief?: boolean
+  darkEmpty?: boolean
+  hideProgress?: boolean
+  sourceRows?: boolean
+  letters?: boolean
+  enterUp?: boolean
+}
+
 export interface WorkspacePreferences {
+  display: WorkspaceDisplay
+  references: string[]
   matrixColumns: string[]
   widths: Record<string, number>
   presets: WorkspacePreset[]

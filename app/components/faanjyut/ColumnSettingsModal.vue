@@ -14,14 +14,14 @@
             <input
               v-model="personal"
               type="number"
-              min="56"
+              min="32"
               max="640"
               :placeholder="'跟隨預設 (' + shared + ' px)'"
             />
           </label>
           <label v-if="admin">
             全體預設列寬
-            <input v-model="shared" type="number" min="56" max="640" required />
+            <input v-model="shared" type="number" min="32" max="640" required />
           </label>
           <button v-if="personal !== ''" type="button" class="reset" @click="personal = ''">跟隨預設</button>
         </section>
@@ -84,7 +84,7 @@
 </template>
 
 <script setup lang="ts">
-import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
+import type { WorkspaceColumn, WorkspaceDensity } from '~/types/faanjyut-workspace'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import {
   contrastRatio,
@@ -102,11 +102,12 @@ const props = defineProps<{
   isAdmin: boolean
   open: boolean
   column: WorkspaceColumn | null
+  density: WorkspaceDensity
   width?: number
 }>()
 const emit = defineEmits<{ 'update:open': [boolean]; saved: []; resize: [id: string, width: number | null] }>()
 const admin = computed(() => props.writeEnabled && props.isAdmin)
-const canNote = computed(() => props.writeEnabled && (props.isAdmin || props.column?.canEdit))
+const canNote = computed(() => props.writeEnabled && (props.isAdmin || (props.column?.canEdit && ['domestic', 'external'].includes(props.column.sourceRole))))
 const shared = ref(0)
 const personal = ref<number | ''>('')
 
@@ -163,7 +164,7 @@ watch(
   () => [props.open, props.column] as const,
   ([open, column]) => {
     if (!open || !column) return
-    shared.value = defaultWidth(column)
+    shared.value = defaultWidth(column, props.density)
     personal.value = props.width ?? ''
     label.value = column.label
     shortLabel.value = column.shortLabel ?? ''
@@ -187,7 +188,7 @@ async function save() {
   if (canNote.value && note.value !== (column.sourceMeta?.note ?? '')) changes.note = note.value
   if (admin.value) {
     const meta = resolveFaanjyutColumnMeta(column)
-    if (shared.value !== defaultWidth(column)) changes.defaultWidth = shared.value
+    if (shared.value !== defaultWidth(column, props.density)) changes.defaultWidth = shared.value
     if (label.value !== column.label) {
       if (meta.role === 'meta') changes.displayLabel = label.value === meta.displayLabel ? '' : label.value
       else changes.label = label.value

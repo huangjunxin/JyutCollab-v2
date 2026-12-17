@@ -283,6 +283,8 @@ export async function writeWorkspaceCell(
           columnId: column.id,
           value,
           state,
+          previousState: current.state,
+          previousValue: current.value,
           version: nextVersion,
           userId: user.id
         },

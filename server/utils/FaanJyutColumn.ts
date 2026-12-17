@@ -95,7 +95,7 @@ const FaanJyutColumnSchema = new mongoose.Schema<IFaanJyutColumn>({
   sourceRole: { type: String, enum: ['domestic', 'external', 'boundary', 'meta', 'check', 'skipped'], required: true },
   projectionTarget: { type: String, enum: ['entry', 'externalEtymon', 'lexemeMeta', 'link', 'comment', 'none', 'custom'], required: true },
   label: { type: String, required: true },
-  defaultWidth: { type: Number, min: 56, max: 640 },
+  defaultWidth: { type: Number, min: 32, max: 640 },
   displayLabel: { type: String },
   shortLabel: { type: String },
   fullName: { type: String },

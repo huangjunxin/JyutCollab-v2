@@ -1,5 +1,5 @@
 <template>
-  <UModal :open="true" title="按詞條鍵貼入" :ui="{ content: 'max-w-5xl' }" @update:open="v => { if (!v) emit('close') }">
+  <UModal :open="true" title="對照詞條鍵貼入" :ui="{ content: 'max-w-5xl' }" @update:open="v => { if (!v) emit('close') }">
     <template #body>
       <div class="space-y-3">
         <div class="flex flex-wrap items-center gap-3 text-sm">

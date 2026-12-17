@@ -1,9 +1,3 @@
-/**
- * GET /api/faanjyut/locate-cell?cell=<sourceCell>&perPage=<n>（審計 M64，2026-08-07）
- * 導入報告 sourceCell → 矩陣定位：查 cell_state.source.sourceCell → lexeme → matrixOrder →
- * 按排序位置計算所在頁（同 matrixOrder 詞條按 id 次排序，頁碼為近似值）。
- * 找不到 → 404。要求登錄。
- */
 import { z } from 'zod'
 import { Lexeme } from '../../utils/Lexeme'
 import { FaanJyutCellState } from '../../utils/FaanJyutCellState'
@@ -12,7 +6,6 @@ import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 
 const QuerySchema = z.object({
   cell: z.string().trim().min(1, '缺少 cell 參數'),
-  // 2026-08-07 無限滾動（方案 A）：與 matrix.get.ts 的 perPage 上限一致（前端每塊 200 行）
   perPage: z.coerce.number().int().min(1).max(200).default(50)
 })
 
@@ -29,19 +22,21 @@ export default defineEventHandler(async (event) => {
   const { cell, perPage } = validated.data
 
   await connectDB()
-  const cellState = await FaanJyutCellState.findOne({ 'source.sourceCell': cell })
-    .select('lexemeId source.sourceCell')
-    .lean()
-  if (!cellState) {
-    throw createError({ statusCode: 404, message: `找不到原表格 ${cell} 對應的格` })
-  }
+  const coordinate = /^(?:[A-Za-z]+)?(\d+)$/.exec(cell)
+  const key = cell.startsWith('>') || cell.startsWith('JC-')
+  const cellState = !coordinate && !key
+    ? await FaanJyutCellState.findOne({ 'source.sourceCell': cell }).select('lexemeId').lean()
+    : null
+  if (!coordinate && !key && !cellState)
+    throw createError({ statusCode: 404, message: '找不到指定的原表格' })
 
   const lexeme = await Lexeme.findOne({
-    id: cellState.lexemeId,
+    ...(coordinate ? { 'meta.sourceRow': Number(coordinate[1]) }
+      : key ? { 'meta.sourceKey': cell } : { id: cellState!.lexemeId }),
     'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
     'status.publicationStatus': { $ne: 'archived' }
   })
-    .select('meta.matrixOrder meta.sourceKey')
+    .select('id meta.matrixOrder meta.sourceKey')
     .lean()
   if (!lexeme) {
     throw createError({ statusCode: 404, message: `原表格 ${cell} 對應的詞條不存在` })
@@ -63,7 +58,7 @@ export default defineEventHandler(async (event) => {
     success: true,
     data: {
       sourceCell: cell,
-      lexemeId: cellState.lexemeId,
+      lexemeId: lexeme.id,
       sourceKey: (lexeme.meta as { sourceKey?: string }).sourceKey ?? null,
       matrixOrder,
       page,

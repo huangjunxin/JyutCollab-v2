@@ -59,6 +59,7 @@
         網格
       </button>
       <button class="fj-m-chip" type="button" @click="emit('reconnect')">{{ syncLabel }}</button>
+      <slot name="display" />
       <span class="fj-m-count">{{ totalRows.toLocaleString() }} 行 <span class="ml-2">{{ visibleColumns.length }} 列</span></span>
       <button
         v-if="draftCount > 0"
@@ -66,7 +67,7 @@
         class="fj-m-chip warn"
         @click="emit('openDrafts')"
       >
-        未完成 {{ draftCount }}
+        草稿與待辦 {{ draftCount }}
       </button>
       <button type="button" class="fj-m-chip" @click="emit('openActivity')">
         最近修改
@@ -80,7 +81,7 @@
         <header class="fj-m-card-head">
           <button
             type="button"
-            class="fj-m-headword jc-headword-rare-font" :class="{ 'ring-1': isCurrent(row, 'K') }"
+            v-if="visibleColumns.some(c => c.sourceColumnLetter === 'K')" class="fj-m-headword jc-headword-rare-font" :class="{ 'ring-1': isCurrent(row, 'K') }"
             @click="openHeader(row, 'K')"
           >
             {{ row.representativeChar?.display || row.representativeChar?.raw || '—' }}
@@ -101,7 +102,7 @@
         </header>
 
         <button type="button" class="fj-m-def" @click="openHeader(row, 'CZ')">
-          <FaanjyutCellText definition :text="row.definitionRaw || '—'" />
+          <FaanjyutCellText definition :brief="display.brief" :text="row.definitionRaw || '—'" />
         </button>
         <div class="fj-m-dialects">
           <button
@@ -114,9 +115,9 @@
           >
             <span class="fj-m-d-label" :style="swatchStyle(col)">{{ col.label }}</span>
             <span class="fj-m-d-val">
-              <FaanjyutCellText :text="cellDisplay(row.cells[col.id])" />
+              <FaanjyutCellText :column="col" :text="cellDisplay(row.cells[col.id])" />
               <span v-if="row.cells[col.id]?.commentCount" class="fj-m-c-badge">
-                {{ row.cells[col.id]?.unresolvedCount || 0 }} 未歸檔 / {{ row.cells[col.id]?.commentCount }}
+                備註 {{ row.cells[col.id]?.commentCount }}
               </span>
             </span>
           </button>
@@ -143,9 +144,10 @@
           <header class="fj-m-sheet-head">
             <div class="fj-m-sheet-title">
               <span class="jc-headword-rare-font text-lg font-bold">
-                {{ sheetRow.representativeChar?.display || sheetRow.sourceKey }}
+                {{ sheetRow.compositePronunciation?.display || sheetRow.compositePronunciation?.raw || sheetRow.sourceKey }}
               </span>
               <span class="fj-m-d-label" :style="swatchStyle(sheetCol)">{{ sheetCol.label }}</span>
+              <small v-if="isLanguageColumn(sheetCol) && !display.hideProgress">已填 {{ sheetCol.filledCount }}</small>
             </div>
             <button type="button" class="fj-m-icon-btn" aria-label="關閉" @click="closeSheet()">
               ×
@@ -167,6 +169,7 @@
             />
 
             <div v-if="editing" class="fj-m-sym-row">
+              <FaanjyutNotationGuide :column="sheetCol" />
               <button
                 v-for="(sym, i) in symbols" :key="i" :title="sym.hint || sym.label"
                 type="button"
@@ -194,6 +197,7 @@
               </template>
               <template v-else-if="!fillColumn && isLanguageColumn(sheetCol)">
                 <button v-if="sheetCol.canEdit && writeEnabled" class="fj-m-action-btn" @click="closeSheet(); emit('survey', sheetCol.id)">補錄此列</button>
+                <button v-if="sheetCol.canEdit && writeEnabled" class="fj-m-action-btn" @click="closeSheet(); emit('survey', sheetCol.id, true)">從表底往上填</button>
                 <button class="fj-m-action-btn" @click="closeSheet(); emit('compare', sheetCol.id)">與另一地比較</button>
               </template>
               <button
@@ -302,6 +306,7 @@
               />
               <span class="fj-m-swatch" :style="swatchStyle(col)" />
               <span class="flex-1 truncate">{{ col.label }}</span>
+              <span v-if="isLanguageColumn(col) && !display.hideProgress" class="tabular-nums text-xs">{{ col.filledCount }}</span>
               <span v-if="col.canEdit" class="fj-m-edit-pill">可寫</span>
             </label>
           </div>
@@ -337,6 +342,7 @@ const props = defineProps<{
   error: string
   rows: WorkspaceRow[]
   columns: WorkspaceColumn[]
+  display: import('~/types/faanjyut-workspace').WorkspaceDisplay
   visibleColumns: WorkspaceColumn[]
   visibleColumnIds: string[]
   windowStart: number
@@ -366,7 +372,7 @@ const emit = defineEmits<{
   finish: []
   advance: []
   skip: []
-  survey: [id: string]
+  survey: [id: string, bottom?: boolean]
   compare: [id: string]
   park: []
   reconnect: []
@@ -398,7 +404,7 @@ const showSheetPhon = ref(false)
 const cardScrollEl = ref<HTMLElement>()
 
 const definitionMode = computed(() => sheetCol.value?.sourceColumnLetter === 'CZ')
-const symbols = computed(() => senseSymbols(definitionMode.value ? sheetValue.value : sheetRow.value?.definitionRaw || '', definitionMode.value))
+const symbols = computed(() => senseSymbols(definitionMode.value ? sheetValue.value : sheetRow.value?.definitionRaw || '', definitionMode.value, sheetCol.value))
 watch(inputEl, el => focusEditor(el, props.editing), { flush: 'post' })
 
 function isCurrent(row: WorkspaceRow, letter: string) {

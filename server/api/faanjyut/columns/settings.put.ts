@@ -18,7 +18,7 @@ const Body = z.object({
         id: z.string().min(1),
         label: z.string().trim().min(1).max(100).optional(),
         displayLabel: z.string().trim().max(100).optional(),
-        defaultWidth: z.number().int().min(56).max(640).optional(),
+        defaultWidth: z.number().int().min(32).max(640).optional(),
         shortLabel: z.string().max(100).optional(),
         fullName: z.string().max(200).optional(),
         note: z.string().max(10000).optional(),
@@ -51,7 +51,7 @@ export default defineEventHandler(async (event) => {
       for (const { id, note, ...settings } of columns) {
         const column = byId.get(id)
         if (!column) throw createError({ statusCode: 404, message: '找不到此列' })
-        if (user.role !== 'admin' && (Object.keys(settings).length || note === undefined || !workspaceCanEdit(column, user))) {
+        if (user.role !== 'admin' && (Object.keys(settings).length || note === undefined || !['domestic', 'external'].includes(column.sourceRole) || !workspaceCanEdit(column, user))) {
           throw createError({ statusCode: 403, message: '沒有權限修改此列設定' })
         }
         const { label, displayLabel, shortLabel, fullName, style, defaultWidth } = settings

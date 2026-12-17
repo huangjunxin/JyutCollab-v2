@@ -30,7 +30,7 @@ export function useFaanjyutWorkspace(viewport?: {
 }) {
   const { user } = useAuth()
   const toast = useToast()
-  const columns = shallowRef<WorkspaceColumn[]>([])
+  const columns = ref<WorkspaceColumn[]>([])
   const orderedIds = shallowRef<string[]>([])
   const rows = shallowRef<WorkspaceRow[]>([])
   const windowStart = ref(0)
@@ -44,7 +44,7 @@ export function useFaanjyutWorkspace(viewport?: {
   const canWrite = computed(() => writeEnabled.value && !queryFailed.value && !loading.value && !loadingWindow.value)
   const orderChanged = ref(false)
   const selected = ref<CellAddress | null>(null)
-  const selectedRowMeta = ref<Pick<WorkspaceRow, 'id' | 'sourceKey' | 'representativeChar' | 'definitionRaw'> | null>(null)
+  const selectedRowMeta = ref<Pick<WorkspaceRow, 'id' | 'sourceKey' | 'sourceRow' | 'representativeChar' | 'definitionRaw'> | null>(null)
   const selectedCellSnapshot = ref<WorkspaceCell | undefined>(undefined)
   const editing = ref<EditSession | null>(null)
   const acquiring = ref<string | null>(null)
@@ -53,6 +53,8 @@ export function useFaanjyutWorkspace(viewport?: {
   const warnings = ref<{ draft: EditSession; messages: string[]; issues?: (CellAddress & { message: string })[] } | null>(null)
   const preferences = ref<WorkspacePreferences>({
     matrixColumns: [],
+    display: {},
+    references: [],
     widths: {},
     presets: [],
     frozenColumnIds: [],
@@ -65,17 +67,26 @@ export function useFaanjyutWorkspace(viewport?: {
 
   const resultsStale = ref(false)
   const coverageTotal = ref(0)
+  let exampleRowId: string | undefined
   const matchColumns = shallowRef<Record<string, string[]>>({})
+  const hiddenColumns = ref<string[]>([])
   const temporaryColumns = ref<string[]>([])
+  const fromBottom = ref(false)
   const fillColumn = ref('')
+  const taskFrozen = computed(() => {
+    const context = ['A', 'CZ'].flatMap(letter => columns.value.filter(c => c.sourceColumnLetter === letter).map(c => c.id))
+    const chosen = preferences.value.matrixColumns.filter(id => preferences.value.frozenColumnIds.includes(id)
+      && ![fillColumn.value, query.left, query.right].includes(id))
+    return [...new Set([...context, ...chosen])]
+  })
   const taskColumns = computed(() => {
     const pair = query.left && query.right ? [query.left, query.right] : []
     if (!pair.length && !fillColumn.value) return []
-    const context = ['K', 'CZ'].flatMap(letter => columns.value.filter(c => c.sourceColumnLetter === letter).map(c => c.id))
-    return [...new Set([...context, ...pair, fillColumn.value].filter(Boolean))]
+    const references = fillColumn.value ? preferences.value.references.filter(id => columnIndex.value.has(id)) : []
+    return [...new Set([...taskFrozen.value, ...pair, fillColumn.value, ...references].filter(Boolean))]
   })
   const matrixColumns = computed(() => [...new Set([
-    ...(taskColumns.value.length ? taskColumns.value : preferences.value.matrixColumns), ...temporaryColumns.value,
+    ...(taskColumns.value.length ? taskColumns.value : preferences.value.matrixColumns.filter(id => !hiddenColumns.value.includes(id))), ...temporaryColumns.value,
   ])])
   const fillResults = reactive(new Map<string, 'saved' | 'other'>())
   const rowIndex = computed(() => new Map(rows.value.map(row => [row.id, row])))
@@ -95,6 +106,7 @@ export function useFaanjyutWorkspace(viewport?: {
       .filter((c): c is WorkspaceColumn => !!c),
   )
 
+  const savedAt = ref(0)
   const pendingCount = computed(
     () => Object.values(pending.value).filter(Boolean).length,
   )
@@ -241,6 +253,7 @@ export function useFaanjyutWorkspace(viewport?: {
       selectedRowMeta.value = {
         id: row.id,
         sourceKey: row.sourceKey,
+        sourceRow: row.sourceRow,
         representativeChar: row.representativeChar,
         definitionRaw: row.definitionRaw,
       }
@@ -260,7 +273,7 @@ export function useFaanjyutWorkspace(viewport?: {
     if (level) row.theme = { ...row.theme, [level]: raw }
   }
 
-  function patchCells(changes: Array<CellAddress & { value: string; version?: number; state?: string }>) {
+  function patchCells(changes: Array<CellAddress & { value: string; version?: number; state?: string; previousState?: string; previousValue?: string }>) {
     if (query.left || query.q || query.cellFilter || query.columnFilters.length || query.theme || query.rowMark || query.sortBy !== 'matrixOrder') {
       for (const change of changes) {
         if (change.version !== undefined && change.version !== (getCell(change)?.version ?? 0)) {
@@ -273,6 +286,13 @@ export function useFaanjyutWorkspace(viewport?: {
     for (const change of changes) {
       const { lexemeId, columnId, value, version } = change
       const state = change.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
+      const before = getCell(change)
+      const col = columnIndex.value.get(columnId)
+      if (lexemeId !== exampleRowId && col?.filledCount !== undefined &&
+          version !== undefined && version > (before?.version ?? 0) && (before || change.previousState)) {
+        const filled = (s?: string, raw?: string) => Number(s === 'absent' || s === 'normal' && !!raw)
+        col.filledCount += filled(state, value) - filled(change.previousState ?? before?.state, change.previousValue ?? before?.raw)
+      }
       const delta = { raw: value, state, ...(version === undefined ? {} : { version }) }
       if (version !== undefined) {
         if (columnId === fillColumn.value) {
@@ -367,6 +387,7 @@ export function useFaanjyutWorkspace(viewport?: {
           columns?: WorkspaceColumn[]
           orderedIds: string[]
           coverageTotal?: number
+          exampleRowId?: string
           matchColumns?: Record<string, string[]>
           writeEnabled: boolean
           preferences?: Partial<WorkspacePreferences>
@@ -375,6 +396,7 @@ export function useFaanjyutWorkspace(viewport?: {
         query: {
           ...queryParams(query),
           fill: fillColumn.value || undefined,
+          bottom: fromBottom.value ? 'true' : undefined,
           columns:
             query.cellFilter && (preferencesLoaded || query.columns)
             ? filterColumns.value.join(',')
@@ -389,6 +411,7 @@ export function useFaanjyutWorkspace(viewport?: {
       queryFailed.value = false
       resultsStale.value = false
       matchColumns.value = res.data.matchColumns ?? {}
+      exampleRowId = res.data.exampleRowId
       coverageTotal.value = res.data.coverageTotal ?? coverageTotal.value
       if (res.data.columns) columns.value = res.data.columns
       const oldPosition = anchorId ? orderedIds.value.indexOf(anchorId) : 0
@@ -493,6 +516,7 @@ export function useFaanjyutWorkspace(viewport?: {
     await finish()
     if (generation !== queryGeneration) return
     const previousIds = preferences.value.matrixColumns
+    hiddenColumns.value = []
     preferences.value.matrixColumns = ids
     temporaryColumns.value = temporaryColumns.value.filter(id => !ids.includes(id))
     const filterChanged = query.cellFilter && (!!query.columns || previousIds.length !== ids.length ||
@@ -683,8 +707,9 @@ export function useFaanjyutWorkspace(viewport?: {
         },
       )
       const { value, version } = res.data
+      savedAt.value = Date.now()
       const state = res.data.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
-      patchCell(session, value, version, state)
+      patchCells([{ ...session, value, version, state, previousState: session.baseState, previousValue: session.baseValue }])
       const latest = drafts.value[key]
       if (latest?.mutationId === mutationId) forgetDraft(session)
       else if (latest) persistEnrichedDraft({ ...latest, baseValue: value, baseVersion: version, baseState: state })
@@ -794,7 +819,10 @@ export function useFaanjyutWorkspace(viewport?: {
 
   const batch = useFaanjyutBatch({
     rows, orderedIds, columnIndex, drafts, pending, sessionId, writeEnabled: canWrite, error, locks,
-    finish, awaitPendingSaves, applyRemote, patchCells,
+    finish, awaitPendingSaves, applyRemote, patchCells: updates => {
+      patchCells(updates)
+      if (updates.length) savedAt.value = Date.now()
+    },
   })
 
   async function retryDraft(draft: CellDraft) {
@@ -914,6 +942,8 @@ export function useFaanjyutWorkspace(viewport?: {
     error.value = ''
     writeEnabled.value = false
     orderChanged.value = false
+    hiddenColumns.value = []
+    savedAt.value = 0
     selected.value = null
     selectedRowMeta.value = null
     selectedCellSnapshot.value = undefined
@@ -924,6 +954,8 @@ export function useFaanjyutWorkspace(viewport?: {
     warnings.value = null
     preferences.value = {
       matrixColumns: [],
+      display: {},
+      references: [],
       widths: {},
       presets: [],
       frozenColumnIds: [],
@@ -973,7 +1005,7 @@ export function useFaanjyutWorkspace(viewport?: {
     acquiring,
     drafts,
     pending,
-    pendingCount,
+    pendingCount, savedAt,
     conflicts,
     warnings,
     people,
@@ -983,13 +1015,13 @@ export function useFaanjyutWorkspace(viewport?: {
     draftList,
     preferences,
     visibleColumns,
-    temporaryColumns, matrixColumns, matchColumns, coverageTotal, resultsStale,
+    temporaryColumns, hiddenColumns, matrixColumns, matchColumns, coverageTotal, resultsStale,
     reconnect: collaboration.reconnect,
     query,
     sessionId,
     filterColumns, lastQuery, storageError, retryStorage, preferenceError, queryFailed, staleRows, hits,
     ...batch,
-    fillColumn, fillResults, taskColumns, unsaved: draftStore.unsaved,
+    fromBottom, fillColumn, fillResults, taskColumns, taskFrozen, unsaved: draftStore.unsaved,
     sameCell,
     addressKey,
     cellValue,

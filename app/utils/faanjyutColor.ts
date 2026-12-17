@@ -146,12 +146,14 @@ export function getColumnCellStyle(
   state: string | undefined,
   value: string,
   isDark: boolean,
+  darkEmpty = false,
 ): {
   backgroundColor: string
   color: string
   backgroundImage?: string
 } {
   const base = extractColumnBaseColor(column)
+  const contrast = darkEmpty && (column.sourceRole === 'domestic' || column.sourceRole === 'external')
   const tinted = base
     ? isDark
       ? `color-mix(in srgb, ${adaptColumnColorForDark(base, 'cell')} 22%, #0f172a)`
@@ -162,15 +164,15 @@ export function getColumnCellStyle(
 
   if (state === 'cleared') {
     return {
-      backgroundColor: isDark ? 'rgba(245, 158, 11, 0.16)' : '#fef3c7',
+      backgroundColor: isDark ? '#422e15' : '#fef3c7',
       color: isDark ? '#fcd34d' : '#92400e',
     }
   }
 
   if (state === 'absent' || value === '_') {
     return {
-      backgroundColor: tinted,
-      color: isDark ? '#94a3b8' : '#475569',
+      backgroundColor: contrast ? '#66686c' : isDark ? '#3c4657' : '#d8dde6',
+      color: contrast || isDark ? '#fff' : '#1f2937',
       backgroundImage: isDark
         ? 'repeating-linear-gradient(-45deg, transparent, transparent 5px, rgba(148,163,184,0.10) 5px, rgba(148,163,184,0.10) 6px)'
         : 'repeating-linear-gradient(-45deg, transparent, transparent 5px, rgba(15,23,42,0.06) 5px, rgba(15,23,42,0.06) 6px)',
@@ -179,7 +181,7 @@ export function getColumnCellStyle(
 
   if (!value) {
     return {
-      backgroundColor: tinted,
+      backgroundColor: contrast ? '#414244' : tinted,
       color: isDark ? '#cbd5e1' : '#334155',
     }
   }

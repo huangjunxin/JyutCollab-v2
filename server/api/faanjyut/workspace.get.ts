@@ -1,3 +1,5 @@
+import { lexemeId } from '../../utils/faanjyut/stable-id'
+import { defaultMatrix } from '../../../shared/faanjyut-columns'
 import { z } from 'zod'
 import { RE2JS } from 're2js'
 import { Lexeme } from '../../utils/Lexeme'
@@ -13,9 +15,7 @@ import { parseFaanjyutInput } from '../../utils/faanjyut/http'
 import { boundedDistinctIds } from '../../utils/faanjyut/distinct-search'
 
 const MAX_SEARCH_LEXEMES = 20000
-const FILLED_COUNTS_TTL_MS = 60_000
-
-let filledCountsCache: { expiresAt: number; counts: Map<string, number>; total: number } | null = null
+const exampleRowId = lexemeId('>416461483360343')
 
 const ColumnFilterRuleSchema = z.object({
   columnId: z.string().min(1).max(128),
@@ -30,6 +30,7 @@ const Query = z.object({
   regex: z.union([z.literal('true'), z.literal('false')]).optional(),
   columns: z.string().optional(),
   fill: z.string().optional(),
+  bottom: z.literal('true').optional(),
   left: z.string().optional(),
   right: z.string().optional(),
   compare: z.enum(['all', 'both', 'missing', 'absent', 'left', 'right']).default('all'),
@@ -108,8 +109,8 @@ async function searchIdsWithRegex(regex: RegExp): Promise<string[]> {
 }
 
 async function computeFilledCounts(docs: any[]) {
-  if (filledCountsCache && filledCountsCache.expiresAt > Date.now()) return filledCountsCache
   const lexemeIds = await Lexeme.distinct('id', {
+    id: { $ne: exampleRowId },
     'meta.sourceBook': FAANJYUT_SOURCE_BOOK, 'status.publicationStatus': { $ne: 'archived' },
   })
   const dialects = docs.filter(c => c.sourceRole === 'domestic' && c.dialectId)
@@ -118,10 +119,10 @@ async function computeFilledCounts(docs: any[]) {
     { $match: { lexemeId: { $in: lexemeIds } } },
     { $project: {
       lexemeId: 1, columnId: 1,
-      blocked: { $or: ['$status.flags.explicitlyAbsent', '$status.flags.explicitlyCleared'] },
+      blocked: { $eq: ['$status.flags.explicitlyCleared', true] },
       filled: { $and: [
         { $ne: ['$status.flags.restoredNull', true] },
-        { $or: [{ $ne: [{ $ifNull: ['$raw', ''] }, ''] }, '$status.flags.hasOldNote'] },
+        { $or: [{ $ne: [{ $ifNull: ['$raw', ''] }, ''] }, '$status.flags.explicitlyAbsent'] },
       ] },
     } },
     { $unionWith: { coll: Entry.collection.name, pipeline: [
@@ -140,11 +141,10 @@ async function computeFilledCounts(docs: any[]) {
     { $group: { _id: '$_id.col', count: { $sum: 1 } } },
   ]).allowDiskUse(true)
   for (const item of states) counts.set(item._id, item.count)
-  filledCountsCache = { expiresAt: Date.now() + FILLED_COUNTS_TTL_MS, counts, total: lexemeIds.length }
-  return filledCountsCache
+  return { counts, total: lexemeIds.length }
 }
 
-async function buildCellStateMap(candidateIds: string[], targetColumns: any[], distinguishNotes = false) {
+async function buildCellStateMap(candidateIds: string[], targetColumns: any[]) {
   const selectedIds = targetColumns.map((column) => column.id)
   const domesticColumns = targetColumns.filter(
     (c) => c.sourceRole === 'domestic' && c.dialectId,
@@ -167,22 +167,13 @@ async function buildCellStateMap(candidateIds: string[], targetColumns: any[], d
           _id: 0,
           lexemeId: 1,
           columnId: 1,
-          hasText: { $gt: [{ $strLenCP: { $ifNull: ['$raw', ''] } }, 0] },
           state: {
             $switch: {
               branches: [
                 { case: { $eq: ['$status.flags.restoredNull', true] }, then: 'null' },
                 { case: { $eq: ['$status.flags.explicitlyAbsent', true] }, then: 'absent' },
                 { case: { $eq: ['$status.flags.explicitlyCleared', true] }, then: 'cleared' },
-                {
-                  case: {
-                    $or: [
-                      { $gt: [{ $strLenCP: { $ifNull: ['$raw', ''] } }, 0] },
-                      { $eq: ['$status.flags.hasOldNote', true] },
-                    ],
-                  },
-                  then: 'normal',
-                },
+                { case: { $ne: [{ $ifNull: ['$raw', ''] }, ''] }, then: 'normal' },
               ],
               default: 'null',
             },
@@ -212,7 +203,7 @@ async function buildCellStateMap(candidateIds: string[], targetColumns: any[], d
       colMap = new Map()
       stateByLexeme.set(cell.lexemeId, colMap)
     }
-    colMap.set(cell.columnId, distinguishNotes && cell.state === 'normal' && !cell.hasText ? 'note' : cell.state)
+    colMap.set(cell.columnId, cell.state)
   }
   for (const entry of domesticEntries) {
     const colId = columnIdByDialect.get(entry.dialectName)
@@ -223,7 +214,7 @@ async function buildCellStateMap(candidateIds: string[], targetColumns: any[], d
       stateByLexeme.set(entry.lexemeId, colMap)
     }
     const existingState = colMap.get(colId)
-    if (!existingState || existingState === 'null' || existingState === 'note') {
+    if (!existingState || existingState === 'null') {
       colMap.set(colId, 'normal')
     }
   }
@@ -271,19 +262,6 @@ export default defineEventHandler(async (event) => {
   const filledCounts = includeWorkspace ? await computeFilledCounts(docs) : undefined
   const columns = workspaceColumns(docs, user, filledCounts?.counts)
   if (query.view === 'columns') return { success: true, data: { columns, writeEnabled } }
-  const leading = ['CZ', 'K', 'A', 'I'].flatMap((letter) =>
-    columns.filter((c) => c.sourceColumnLetter === letter).map((c) => c.id),
-  )
-  const defaultIds = [
-    ...leading,
-    ...columns
-      .filter(
-        (c) =>
-          ['domestic', 'external'].includes(c.sourceRole) &&
-          (c.canEdit || ['guangzhou', 'hongkong'].includes(c.dialectId ?? '')),
-      )
-      .map((c) => c.id),
-  ]
   const rawPrefs = (profile as any)?.faanjyutWorkspacePreferences
   const prefs = {
     matrixColumns: rawPrefs?.matrixColumns ?? (profile as any)?.faanjyutMatrixColumns ?? [],
@@ -292,17 +270,14 @@ export default defineEventHandler(async (event) => {
     frozenColumnIds: rawPrefs?.frozenColumnIds ?? [],
     currentPresetId: rawPrefs?.currentPresetId ?? null,
     density: rawPrefs?.density ?? 'compact',
+    display: rawPrefs?.display ?? {},
+    references: rawPrefs?.references ?? [],
   }
   if (needsPreferences) {
     const activeIds = new Set(columns.map(c => c.id))
     prefs.matrixColumns = prefs.matrixColumns.filter((id: string) => activeIds.has(id))
   }
-  if (!prefs.matrixColumns.length) {
-    prefs.matrixColumns = defaultIds
-    prefs.frozenColumnIds = ['CZ', 'K', 'A'].flatMap((letter) =>
-      columns.filter((c) => c.sourceColumnLetter === letter).map((c) => c.id),
-    )
-  }
+  if (!prefs.matrixColumns.length) Object.assign(prefs, defaultMatrix(columns))
 
   const selected =
     query.columns !== undefined
@@ -311,6 +286,7 @@ export default defineEventHandler(async (event) => {
   const selectedColumns = docs.filter((c) => selected.includes(c.id)) as any[]
 
   const conditions: any[] = []
+  if (query.fill) conditions.push({ id: { $ne: exampleRowId } })
   const literal = query.scope === 'literal'
   const scope = literal ? 'phonetic' : query.scope
   const regex = query.q && (literal ? buildSearchRegex(query.q, { flags: '' }) : compileSafeRegex(query.q, query.regex === 'true'))
@@ -441,8 +417,9 @@ export default defineEventHandler(async (event) => {
   if (conditions.length) filter.$and = conditions
 
   const dir = query.sortDir === 'desc' ? -1 : 1
-  const sortSpec: Record<string, 1 | -1> =
-    query.sortBy === 'composite'
+  const sortSpec: Record<string, 1 | -1> = query.fill && query.bottom
+    ? { 'meta.sourceRow': 1, 'meta.matrixOrder': -1, id: 1 }
+    : query.sortBy === 'composite'
       ? { 'meta.compositePronunciation.display': dir, 'meta.compositePronunciation.raw': dir, id: 1 }
       : query.sortBy === 'headword'
         ? { 'meta.representativeChar.display': dir, 'meta.representativeChar.raw': dir, id: 1 }
@@ -506,7 +483,7 @@ export default defineEventHandler(async (event) => {
     const ids = new Set([fill, left, right].filter(Boolean))
     const targets = docs.filter(c => ids.has(c.id) && ['domestic', 'external'].includes(c.sourceRole))
     if (targets.length !== ids.size) throw createError({ statusCode: 400, message: '請重新選擇地名列' })
-    const states = await buildCellStateMap(rows.map(r => r.id), targets, true)
+    const states = await buildCellStateMap(rows.map(r => r.id), targets)
     rows = rows.filter(row => {
       const state = (id: string) => states.get(row.id)?.get(id) ?? 'null'
       if (fill && state(fill) !== 'null') return false
@@ -591,6 +568,7 @@ export default defineEventHandler(async (event) => {
       total: rows.length,
       matchColumns,
       coverageTotal: filledCounts?.total,
+      exampleRowId,
       writeEnabled,
     },
   }

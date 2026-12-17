@@ -93,6 +93,7 @@
             </div>
           </template>
         </UPopover>
+        <button type="button" class="tool" @click="emit('pin', currentUserPreset.id)">{{ currentUserPreset.pinned ? '取消置頂' : '置頂' }}</button>
         <UPopover v-model:open="deleteOpen">
           <button type="button" class="tool">刪除</button>
           <template #content>
@@ -112,8 +113,8 @@
       <select
         :value="density"
         class="tool select-tool"
-        aria-label="最小行高"
-        title="最小行高"
+        aria-label="顯示密度"
+        title="顯示密度"
         @change="emit('update:density', ($event.target as HTMLSelectElement).value as WorkspaceDensity)"
       >
         <option value="ultra">超高密</option>
@@ -123,7 +124,7 @@
       </select>
 
       <button type="button" class="tool" title="快速跳轉列或行 (Ctrl+K)" @click="emit('openCommandPalette')">
-        跳列 Ctrl+K
+        定位 Ctrl+K
       </button>
 
       <div ref="pickerRoot" class="picker-root" @keydown.esc.stop="closePicker(true)">
@@ -179,11 +180,11 @@
                   <span v-if="col.canEdit" class="edit-tag">可寫</span>
                 </label>
                 <span
-                  v-if="col.filledCount !== undefined"
+                  v-if="col.filledCount !== undefined && (col.sourceRole === 'domestic' || col.sourceRole === 'external')"
                   class="cov-text"
-                  :title="'全表有值 ' + col.filledCount + ' / ' + totalRows"
+                  :title="'全表已填 ' + col.filledCount + ' / ' + totalRows + '，略過示例行'"
                 >
-                  {{ coveragePercent(col.filledCount) }}
+                  {{ col.filledCount }}
                 </span>
               </div>
               <p v-if="!filteredColumns.length" class="empty">沒有符合的列</p>
@@ -307,6 +308,7 @@ const emit = defineEmits<{
   renamePreset: [string, string]
   deletePreset: [string]
   reset: []
+  pin: [id: string]
   'update:density': [WorkspaceDensity]
   openCommandPalette: []
 }>()
@@ -330,7 +332,7 @@ const dragOverId = ref<string | null>(null)
 const roleFilters = [
   { value: 'all', label: '全部' },
   { value: 'visible', label: '已顯示' },
-  { value: 'meta', label: '元數據' },
+  { value: 'meta', label: '詞條資料' },
   { value: 'domestic', label: '域內' },
   { value: 'external', label: '域外' },
 ] as const
@@ -348,8 +350,8 @@ const currentUserPreset = computed(() =>
 const presetSearch = ref('')
 const filteredPresets = computed(() => props.presets.filter(p => p.name.toLowerCase().includes(presetSearch.value.trim().toLowerCase())))
 const quickPresets = computed(() => {
-  const others = props.presets.filter(p => p.id !== props.currentPresetId)
-  return currentUserPreset.value ? [currentUserPreset.value, ...others.slice(0, 2)] : others.slice(0, 3)
+  const pinned = props.presets.filter(p => p.pinned || p.id === props.currentPresetId)
+  return [...pinned, ...props.presets.filter(p => !pinned.includes(p)).slice(0, Math.max(0, 3 - pinned.length))]
 })
 const builtinPresets = computed(() => builtinViews(props.columns))
 
@@ -382,12 +384,6 @@ watch(pickerOpen, (open) => {
 
 function swatchStyle(col: WorkspaceColumn) {
   return getColumnSwatchStyle(col, props.isDark)
-}
-
-function coveragePercent(filledCount: number): string {
-  if (!props.totalRows) return ''
-  const pct = Math.round((filledCount / props.totalRows) * 100)
-  return `${filledCount}/${props.totalRows}（${pct}%）`
 }
 
 function closePicker(restoreFocus = false) {

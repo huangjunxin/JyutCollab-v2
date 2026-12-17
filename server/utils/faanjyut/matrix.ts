@@ -113,16 +113,11 @@ export interface MatrixRow {
   cells: Record<string, MatrixCellView>
 }
 
-/**
- * 列級 canEdit（§4/§6.4）：
- * 僅 active 的 domestic/external 列可編輯；admin 可編輯全部 active 域內/域外列；
- * 非 admin 僅限 domestic 且 dialectId 命中本人 dialectPermissions[].dialectName。
- */
 export function canEditColumn(column: MatrixColumnDoc, user: MatrixUser): boolean {
   if (column.status !== 'active') return false
   if (column.sourceRole !== 'domestic' && column.sourceRole !== 'external') return false
-  if (user.role === 'admin') return true
-  if (column.sourceRole !== 'domestic') return false
+  if (!user) return false
+  if (user.role === 'admin' || column.sourceRole === 'external') return true
   if (!column.dialectId) return false
   return (user.dialectPermissions ?? []).some((p) => p.dialectName === column.dialectId)
 }
@@ -131,7 +126,7 @@ export function canEditColumn(column: MatrixColumnDoc, user: MatrixUser): boolea
  * 列選擇（§6.2）：
  * - 指定 requestedColumnIds：去重後按 order.originalOrder 排序；
  *   未命中（不存在/非矩陣列）的 id 靜默略過。
- * - 未指定：默認列集 = 本人 canEdit 列 + 廣州/香港列（去重、按 originalOrder 排序），不截斷。
+ * - 未指定：默認列集 = 本人可編輯的域內列 + 廣州/香港列（去重、按 originalOrder 排序），不截斷。
  */
 export function buildColumnSelection(args: {
   allColumns: MatrixColumnDoc[]
@@ -146,7 +141,7 @@ export function buildColumnSelection(args: {
   if (isDefault) {
     const seen = new Set<string>()
     picked = allColumns.filter((c) => {
-      const isMine = canEditColumn(c, user)
+      const isMine = c.sourceRole === 'domestic' && canEditColumn(c, user)
       const isDefaultDialect = !!c.dialectId
         && (MATRIX_DEFAULT_DIALECT_IDS as readonly string[]).includes(c.dialectId)
       if (!isMine && !isDefaultDialect) return false

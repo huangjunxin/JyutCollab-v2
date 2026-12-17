@@ -1,11 +1,12 @@
 <template>
   <section v-if="active || left || recent.length" class="tasks" :class="{ recording: active }" @mousedown="keepInput">
     <template v-if="active">
-      <strong class="target" :style="target && getColumnSwatchStyle(target, dark)">補錄 {{ target?.label }}</strong>
+      <strong class="target" :style="target && getColumnSwatchStyle(target, dark)">{{ active.up ? '↑' : '↓' }} 補錄 {{ target?.label }}</strong>
       <div v-if="!mobile" aria-live="polite" class="stats">
         <span v-for="[name, count] in summary.counts" :key="name">{{ name }} {{ count }}</span>
         <span v-if="!total">目前篩選下沒有未填格</span>
       </div>
+      <slot name="references" />
       <button :disabled="busy" @click="survey.seek(-1)">上一格</button>
       <button :disabled="!current || busy" @click="survey.skip">暫跳</button>
       <button v-if="editing && current" :disabled="busy" title="Ctrl / ⌘ + Enter" @click="survey.advance">儲存並下一格</button>
@@ -13,7 +14,7 @@
       <button v-if="mobile" aria-label="更多補錄操作" @click="review = true">更多</button>
       <template v-else>
         <button :disabled="!current || !writeEnabled" @click="emit('ask')">提問</button>
-        <button :disabled="busy" @click="survey.seek(1, 0)">從頭開始</button>
+        <button :disabled="busy" @click="survey.seek(1, active?.up ? total - 1 : 0)">從頭開始</button>
         <button @click="review = true">查看未完 ({{ summary.unfinished.length }})</button>
         <button @click="survey.end">結束補錄</button>
       </template>
@@ -51,7 +52,7 @@
         </div>
         <div class="flex gap-4 text-primary">
           <button :disabled="!current || !writeEnabled" @click="review = false; emit('ask')">提問</button>
-          <button :disabled="busy" @click="review = false; survey.seek(1, 0)">從頭開始</button>
+          <button :disabled="busy" @click="review = false; survey.seek(1, active?.up ? total - 1 : 0)">從頭開始</button>
           <button @click="survey.end">結束補錄</button>
         </div>
       </div>

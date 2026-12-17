@@ -1,5 +1,5 @@
 <template>
-  <div class="filter-strip">
+  <div v-if="!compact" class="filter-strip">
     <button v-if="target.columnId" class="mini-pill" :aria-pressed="!wholeRow" @click="wholeRow = false">本格</button>
     <button class="mini-pill" :aria-pressed="wholeRow" @click="wholeRow = true">整行</button>
     <button class="mini-pill" :aria-pressed="!unresolved" @click="unresolved = false">全部 {{ total }}</button>
@@ -26,7 +26,7 @@
       回覆 {{ summary(item.replyTo) }}
     </button>
     <p class="body">{{ item.content }}</p>
-    <div class="actions">
+    <div v-if="!compact" class="actions">
       <span v-if="item.isResolved" class="meta">已歸檔</span>
       <NuxtLink v-if="standalone" class="link" :to="matrixLink(item)">在字表查看</NuxtLink>
       <button v-if="writeEnabled" class="link" @click="reply(item)">回覆</button>
@@ -39,8 +39,8 @@
     </div>
   </article>
   <button v-if="more" class="link mt-2" :disabled="loading" @click="loadMore()">載入更多批註</button>
-  <p v-if="!loading && !error && !displayed.length" class="muted">沒有符合的批註</p>
-  <form class="comment-form" @submit.prevent="submit">
+  <p v-if="!compact && !loading && !error && !displayed.length" class="muted">沒有符合的批註</p>
+  <form v-if="!compact || writeEnabled" class="comment-form" @submit.prevent="submit">
     <p v-if="!writeEnabled" class="muted">暫停寫入，可閱讀和複製草稿。</p>
     <div v-if="parent" class="meta">
       回覆{{ label(parent.columnId) }}「{{ summary(parent.id) }}」
@@ -54,7 +54,7 @@
       @keydown="onKey"
     />
     <p v-if="submitError" class="error" role="alert">{{ submitError }}</p>
-    <p v-if="writeEnabled" class="meta">
+    <p v-if="writeEnabled && !compact" class="meta">
       {{ parent ? '回覆到' : '發表到' }} <strong>{{ targetLabel || target.lexemeId }}</strong>
       {{ label(parent ? parent.columnId : column) }}
     </p>
@@ -86,6 +86,7 @@ interface Page {
 }
 import { useCommentDrafts } from '~/composables/useFaanjyutDrafts'
 const props = defineProps<{
+  compact?: boolean
   targetLabel?: string
   active: boolean
   standalone: boolean
@@ -138,12 +139,12 @@ const body = computed({
 })
 const more = computed(() => comments.value.length < (unresolved.value ? pending.value : total.value))
 const urlFocus = computed(() => {
-  if (typeof route.query.comment !== 'string') return ''
+  if (props.compact || typeof route.query.comment !== 'string') return ''
   if (route.query.lexeme && route.query.lexeme !== props.target.lexemeId) return ''
   if (route.query.column && route.query.column !== props.target.columnId) return ''
   return route.query.comment
 })
-const commentId = (id: string) => 'fj-comment-' + id
+const commentId = (id: string) => (props.compact ? 'fj-quick-' : 'fj-comment-') + id
 const author = (item: Comment) => item.authorDisplay || item.legacyMeta?.originalAuthor || item.authorId || '原表用戶'
 function label(id?: string) {
   return id ? props.columns.find((item) => item.id === id)?.label || id : '詞條'
@@ -265,7 +266,7 @@ async function showComment(id: string) {
   await nextTick()
   await reload(id)
 }
-defineExpose({ ask, showComment })
+defineExpose({ ask, showComment, focus: () => textarea.value?.focus({ preventScroll: true }) })
 
 function onKey(event: KeyboardEvent) {
   if (!event.isComposing && (event.ctrlKey || event.metaKey) && event.key === 'Enter') {

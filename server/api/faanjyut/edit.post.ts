@@ -151,6 +151,7 @@ export default defineEventHandler(async (event) => {
         version: writeRes.version,
         state: writeRes.state,
         previousState: writeRes.previousState,
+        previousValue: writeRes.previousValue,
         mutationId: body.mutationId,
       }
 
