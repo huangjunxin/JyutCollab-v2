@@ -33,8 +33,8 @@
               v-model="presetSearch"
               class="field"
               type="search"
-              placeholder="搜尋視圖"
-              aria-label="搜尋視圖"
+              placeholder="搜索視圖"
+              aria-label="搜索視圖"
             />
             <div class="max-h-64 overflow-auto flex flex-col">
               <button
@@ -74,7 +74,7 @@
 
       <template v-if="currentUserPreset">
         <button type="button" class="tool" :disabled="!dirty" @click="emit('savePreset', currentUserPreset.id)">
-          儲存視圖
+          保存視圖
         </button>
         <UPopover
           :open="nameOpen && nameAction === 'rename'"
@@ -89,7 +89,7 @@
               </label>
               <div class="dialog-actions">
                 <button type="button" class="tool" @click="nameOpen = false">取消</button>
-                <button type="button" class="primary" :disabled="!name" @click="submitName">儲存</button>
+                <button type="button" class="primary" :disabled="!name" @click="submitName">保存</button>
               </div>
             </div>
           </template>
@@ -145,8 +145,8 @@
             <input
               v-model="query"
               class="field search-field"
-              placeholder="搜尋列名、別名或列字母…"
-              aria-label="搜尋列"
+              placeholder="搜索列名、別名或列字母…"
+              aria-label="搜索列"
             />
             <div class="quick-pills">
               <button
@@ -183,7 +183,7 @@
                 <span
                   v-if="col.filledCount !== undefined && (col.sourceRole === 'domestic' || col.sourceRole === 'external')"
                   class="cov-text"
-                  :title="'全表已填 ' + col.filledCount + ' / ' + totalRows + '，略過示例行'"
+                  :title="'全表已填 ' + col.filledCount + ' / ' + totalRows + '，跳過示例行'"
                 >
                   {{ col.filledCount }}
                 </span>
@@ -193,7 +193,7 @@
 
             <div class="selected-pane">
               <div class="selected-head">
-                <span>已選列順序（拖曳或方向鍵）</span>
+                <span>已選列順序（拖動或方向鍵）</span>
                 <span class="group-count">
                   已選 {{ draft.length }}/250
                   <span class="ml-2">凍結</span>
@@ -267,9 +267,9 @@
             <span v-if="selectionError" role="alert" class="text-error text-xs">{{ selectionError }}</span>
             <button type="button" class="tool" @click="selectAllFiltered">全選篩選結果</button>
             <button type="button" class="tool" @click="clearAll">清空</button>
-            <button type="button" class="tool" @click="reset">恢復預設</button>
+            <button type="button" class="tool" @click="reset">恢復默認</button>
             <button type="button" class="tool" @click="closePicker(true)">取消</button>
-            <button type="button" class="primary" :disabled="!!selectionError" @click="apply">套用</button>
+            <button type="button" class="primary" :disabled="!!selectionError" @click="apply">應用</button>
           </div>
         </div>
       </div>
@@ -295,7 +295,6 @@ const props = defineProps<{
   presets: WorkspacePreset[]
   currentPresetId: string | null
   dirty: boolean
-  isAdmin: boolean
   density: WorkspaceDensity
   totalRows: number
   isDark: boolean
@@ -450,7 +449,7 @@ function clearAll() {
 
 const selectionError = computed(() => {
   if (!draft.value.length) return '請至少選一列'
-  if (draft.value.length > 250) return '最多選取 250 列'
+  if (draft.value.length > 250) return '最多選中 250 列'
   if (draftFrozen.value.length > 50) return '最多凍結 50 列'
   return props.freezeError(draft.value, draftFrozen.value)
 })

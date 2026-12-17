@@ -19,11 +19,11 @@
           請填寫釋義
         </p>
         <div class="identifiers">
-          <label>
+          <label v-if="access.characters">
             代表字
             <UInput v-model="representativeChar" class="w-full" maxlength="5000" placeholder="佢" />
           </label>
-          <label>
+          <label v-if="access.composite">
             綜合音
             <UInput v-model="compositePronunciation" class="w-full" maxlength="5000" placeholder="keoi5" />
           </label>
@@ -67,15 +67,15 @@
             </div>
           </div>
           <button v-if="similarMatches.length > 3" type="button" class="underline" @click="expanded = !expanded">
-            {{ expanded ? '收合' : '查看其餘 ' + (similarMatches.length - 3) + ' 條' }}
+            {{ expanded ? '收起' : '查看其餘 ' + (similarMatches.length - 3) + ' 條' }}
           </button>
         </div>
 
-        <section class="pronunciations">
+        <section v-if="editableColumnOptions.length" class="pronunciations">
           <div class="flex items-center justify-between gap-2 mb-3">
             <h3>
               方音
-              <small>至少填一地</small>
+              <small>可稍後補充</small>
             </h3>
             <UButton
               size="xs"
@@ -95,7 +95,7 @@
                 :items="editableColumnOptions"
                 value-key="value"
                 size="sm"
-                :search-input="{ placeholder: '搜尋方言…' }"
+                :search-input="{ placeholder: '搜索方言…' }"
                 placeholder="選擇方言"
                 class="w-full min-w-0"
                 :aria-label="'方言 ' + (index + 1)"
@@ -125,8 +125,8 @@
           </div>
         </section>
         <section class="extra">
-          <h3>詞場分類</h3>
-          <ThemePicker v-model:search="themeSearch" :values="theme" @change="theme = $event" />
+          <h3 v-if="access.theme">詞場分類</h3>
+          <ThemePicker v-if="access.theme" v-model:search="themeSearch" :values="theme" @change="theme = $event" />
           <label>
             備註
             <UTextarea v-model="note" class="w-full" :rows="2" />
@@ -171,10 +171,10 @@
           關閉
         </UButton>
         <UButton color="primary" variant="soft" size="sm" :loading="saving" @click="submit(true)">
-          建立並繼續
+          創建並繼續
         </UButton>
         <UButton color="primary" size="sm" icon="i-heroicons-plus" :loading="saving" @click="submit(false)">
-          建立詞條
+          創建詞條
         </UButton>
       </div>
     </template>
@@ -193,6 +193,7 @@ import type { WorkspaceColumn } from '~/types/faanjyut-workspace'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 
 const props = defineProps<{
+  access: import('~shared/faanjyut-access').SheetAccess['items']
   showGrammar: boolean
   open: boolean
   columns: WorkspaceColumn[]
@@ -256,12 +257,12 @@ function resolveDefaultDialectId(): string | null {
 }
 
 const cellValidation = computed(() => {
-  const cells = initialCells.value
+  const cells = initialCells.value.filter(cell => cell.raw.trim())
   if (cells.some((cell) => !cell.dialectId || !cell.raw.trim())) {
-    return '請為每個初始方音格選擇方言並填寫方音'
+    return '請為每條讀音選擇方言'
   }
   if (new Set(cells.map((cell) => cell.dialectId)).size !== cells.length) {
-    return '初始方音格不得重複同一方言'
+    return '每種方言只填一次'
   }
   return ''
 })
@@ -372,7 +373,7 @@ async function submit(continueCreating: boolean) {
   submitted.value = true
   if (saving.value) return
   if (themeSearch.value.trim() || !isValidTheme(theme.value)) {
-    errorMessage.value = '請選擇有效的詞場路徑或清除搜尋文字'
+    errorMessage.value = '請選擇有效的詞場路徑或清除搜索文字'
     return
   }
   if (warnings.value.length && !accepted.value) {
@@ -393,17 +394,9 @@ async function submit(continueCreating: boolean) {
       dialectId: cell.dialectId?.trim() || '',
       raw: cell.raw.trim(),
     }))
-    .filter((cell) => cell.dialectId || cell.raw)
-  if (cells.length === 0) {
-    errorMessage.value = '請至少填寫一個初始方音格'
-    return
-  }
+    .filter(cell => cell.raw)
   if (cells.some((cell) => !cell.dialectId)) {
-    errorMessage.value = '請為每個初始方音格選擇方言'
-    return
-  }
-  if (cells.some((cell) => !cell.raw)) {
-    errorMessage.value = '請填寫每個初始方音格的方音'
+    errorMessage.value = '請為每條讀音選擇方言'
     return
   }
   if (cells.some((cell) => cell.raw.length > 500)) {
@@ -411,21 +404,21 @@ async function submit(continueCreating: boolean) {
     return
   }
   if (cells.length > MAX_INITIAL_CELLS) {
-    errorMessage.value = `初始方音格最多 ${MAX_INITIAL_CELLS} 個`
+    errorMessage.value = `最多添加 ${MAX_INITIAL_CELLS} 種方言`
     return
   }
   if (new Set(cells.map((cell) => cell.dialectId)).size !== cells.length) {
-    errorMessage.value = '初始方音格不得重複同一方言'
+    errorMessage.value = '每種方言只填一次'
     return
   }
 
   const payload: FaanJyutCreateLexemePayload = {
-    definitionRaw: definition,
+    definitionRaw: definitionRaw.value.trim(),
     pos: props.showGrammar && pos.value.trim() ? pos.value : undefined,
-    compositePronunciation: compositePronunciation.value.trim() || undefined,
-    representativeChar: representativeChar.value.trim() || undefined,
+    compositePronunciation: props.access.composite && compositePronunciation.value.trim() || undefined,
+    representativeChar: props.access.characters && representativeChar.value.trim() || undefined,
     note: note.value.trim() || undefined,
-    theme: theme.value.DI ? {
+    theme: props.access.theme && theme.value.DI ? {
       level1: theme.value.DI,
       level2: theme.value.DJ,
       level3: theme.value.DK,
@@ -446,8 +439,8 @@ async function submit(continueCreating: boolean) {
     )
     const data = res.data
     toast.add({
-      title: '已建立詞條',
-      description: `已建立詞條 ${data.sourceKey}`,
+      title: '已創建詞條',
+      description: `已創建詞條 ${data.sourceKey}`,
       color: 'success',
     })
     sessionCreated.value.unshift({
@@ -467,9 +460,9 @@ async function submit(continueCreating: boolean) {
     emit('saved', { lexemeId: data.lexemeId, continue: continueCreating })
     if (!continueCreating) emit('update:open', false)
   } catch (e: unknown) {
-    const message = extractFaanJyutError(e, '建立詞條失敗')
+    const message = extractFaanJyutError(e, '創建詞條失敗')
     errorMessage.value = message
-    toast.add({ title: '建立詞條失敗', description: message, color: 'error' })
+    toast.add({ title: '創建詞條失敗', description: message, color: 'error' })
   } finally {
     saving.value = false
   }

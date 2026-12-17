@@ -1,5 +1,5 @@
 <template>
-  <UModal v-model:open="open" :title="widths ? '批量設定全站預設列寬' : '補錄參考列'">
+  <UModal v-model:open="open" :title="widths ? '批量設置全站默認列寬' : '補錄參考列'">
     <template #body>
       <div class="grid gap-3 text-sm">
         <div class="flex flex-wrap gap-2">
@@ -11,7 +11,7 @@
         </div>
         <div class="flex gap-4 text-primary">
           <button @click="pick(true)">全選結果 ({{ filtered.length }})</button>
-          <button @click="pick(false)">取消選取結果</button>
+          <button @click="pick(false)">取消選中結果</button>
           <button class="ml-auto" @click="chosen = []">清空</button>
         </div>
         <div class="grid grid-cols-2 gap-2 max-h-[42vh] overflow-auto">
@@ -21,7 +21,7 @@
           </label>
         </div>
         <template v-if="widths">
-          <label class="flex items-center gap-3">預設列寬
+          <label class="flex items-center gap-3">默認列寬
             <input v-model.number="width" class="w-24 border border-default px-2 py-1" type="number" min="32" max="640" /> px
             <button type="button" class="text-primary" :disabled="!selected.length" @click="estimate">按列名和本頁內容估算</button>
           </label>
@@ -38,7 +38,7 @@
       <span class="mr-auto text-sm">已選 {{ selected.length }} 列</span>
       <UButton variant="ghost" color="neutral" @click="() => { open = false }">取消</UButton>
       <UButton :loading="saving" :disabled="widths && (!selected.length || !Number.isInteger(width) || width < 32 || width > 640)" @click="apply">
-        {{ widths ? '儲存全站列寬' : '套用參考列' }}
+        {{ widths ? '保存全站列寬' : '應用參考列' }}
       </UButton>
     </template>
   </UModal>
@@ -93,7 +93,7 @@ async function apply() {
       } })
       emit('saved')
     } catch {
-      error.value = '列寬儲存失敗，請重試'
+      error.value = '列寬保存失敗，請重試'
       return
     } finally {
       saving.value = false

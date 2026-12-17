@@ -1,9 +1,10 @@
 <template>
   <form class="fj-find" :class="{ mobile }" role="search" @submit.prevent="move(1)" @keydown.esc.stop.prevent="emit('close')">
-    <input ref="field" v-model="term" class="fj-search" aria-label="在目前結果中查找"
+    <input ref="field" v-model="term" class="fj-search" aria-label="在當前結果中查找"
       :placeholder="mobile ? '查找字表' : '查找字頭、釋義、方音 (Ctrl+F)'" maxlength="100"
       @keydown.enter="onEnter" @keydown.ctrl.f.prevent="focus" @keydown.meta.f.prevent="focus" />
     <button type="submit" :disabled="busy || !term.trim()">{{ matches ? '下一個' : '查找' }}</button>
+    <button v-if="canReplace && !mobile" type="button" title="查找和替換 (Ctrl+H)" @click="emit('replace', term)">替換</button>
     <div v-if="matches || error || busy" class="results">
       <span role="status">{{ busy ? '查找中…' : error || (hits.length ? (index + 1) + ' / ' + hits.length : '沒有結果') }}</span>
       <button v-if="hits.length" type="button" title="上一個 (Shift+Enter)" :disabled="busy" @click="move(-1)">↑</button>
@@ -14,9 +15,9 @@
 
 <script setup lang="ts">
 import type { CellAddress } from '~/types/faanjyut-workspace'
-const props = defineProps<{ mobile?: boolean; ids: string[]; columns: string[]; selected: CellAddress | null; locate: (cell: CellAddress) => Promise<void> }>()
+const props = defineProps<{ canReplace?: boolean; mobile?: boolean; ids: string[]; columns: string[]; selected: CellAddress | null; locate: (cell: CellAddress) => Promise<void> }>()
 const matches = defineModel<Record<string, string[]> | null>()
-const emit = defineEmits<{ start: []; close: [] }>()
+const emit = defineEmits<{ start: []; close: []; replace: [term: string] }>()
 const term = ref('')
 const field = ref<HTMLInputElement>()
 const error = ref('')
@@ -68,7 +69,7 @@ function onEnter(event: KeyboardEvent) {
   event.preventDefault()
   void move(event.shiftKey ? -1 : 1)
 }
-defineExpose({ focus, clear })
+defineExpose({ focus, clear, term })
 watch(term, () => { generation++; busy.value = false; error.value = ''; matches.value = null })
 onBeforeUnmount(() => { generation++ })
 </script>

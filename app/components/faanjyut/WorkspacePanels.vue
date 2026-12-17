@@ -1,5 +1,5 @@
 <template>
-  <aside v-show="open" class="panel" :class="{ standalone }" aria-label="協作側欄">
+  <aside v-bind="$attrs" v-show="open" class="panel" :class="{ standalone }" aria-label="協作側邊欄">
     <header class="panel-header">
       <div v-if="!standalone" class="panel-tabs" role="tablist" @keydown="moveTab">
         <button
@@ -15,7 +15,7 @@
           :tabindex="tab === item.id ? 0 : -1"
           @click="emit('update:tab', item.id)"
         >
-          {{ item.label }}
+          {{ item.id === 'phonetics' ? columnGuide : item.label }}
         </button>
       </div>
       <button
@@ -29,7 +29,7 @@
     </header>
 
     <div v-if="targetLexemeLabel || targetColumn" class="context-strip">
-      <span v-if="targetLexemeLabel" class="ctx-lexeme jc-headword-rare-font">
+      <span v-if="tab !== 'detail' && targetLexemeLabel" class="ctx-lexeme jc-headword-rare-font">
         {{ targetLexemeLabel }}
       </span>
       <span
@@ -45,8 +45,8 @@
       </button>
     </div>
 
-    <div id="fj-panel-body" class="panel-body" :role="standalone ? undefined : 'tabpanel'" :aria-labelledby="standalone ? undefined : `fj-tab-${tab}`" tabindex="0">
-      <p v-if="loading" class="muted">載入中…</p>
+    <div :id="standalone ? undefined : 'fj-panel-body'" class="panel-body" :role="standalone ? undefined : 'tabpanel'" :aria-labelledby="standalone ? undefined : `fj-tab-${tab}`" tabindex="0">
+      <p v-if="loading" class="muted">加載中…</p>
       <p v-if="error" class="error">
         {{ error }} <button type="button" class="link" @click="load">重試</button>
       </p>
@@ -58,10 +58,10 @@
           <template v-else-if="detail">
             <div class="detail-head">
               <span class="detail-title jc-headword-rare-font">
-                {{ detail.header.representativeChar?.display || detail.header.sourceKey }}
+                {{ detail.header.representativeChar?.display || detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw || detail.header.sourceKey }}
               </span>
-              <span class="meta">{{ detail.header.sourceKey }}</span>
-              <span class="meta">{{ detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw }}</span>
+              <span v-if="detail.header.representativeChar?.display || detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw" class="meta">{{ detail.header.sourceKey }}</span>
+              <span v-if="detail.header.representativeChar?.display" class="meta">{{ detail.header.compositePronunciation?.display || detail.header.compositePronunciation?.raw }}</span>
             </div>
             <FaanjyutCellText definition :text="detail.header.definitionRaw || '—'" />
             <div v-if="detail.header.pos" class="grammar">
@@ -81,7 +81,7 @@
                   <div v-else class="flex gap-2 items-center flex-wrap">
                     <span>{{ link.targetRaw || link.targetKey || '未解析' }}</span>
                     <button v-if="link.targetKey || link.targetRaw" class="link" @click="emit('copy', link.targetKey || link.targetRaw || '')">複製目標</button>
-                    <button v-if="writeEnabled" class="link" @click="askLink(link.targetRaw || link.targetKey || '未解析')">在本詞條提問</button>
+                    <button v-if="writeEnabled && access.comment" class="link" @click="askLink(link.targetRaw || link.targetKey || '未解析')">在本詞條提問</button>
                   </div>
                 </template>
               </div>
@@ -94,48 +94,41 @@
                 <span>{{ ext.items.map((item) => item.scriptForm || item.raw).filter(Boolean).join('；') }}</span>
               </div>
               <button v-if="detail.externalMaterials.length > 8" class="link" @click="allExternal = !allExternal">
-                {{ allExternal ? '收合' : '顯示其餘 ' + (detail.externalMaterials.length - 8) + ' 組' }}
+                {{ allExternal ? '收起' : '顯示其餘 ' + (detail.externalMaterials.length - 8) + ' 組' }}
               </button>
             </div>
-            <div class="sub-block">
-              <div class="filter-strip">
-                <strong>方音對照</strong>
-                <button class="mini-pill" :aria-pressed="emptyOnly" @click="emptyOnly = !emptyOnly">只看我能補的空格</button>
-              </div>
-              <p v-if="!pronunciations.length" class="muted">沒有符合的方音格</p>
-              <table v-else>
+            <div v-for="group in readingGroups" :key="group.name" class="sub-block">
+              <div class="sub-title">{{ group.name }}（{{ group.rows.length }}）</div>
+              <table>
                 <tbody>
-                  <tr v-for="item in pronunciations" :key="item.columnId" class="pron-row">
+                  <tr v-for="item in group.rows" :key="item.columnId" class="pron-row">
                     <th>
                       <button class="link" @click="jumpColumn(item.columnId)">
                         <span class="pron-swatch" :style="pronSwatchStyle(item.style)" />
                         {{ item.label }}
                       </button>
                     </th>
-                    <td>{{ faanJyutCellDisplayText(item.cell, '未填') }}</td>
+                    <td>{{ faanJyutCellDisplayText(item.cell, '') }}</td>
                   </tr>
                 </tbody>
               </table>
             </div>
-            <NuxtLink :to="`/faanjyut/lexemes/${encodeURIComponent(detail.header.id)}`" class="link block mt-3">
-              完整詳情頁 →
-            </NuxtLink>
+            <button class="link block mt-3" @click="detailStack = [detail.header.id]">查看完整詳情</button>
           </template>
         </template>
 
         <template v-else-if="tab === 'phonetics'">
-          <p v-if="!targetColumn" class="muted">選擇一列查看音系與記音規範</p>
+          <p v-if="!targetColumn" class="muted">選擇一列查看列說明</p>
           <template v-else>
             <div v-if="targetColumn.fullName && targetColumn.fullName !== targetColumn.label" class="detail-title">{{ targetColumn.fullName }}</div>
             <div class="meta mb-2">
               <span v-if="targetColumn.sourceColumnLetter">原表列 {{ targetColumn.sourceColumnLetter }}</span>
-              <span v-for="alias in resolveFaanjyutColumnMeta(targetColumn).aliases" :key="alias" class="ml-2">{{ alias }}</span>
               <span v-if="targetColumn.fullNameNote" class="block">{{ targetColumn.fullNameNote }}</span>
             </div>
-            <button v-if="!standalone && writeEnabled && (targetColumn.canEdit || user?.role === 'admin')" type="button" class="link"
-              @click="emit('settings', targetColumn)">編輯音系與記音規範</button>
+            <button v-if="!standalone && writeEnabled && (access.columns || (access.notation && targetColumn.canEdit && columnGuide === '音系'))" type="button" class="link"
+              @click="emit('settings', targetColumn)">編輯{{ columnGuide }}</button>
             <pre v-if="targetColumn.sourceMeta?.note" class="phonetics-note">{{ targetColumn.sourceMeta.note }}</pre>
-            <p v-else class="muted">此列暫無音系備註</p>
+            <p v-else class="muted">暫無{{ columnGuide }}</p>
           </template>
         </template>
 
@@ -143,12 +136,12 @@
           <article v-for="row in trash" :key="row.id" class="record">
             <div>
               <strong>{{ row.representativeChar?.display || row.sourceKey || row.id }}</strong>
-              {{ row.definitionRaw || '—' }}
+              <FaanjyutCellText definition :text="row.definitionRaw || '—'" />
             </div>
             <div v-if="row.archive" class="meta">
               <span class="mr-2">{{ row.archive.reason }}</span>{{ row.archive.userDisplay || '未記錄操作人' }}
               <span v-if="row.archive.createdAt" class="ml-2">{{ formatFaanJyutDateTime(row.archive.createdAt) }}</span>
-              <span v-if="!row.archive.canRestore" class="block">不可單獨還原</span>
+              <span v-if="!row.archive.canRestore" class="block">不可單獨恢復</span>
             </div>
             <button
               v-if="canRestoreRow && row.archive?.canRestore !== false"
@@ -156,7 +149,7 @@
               class="link"
               @click="emit('restoreRow', row.id)"
             >
-              還原詞條
+              恢復詞條
             </button>
           </article>
           <button
@@ -168,8 +161,8 @@
           >
             {{
               loadingMoreTrash
-                ? '載入中…'
-                : `載入更多（${trash.length} / ${trashIds.length}）`
+                ? '加載中…'
+                : `加載更多（${trash.length} / ${trashIds.length}）`
             }}
           </button>
           <p v-if="!trash.length" class="muted">回收站沒有詞條</p>
@@ -179,7 +172,7 @@
         <DiscussionPanel ref="discussion" :target-label="targetLexemeLabel"
           :active="open && tab === 'comments' && !!target?.lexemeId"
           :target="target || { lexemeId: '' }" :columns="columns"
-          :write-enabled="writeEnabled && (!target?.columnId || !!targetColumn)"
+          :write-enabled="writeEnabled && access.comment && (!target?.columnId || !!targetColumn)" :moderate="writeEnabled && access.moderate"
           :standalone="standalone" :session-id="sessionId" :comment-event="commentEvent"
           @posted="(id, column, comment) => emit('posted', id, column, comment)"
           @changed="(id, column) => emit('changed', id, column)" @navigate="emit('navigate', $event)"
@@ -187,7 +180,7 @@
       </div>
       <p v-if="tab === 'comments' && !target?.lexemeId" class="muted">選擇詞條或格查看批註</p>
       <HistoryPanel
-        v-if="open && tab === 'history' && target?.lexemeId" ref="historyPanel"
+        v-if="open && tab === 'history' && target?.lexemeId" ref="historyPanel" :can-split="access.split" @detail="id => detailStack = [id]"
         :target="target" :columns="columns" :write-enabled="writeEnabled"
         @navigate="emit('navigate', $event)" @restore="emit('restore', $event)" @undo-split="emit('undoSplit', $event)"
       />
@@ -198,12 +191,21 @@
       />
     </div>
   </aside>
+  <UModal :open="!!detailStack.length" title="詞條詳情" :ui="{ content: 'max-w-5xl', body: 'min-h-0' }"
+    @update:open="value => { if (!value) detailStack = [] }">
+    <template #body>
+      <button v-if="detailStack.length > 1" class="mb-2 text-primary" @click="detailStack.pop()">← 返回上一詞條</button>
+      <div v-if="detailStack.length" class="h-[72dvh]">
+        <LazyFaanjyutLexemeDetail :key="detailStack.at(-1)" :id="detailStack.at(-1)!" embedded
+          @follow="id => detailStack.push(id)" />
+      </div>
+    </template>
+  </UModal>
 </template>
 
 <script setup lang="ts">
 import type { WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
 import type { FaanJyutLexemeDetail } from '~/types/faanjyut'
-import { resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 import {
   extractFaanJyutError,
   faanJyutCellDisplayText,
@@ -218,13 +220,16 @@ type PanelTab = 'activity' | 'history' | 'comments' | 'detail' | 'phonetics' | '
 type Target = { lexemeId: string; columnId?: string | null }
 const TRASH_PAGE_SIZE = 50
 
+defineOptions({ inheritAttrs: false })
 const props = defineProps<{
+  standalone?: boolean
   open: boolean
   heading?: string
   tab: PanelTab
   target?: Target | null
   pinned?: boolean
   targetLexemeLabel?: string
+  access: import('~shared/faanjyut-access').SheetAccess['items']
   columns: WorkspaceColumn[]
   writeEnabled?: boolean
   sessionId?: string
@@ -260,16 +265,15 @@ async function askLink(text: string) {
   await nextTick()
   discussion.value?.ask(text)
 }
-const { user } = useAuth()
 const canRestoreRow = computed(
-  () => props.writeEnabled && user.value?.role === 'admin',
+  () => props.writeEnabled && props.access.restore,
 )
 const visibleTabs: Array<{ id: PanelTab; label: string }> = [
   { id: 'detail', label: '詳情' },
   { id: 'comments', label: '批註' },
   { id: 'history', label: '歷史' },
   { id: 'activity', label: '修改' },
-  { id: 'phonetics', label: '音系' },
+  { id: 'phonetics', label: '列說明' },
   { id: 'trash', label: '回收站' },
 ]
 
@@ -277,14 +281,14 @@ const targetColumn = computed(() =>
   props.columns.find((c) => c.id === (props.tab === 'phonetics' && props.heading || props.target?.columnId)),
 )
 
+const columnGuide = computed(() => ['domestic', 'external'].includes(targetColumn.value?.sourceRole || '') ? '音系' : '列說明')
 const targetColSwatch = computed(() =>
   targetColumn.value
     ? getColumnSwatchStyle(targetColumn.value, !!props.isDark)
     : {},
 )
 
-const route = useRoute()
-const standalone = computed(() => route.path.includes('/faanjyut/lexemes/'))
+
 const historyPanel = ref<InstanceType<typeof HistoryPanel>>()
 const loading = ref(false)
 const error = ref('')
@@ -292,7 +296,7 @@ const trash = ref<WorkspaceRow[]>([])
 const trashIds = ref<string[]>([])
 const loadingMoreTrash = ref(false)
 const detail = ref<FaanJyutLexemeDetail | null>(null)
-const emptyOnly = ref(false)
+const detailStack = ref<string[]>([])
 const allExternal = ref(false)
 const backTarget = ref<{ label: string; lexemeId: string; columnId: string } | null>(null)
 const canEditMeanings = computed(() => props.columns.some(c =>
@@ -305,11 +309,12 @@ const external = computed(() => {
   return (allExternal.value ? groups : groups.slice(0, 8))
     .map((group) => ({ ...group, columnId: byLanguage.get(group.languageCode) }))
 })
-const pronunciations = computed(() => {
-  const rows = detail.value?.pronunciations || []
-  if (!emptyOnly.value) return rows
-  const editable = new Set(props.columns.filter((column) => column.canEdit).map((column) => column.id))
-  return rows.filter((row) => editable.has(row.columnId) && row.cell.state === 'null')
+const readingGroups = computed(() => {
+  const filled = detail.value?.pronunciations.filter(item => item.cell.state !== 'null') ?? []
+  return [
+    { name: '域內讀音', rows: filled.filter(item => item.sourceRole === 'domestic') },
+    { name: '域外讀音', rows: filled.filter(item => item.sourceRole === 'external') },
+  ].filter(group => group.rows.length)
 })
 function jumpColumn(columnId: string) {
   if (detail.value) emit('navigate', { lexemeId: detail.value.header.id, columnId })
@@ -377,7 +382,7 @@ async function load() {
       await loadMoreTrash()
     }
   } catch (cause) {
-    if (current === request) error.value = extractFaanJyutError(cause, '載入失敗')
+    if (current === request) error.value = extractFaanJyutError(cause, '加載失敗')
   } finally {
     if (current === request) loading.value = false
   }
@@ -408,7 +413,7 @@ async function loadMoreTrash() {
       trash.value = [...trash.value, ...batch.data.rows]
     }
   } catch (e: unknown) {
-    if (current === request) error.value = extractFaanJyutError(e, '載入失敗')
+    if (current === request) error.value = extractFaanJyutError(e, '加載失敗')
   } finally {
     if (current === request) loadingMoreTrash.value = false
   }

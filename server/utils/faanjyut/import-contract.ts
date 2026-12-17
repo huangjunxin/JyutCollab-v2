@@ -686,7 +686,7 @@ function classifyZodIssues(issues: z.ZodIssue[], file: string, line: number, obj
         objectType,
         file,
         line,
-        message: `未知欄位 ${keys.join(', ')}（路徑 ${pathStr || '<top>'}）`,
+        message: `未知字段 ${keys.join(', ')}（路徑 ${pathStr || '<top>'}）`,
         details: { unknownKeys: keys }
       }
     }
@@ -1201,7 +1201,7 @@ function runIntegrityChecks(ctx: IntegrityContext): void {
         severity: 'blocker',
         objectType: 'faanjyut_columns',
         file: 'columns.ndjson',
-        message: `active 域內列 dialectId '${dialectId}' 映射到 ${cols.length} 條列（index ${cols.map((c) => c.sourceColumnIndex).join(', ')}），矩陣無法唯一解析`,
+        message: `active 域內列 dialectId '${dialectId}' 映射到 ${cols.length} 條列（index ${cols.map((c) => c.sourceColumnIndex).join(', ')}），字表無法唯一解析`,
         details: { dialectId, sourceColumnIndexes: cols.map((c) => c.sourceColumnIndex) }
       })
     }

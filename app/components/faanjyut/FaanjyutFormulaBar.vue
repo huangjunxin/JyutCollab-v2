@@ -1,12 +1,12 @@
 <template>
-  <section class="fj-formula-bar" aria-label="格內容編輯欄">
+  <section class="fj-formula-bar" aria-label="單元格編輯框">
     <div class="fj-fb-main">
       <div class="fj-fb-coord-wrap">
         <button
           v-if="!jumping"
           type="button"
           class="fj-fb-row-badge"
-          title="輸入匯入時原表座標、詞條鍵或 #結果行 (Ctrl+G)"
+          title="輸入導入時原表座標、詞條鍵或 #結果行 (Ctrl+G)"
           @click="openJump"
         >
           {{ selectedRow?.sourceRow && selectedColumn?.sourceColumnLetter ? selectedColumn.sourceColumnLetter + selectedRow.sourceRow : rowIndex > 0 ? '#' + rowIndex : '定位' }}
@@ -18,7 +18,7 @@
           type="text"
           placeholder="AC9160 或 #行號"
           class="fj-fb-jump-input"
-          aria-label="匯入時原表座標、詞條鍵或 #結果行"
+          aria-label="導入時原表座標、詞條鍵或 #結果行"
           @keydown.enter.prevent="!$event.isComposing && submitJump()"
           @keydown.esc.prevent="jumping = false"
           @blur="jumping = false"
@@ -44,7 +44,7 @@
           v-if="selectedRow && visibleColumns.some(c => c.sourceColumnLetter === 'K')"
           type="button"
           class="fj-fb-headword jc-headword-rare-font"
-          title="開啟詞條詳情"
+          title="打開詞條詳情"
           @click="emit('openDetail')"
         >
           {{ selectedRow.representativeChar?.display || selectedRow.representativeChar?.raw || selectedRow.sourceKey }}
@@ -57,11 +57,11 @@
           @select="rememberSelection($event, editing)"
           @keyup="rememberSelection($event, editing)"
           @pointerup="rememberSelection($event, editing)"
-          :value="currentText"
-          :class="expanded ? 'fj-fb-textarea' : 'fj-fb-input'"
+          :value="isDefinition && !isEditingHere ? normalizeDefinition(currentText) : currentText"
+          class="fj-fb-input"
           :readonly="!canEditSelected"
-          :placeholder="selected ? (canEditSelected ? (survey && survey === selected.columnId ? 'Enter 儲存並前往下一未填格' : 'Enter 儲存後' + (enterUp ? '上移' : '下移') + '，Alt+Enter 換行') : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
-          :rows="expanded ? 4 : 1"
+          :placeholder="selected ? (canEditSelected ? (survey && survey === selected.columnId ? 'Enter 保存並前往下一未填格' : 'Enter 保存後' + (enterUp ? '上移' : '下移') + '，Alt+Enter 換行') : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
+          rows="1"
           spellcheck="false"
           @focus="handleFocus"
           @input="handleInput"
@@ -103,7 +103,6 @@
             </div>
           </template>
         </UPopover>
-        <button v-if="blockedReason && writeEnabled" type="button" class="fj-fb-btn" @click="emit('nextEditable')">下一可寫格</button>
         <span
           v-if="isDefinition && senseInfo.warnings.length"
           class="fj-fb-warn"
@@ -117,17 +116,6 @@
         >
           {{ senseInfo.senses.length }} 義項
         </span>
-        <button
-          v-if="selected"
-          type="button"
-          class="fj-fb-btn"
-          :class="{ active: expanded }"
-          :title="expanded ? '收合編輯框' : '展開多行編輯'"
-          @mousedown.prevent
-          @click="expanded = !expanded"
-        >
-          {{ expanded ? '收合' : '展開' }}
-        </button>
         <button
           v-if="canEditSelected && isLanguageColumn(selectedColumn)"
           type="button"
@@ -150,10 +138,10 @@
           v-if="selectedColumn?.sourceMeta?.note || (selectedColumn?.canEdit && isLanguageColumn(selectedColumn))"
           type="button"
           class="fj-fb-btn"
-          title="查看本列音系與記音規範"
+          :title="isLanguageColumn(selectedColumn) ? '音系與記音規則' : '查看列說明'"
           @click="emit('openPhonetics')"
         >
-          音系
+          {{ isLanguageColumn(selectedColumn) ? '音系' : '列說明' }}
         </button>
         <button
           v-if="selected"
@@ -196,7 +184,7 @@
           {{ pinnedSense ? '解除固定' : '固定此義' }}
         </button>
         <button v-if="!includeAll && visibleColumns.length < columns.length" class="fj-fb-sym-btn" @mousedown.prevent @click="includeAll = true">全行對照</button>
-        <span v-if="referenceError">全行載入失敗</span>
+        <span v-if="referenceError">全行加載失敗</span>
         <button v-for="ref in matchingRefs" :key="ref.id" class="underline mx-1" :title="ref.raw"
           @mousedown.prevent @click="jumpReference(ref.id)">{{ ref.label }} {{ ref.raw }}</button>
       </span>
@@ -224,7 +212,7 @@ import type {
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
 import {
-  getFaanjyutSenseWarnings, parseFaanjyutSenseReferences,
+  getFaanjyutSenseWarnings, normalizeDefinition, parseFaanjyutSenseReferences,
   parseFaanjyutSenses, senseReferenceSpans,
 } from '~shared/faanjyut-senses'
 import { isLanguageColumn } from '~/utils/faanjyutGrid'
@@ -262,7 +250,6 @@ const emit = defineEmits<{
   compare: [id: string]
   surveyStart: [id: string, bottom: boolean]
   finish: [cancel?: boolean]
-  nextEditable: []
   coordinate: [text: string]
   reference: [address: CellAddress]
   editTab: [event: KeyboardEvent]
@@ -276,7 +263,6 @@ const emit = defineEmits<{
   openPhonetics: []
 }>()
 
-const expanded = ref(false)
 const jumping = ref(false)
 const jumpText = ref('')
 const jumpInput = ref<HTMLInputElement>()
@@ -302,7 +288,7 @@ const canEditSelected = computed(
   () => !!props.selected && props.writeEnabled && !props.blockedReason && !!props.selectedColumn?.canEdit && !isTheme.value,
 )
 
-const symbolsVisible = computed(() => props.symbols ?? (canEditSelected.value && (expanded.value || isEditingHere.value)))
+const symbolsVisible = computed(() => props.symbols ?? (canEditSelected.value && isEditingHere.value))
 
 const currentText = computed(() =>
   isEditingHere.value ? (props.editing?.value ?? '') : props.value,
@@ -436,7 +422,6 @@ function handleKeydown(e: KeyboardEvent) {
   }
   if (e.key === 'Enter' && e.altKey) {
     e.preventDefault()
-    expanded.value = true
     insertSymbol('\n')
     return
   }
@@ -463,15 +448,6 @@ function insertSymbol(text: string) {
   if (!isEditingHere.value) emit('begin', props.selected)
   insertAtSelection(props.editing, editorEl.value, text)
 }
-
-watch(
-  () => props.selected?.columnId,
-  () => {
-    if (props.selectedColumn?.sourceColumnLetter !== 'CZ' && currentText.value.length < 80) {
-      expanded.value = false
-    }
-  },
-)
 
 defineExpose({ openJump })
 </script>
@@ -563,20 +539,7 @@ defineExpose({ openJump })
   font-size: 13px;
   color: var(--fj-ink);
 }
-.fj-fb-textarea {
-  width: 100%;
-  min-height: 74px;
-  max-height: 156px;
-  border: 1px solid var(--jc-accent);
-  background: var(--fj-surface-soft);
-  padding: 4px 8px;
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--fj-ink);
-  resize: vertical;
-}
 .fj-fb-input:focus-visible,
-.fj-fb-textarea:focus-visible,
 .fj-fb-btn:focus-visible,
 .fj-fb-row-badge:focus-visible,
 .fj-fb-col-badge:focus-visible {

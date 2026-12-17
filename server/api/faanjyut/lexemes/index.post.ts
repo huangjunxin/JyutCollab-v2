@@ -5,6 +5,7 @@
  * runtime flag 關閉 503（§9）；列不存在/無權 400/403；撞唯一索引 409（httpErrorForCreateLexeme）。
  */
 import mongoose from 'mongoose'
+import { may } from '../../../../shared/faanjyut-access'
 import { checkWriteFlag } from '../../../utils/faanjyut/cells'
 import {
   CreateLexemeBodySchema,
@@ -22,7 +23,7 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 401, message: '請先登錄' })
   }
 
-  if (user.role !== 'admin') throw createError({ statusCode: 403, message: '新增詞條需管理員權限' })
+  if (!may(user, 'create')) throw createError({ statusCode: 403, message: '無權新增詞條' })
   const config = useRuntimeConfig(event)
   const flagError = checkWriteFlag(config)
   if (flagError) {
@@ -49,6 +50,10 @@ export default defineEventHandler(async (event) => {
   await connectDB()
 
   const db = adaptMongooseLexemeCreateDb(mongoose.connection)
+  if ((input.theme && !may(user, 'theme')) || (input.compositePronunciation && !may(user, 'composite')) ||
+        (input.representativeChar && !may(user, 'characters')) || (input.pos && !may(user, 'definition'))) {
+    throw createError({ statusCode: 403, message: '無權填寫所選資料列' })
+  }
   try {
     const data = await createLexeme(db, input, user)
     return { success: true, data }

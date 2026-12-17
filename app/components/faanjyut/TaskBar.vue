@@ -4,12 +4,12 @@
       <strong class="target" :style="target && getColumnSwatchStyle(target, dark)">{{ active.up ? '↑' : '↓' }} 補錄 {{ target?.label }}</strong>
       <div v-if="!mobile" aria-live="polite" class="stats">
         <span v-for="[name, count] in summary.counts" :key="name">{{ name }} {{ count }}</span>
-        <span v-if="!total">目前篩選下沒有未填格</span>
+        <span v-if="!total">當前篩選下沒有未填格</span>
       </div>
       <slot name="references" />
       <button :disabled="busy" @click="survey.seek(-1)">上一格</button>
       <button :disabled="!current || busy" @click="survey.skip">暫跳</button>
-      <button v-if="editing && current" :disabled="busy" title="Ctrl / ⌘ + Enter" @click="survey.advance">儲存並下一格</button>
+      <button v-if="editing && current" :disabled="busy" title="Ctrl / ⌘ + Enter" @click="survey.advance">保存並下一格</button>
       <button v-else :disabled="busy" @click="survey.seek()">下一未填</button>
       <button v-if="mobile" aria-label="更多補錄操作" @click="review = true">更多</button>
       <template v-else>

@@ -62,7 +62,7 @@ function envTone(environment: string): 'green' | 'amber' | 'gray' {
       <strong>使用説明：</strong>批次列表＋批次詳情兩層呈現。dry-run 批次（前綴
       <code class="jc-mono">fjdr_</code>）標註「未寫入」；正式批次前綴
       <code class="jc-mono">fjb_</code>（16 位）。blocker/warning 明細可跳轉詞條（
-      <code class="jc-mono">?q=sourceKey</code>）或矩陣定位（<code class="jc-mono">?cell=sourceCell</code>）。
+      <code class="jc-mono">?q=sourceKey</code>）或字表定位（<code class="jc-mono">?cell=sourceCell</code>）。
     </div>
 
     <!-- ============ 批次列表 ============ -->

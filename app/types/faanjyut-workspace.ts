@@ -52,6 +52,7 @@ export interface WorkspaceRowLink {
 }
 
 export interface WorkspaceRow {
+  canWithdraw?: boolean
   commentCount?: number
   unresolvedCount?: number
   archive?: { reason: string; userDisplay?: string; createdAt?: string; canRestore: boolean }
@@ -71,10 +72,8 @@ export interface CellAddress {
   columnId: string
 }
 
-export interface ColumnFilterRule {
-  columnId: string
-  state: 'null' | 'normal' | 'absent'
-}
+import type { ColumnFilterRule } from '~shared/faanjyut-filter'
+export type { ColumnFilterRule }
 
 export interface WorkspaceFilterSnapshot {
   q?: string

@@ -8,10 +8,13 @@ import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration
 /** 未指定列時的默認常用列集（本人可編輯列 + 廣州、香港） */
 export const MATRIX_DEFAULT_DIALECT_IDS = ['guangzhou', 'hongkong'] as const
 
-/** 矩陣可查詢的列角色（域外格一律只讀，但仍作矩陣列下發） */
+/** 矩陣可查詢的列角色 */
 export const MATRIX_COLUMN_SOURCE_ROLES = ['domestic', 'external'] as const
 
+import { may, editableDomestic, type SheetAccess } from '../../../shared/faanjyut-access'
+
 export interface MatrixUser {
+  faanjyut?: SheetAccess
   role: string
   dialectPermissions?: Array<{ dialectName: string; role?: string }>
 }
@@ -120,9 +123,7 @@ export function canEditColumn(column: MatrixColumnDoc, user: MatrixUser): boolea
   if (column.status !== 'active') return false
   if (column.sourceRole !== 'domestic' && column.sourceRole !== 'external') return false
   if (!user) return false
-  if (user.role === 'admin' || column.sourceRole === 'external') return true
-  if (!column.dialectId) return false
-  return (user.dialectPermissions ?? []).some((p) => p.dialectName === column.dialectId)
+  return column.sourceRole === 'external' ? may(user, 'external') : editableDomestic(user, column)
 }
 
 /**

@@ -174,7 +174,7 @@ export function useFaanjyutWindow(options: {
             loadedWindow = undefined
             rows.value = []
           }
-          error.value = extractFaanJyutError(cause, '載入行失敗')
+          error.value = extractFaanJyutError(cause, '加載行失敗')
         }
       } finally {
         if (windowRequest?.controller === controller) {

@@ -9,6 +9,8 @@ export function useFaanjyutLexemeDetail() {
   const data = ref<FaanJyutLexemeDetail | null>(null)
   const loading = ref(false)
   const errorMessage = ref<string | null>(null)
+  type Items = import('~shared/faanjyut-access').SheetAccess['items']
+  const access = ref<Items>()
   const writeEnabled = ref(false)
 
   let requestSeq = 0
@@ -35,12 +37,14 @@ export function useFaanjyutLexemeDetail() {
       const response = await $fetch<{
         success: boolean
         data: FaanJyutLexemeDetail
+        access: Items
         writeEnabled: boolean
       }>(`/api/faanjyut/lexemes/${encodeURIComponent(trimmed)}`, {
         ...(localController ? { signal: localController.signal } : {}),
       })
       if (seq !== requestSeq) return null
       data.value = response.data
+      access.value = response.access
       writeEnabled.value = response.writeEnabled === true
       return response.data
     } catch (error: any) {
@@ -64,5 +68,5 @@ export function useFaanjyutLexemeDetail() {
     controller = null
   })
 
-  return { data, loading, errorMessage, writeEnabled, fetchLexeme }
+  return { data, loading, errorMessage, writeEnabled, access, fetchLexeme }
 }

@@ -1,45 +1,45 @@
 <template>
-  <UModal :open="true" title="對照詞條鍵貼入" :ui="{ content: 'max-w-5xl' }" @update:open="v => { if (!v) emit('close') }">
+  <UModal :open="true" title="按詞條鍵粘貼" :ui="{ content: 'max-w-5xl' }" @update:open="v => { if (!v) emit('close') }">
     <template #body>
       <div class="space-y-3">
         <div class="flex flex-wrap items-center gap-3 text-sm">
           <strong class="rounded px-2 py-1" :style="getColumnSwatchStyle(column, colorMode.value === 'dark')">{{ column.label }}</strong>
-          <span>目前篩選有 {{ orderedIds.length }} 行</span>
-          <span v-if="width !== 6" class="text-muted">未附原版本，按目前資料核對</span>
+          <span>當前篩選有 {{ orderedIds.length }} 行</span>
+          <span v-if="width !== 6" class="text-muted">未附原版本，按當前數據核對</span>
         </div>
         <template v-if="!plan">
           <div class="flex flex-wrap items-center gap-4 text-sm">
-            <select v-model.number="width" class="control" aria-label="貼入格式" :disabled="busy">
+            <select v-model.number="width" class="control" aria-label="粘貼格式" :disabled="busy">
               <option :value="2">詞條鍵、原文</option>
               <option :value="3">詞條鍵、代表字、原文</option>
-              <option :value="6">本站帶鍵副本（六欄）</option>
+              <option :value="6">本站複製的六列數據</option>
             </select>
-            <label><input v-model="header" type="checkbox" :disabled="busy"> 首行是欄名</label>
+            <label><input v-model="header" type="checkbox" :disabled="busy"> 首行是列名</label>
           </div>
           <textarea v-model="source" :disabled="busy" autofocus class="control w-full font-mono text-sm"
-            spellcheck="false" aria-label="帶詞條鍵的資料" rows="10"
-            placeholder="從試算表貼上以製表符分隔的資料" @input="detectHeader" />
-          <p class="text-sm text-muted">按詞條鍵對齊，不按行號。空白預設略過，無此詞請填 _。</p>
+            spellcheck="false" aria-label="帶詞條鍵的數據" rows="10"
+            placeholder="從電子表格粘貼以制表符分隔的數據" @input="detectHeader" />
+          <p class="text-sm text-muted">按詞條鍵對齊，不按行號。空白默認跳過，無此詞請填 _。</p>
         </template>
         <template v-else>
           <div class="flex flex-wrap gap-x-4 gap-y-1 tabular-nums text-sm" role="status">
             <strong>{{ plan.lines.length }} 行</strong>
             <span v-for="([action, count]) in counts" :key="action">{{ action }} {{ count }}</span>
             <span>相同 {{ same }}</span>
-            <span>空白略過 {{ blanks }}</span>
+            <span>空白跳過 {{ blanks }}</span>
             <span>待核對 {{ problems.length - blanks }}</span>
           </div>
           <div class="flex flex-wrap items-center gap-3 text-sm">
             <label><input v-model="onlyIssues" type="checkbox"> 只看待核對及空白</label>
             <UButton v-if="problems.length" size="sm" variant="ghost" @click="emit('copy', problemText(problems))">複製問題行</UButton>
             <UButton v-for="col in alternatives" :key="col.id" size="sm" variant="outline" @click="emit('switch', col.id)">
-              改貼至{{ col.label }}
+              改為粘貼到{{ col.label }}
             </UButton>
           </div>
           <div class="preview">
             <table>
               <thead>
-                <tr><th>寫入</th><th>來源行</th><th>詞條鍵</th><th>目前值</th><th>貼入值</th><th>核對</th></tr>
+                <tr><th>寫入</th><th>來源行</th><th>詞條鍵</th><th>當前值</th><th>粘貼值</th><th>核對</th></tr>
               </thead>
               <tbody>
                 <tr v-for="line in shown" :key="line.number">
@@ -53,7 +53,7 @@
                   <td>{{ line.value || '空白' }}</td>
                   <td>
                     <strong v-if="line.action">{{ line.selected ? line.action : '待確認' + line.action }}</strong>
-                    <div v-if="line.reason && (!line.selected || !['空白略過', '已有記錄'].includes(line.reason))"
+                    <div v-if="line.reason && (!line.selected || !['空白跳過', '已有記錄'].includes(line.reason))"
                       :class="{ 'text-warning': line.reason !== '相同' }">{{ line.reason }}</div>
                     <UButton v-if="line.targetId && !line.position" size="xs" variant="ghost" @click="locate(line.targetId)">定位詞條</UButton>
                   </td>
@@ -68,7 +68,7 @@
     </template>
     <template #footer>
       <div class="flex w-full flex-wrap gap-2">
-        <UButton v-if="plan" variant="ghost" @click="invalidate()">修改貼入內容</UButton>
+        <UButton v-if="plan" variant="ghost" @click="invalidate()">修改粘貼內容</UButton>
         <UButton variant="outline" class="ml-auto" color="neutral" @click="emit('close')">取消</UButton>
         <UButton v-if="!plan" :disabled="!source || busy || !canWrite" :loading="busy" @click="preview">預覽</UButton>
         <UButton v-else :disabled="!selected.length || !canWrite || batchBusy" @click="apply">確認寫入 {{ selected.length }} 格<span v-if="clearCount" class="font-bold">，清空 {{ clearCount }} 格</span></UButton>
@@ -102,7 +102,7 @@ const lines = computed(() => plan.value?.lines ?? [])
 const same = computed(() => lines.value.filter(line => line.reason === '相同').length)
 const problems = computed(() => lines.value.filter(line => !line.selected && line.reason !== '相同'))
 const clearCount = computed(() => selected.value.filter(line => !line.value).length)
-const blanks = computed(() => problems.value.filter(line => line.reason === '空白略過').length)
+const blanks = computed(() => problems.value.filter(line => line.reason === '空白跳過').length)
 const shown = computed(() => onlyIssues.value
   ? lines.value.filter(line => line.reason !== '相同' && (line.reason || !line.selected))
   : lines.value)
@@ -175,13 +175,13 @@ function locate(lexemeId: string) {
 function apply() {
   if (!plan.value || !selected.value.length) return
   if (!navigator.onLine || props.workspace.error.value) {
-    error.value = props.workspace.error.value || '請先恢復連線'
+    error.value = props.workspace.error.value || '請先恢復連接'
     return
   }
   const omitted = problems.value.map(line => ({
     label: '來源第 ' + line.number + ' 行 ' + line.key,
     target: line.targetId ? { lexemeId: line.targetId, columnId: props.column.id } : undefined,
-    reason: line.reason || '未選取',
+    reason: line.reason || '未選中',
     before: line.current,
     after: line.value || '空白',
     sourceLine: problemText([line]),

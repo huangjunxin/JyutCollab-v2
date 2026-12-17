@@ -75,7 +75,7 @@
               <span class="fj-heading-label" :class="{ 'current-label': selected?.columnId === item.column.id }">
                 <small v-if="display.letters">{{ item.column.sourceColumnLetter }}</small>
                 <span class="block truncate">{{ heading(item) }}</span>
-                <small v-if="!display.hideProgress" title="全表已填格數，計入 _ 和 ?，略過示例行">
+                <small v-if="!display.hideProgress" title="全表已填格數，計入 _ 和 ?，跳過示例行">
                   <template v-if="item.column.sourceRole === 'domestic' || item.column.sourceRole === 'external'">{{ item.column.filledCount ?? '–' }}</template>
                 </small>
               </span>
@@ -162,7 +162,7 @@
             :aria-label="
               column.column.label +
               '，' +
-              (item.row ? valueOf(item.row.cells[column.column.id]) || '未填' : '載入中')
+              (item.row ? valueOf(item.row.cells[column.column.id]) || '未填' : '加載中')
             "
             :title="presenceTitle(item.id, column.column.id)"
             :aria-readonly="!column.column.canEdit || !writeEnabled || !!peerLock(item.id, column.column.id)"
@@ -211,7 +211,7 @@
               <span
                 v-if="pending[`${item.id}:${column.column.id}`]"
                 class="fj-badge-bottom-right fj-badge-saving"
-                title="正在儲存"
+                title="正在保存"
               >
                 ↻
               </span>
@@ -280,7 +280,7 @@
     </div>
 
     <div v-if="!ids.length && !failed" class="fj-grid-empty">
-      {{ loading ? '載入中…' : '沒有符合條件的詞條' }}
+      {{ loading ? '加載中…' : '沒有符合條件的詞條' }}
     </div>
 
     <div v-if="scrollingIndicator" class="fj-scroll-pill">
@@ -373,7 +373,7 @@ function hiddenMatch(id: string) {
   return props.matchColumns[id]?.find(col => !visibleIds.value.has(col))
 }
 function rowTitle(item: { index: number; id: string; row?: WorkspaceRow }) {
-  return ['結果行 ' + (item.index + 1), item.row?.sourceRow && '匯入時原表行 ' + item.row.sourceRow, item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
+  return ['結果行 ' + (item.index + 1), item.row?.sourceRow && '導入時原表行 ' + item.row.sourceRow, item.row?.sourceKey || item.id, hiddenMatch(item.id) ? '雙擊行號查看隱藏列命中' : '',
     item.row?.unresolvedCount ? item.row.unresolvedCount + ' 則未歸檔批註' : ''].filter(Boolean).join('，')
 }
 function locateHidden(lexemeId: string) {
@@ -497,7 +497,7 @@ const selectionSummary = computed(() => {
   const row = rowMap.value.get(lexemeId)
   const cell = row?.cells[columnId]
   const lock = peerLock(lexemeId, columnId)
-  const state = !row ? '載入中' : cell?.state === 'absent' ? '無此詞' : valueOf(cell) || '未填'
+  const state = !row ? '加載中' : cell?.state === 'absent' ? '無此詞' : valueOf(cell) || '未填'
   return state + (lock ? '，' + (lock.name || '協作者') + ' 正在編輯' : '') + '，第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行，' + (props.columns.find(c => c.id === columnId)?.label ?? '')
 })
 
@@ -721,7 +721,7 @@ function selectHeader(columnId: string) {
 
 function onColDragStart(columnId: string, event: DragEvent) {
   dragColumnId.value = columnId
-  event.dataTransfer?.setData('text/plain', columnId)
+  event.dataTransfer?.setData('application/x-faanjyut-column', columnId)
 }
 
 function onColDrop(targetColumnId: string) {
@@ -828,7 +828,7 @@ async function jumpEdge(dx: number, dy: number) {
       emit('select', { lexemeId: ids[row]!, columnId: cols[col]!.id })
     }
   } catch {
-    toast.add({ title: '未能載入相鄰資料，請再試', color: 'warning' })
+    toast.add({ title: '未能加載相鄰資料，請再試', color: 'warning' })
   }
 }
 
@@ -1171,7 +1171,7 @@ watch(
     await nextTick()
     fitEditor()
     const input = editor.value[0]
-    if (document.activeElement?.matches('.fj-fb-input, .fj-fb-textarea')) return
+    if (document.activeElement?.matches('.fj-fb-input')) return
     focusEditor(input, address)
   },
 )

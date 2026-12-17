@@ -301,7 +301,7 @@ export function adaptMongooseCellsTx(
       for (const [letter, value] of Object.entries(values)) {
         if (!value) continue
         const column = columns.find((item) => item.sourceColumnLetter === letter)
-        if (!column) throw new LexemeCreateError(409, `找不到欄位 ${letter}`)
+        if (!column) throw new LexemeCreateError(409, `找不到字段 ${letter}`)
         await this.upsertCellState({
           lexemeId: created.id,
           columnId: column.id,

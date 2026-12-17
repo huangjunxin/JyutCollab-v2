@@ -11,6 +11,7 @@ import type {
   WorkspacePreferences,
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
+import { resolveAccess, type SheetAccess } from '~shared/faanjyut-access'
 import { faanJyutCellState } from '~shared/faanjyut'
 import { workspaceQuery, queryParams } from '~/utils/faanjyutQuery'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
@@ -41,6 +42,7 @@ export function useFaanjyutWorkspace(viewport?: {
   const preferenceError = ref('')
   const staleRows = ref(new Set<string>())
   const queryFailed = ref(false)
+  const access = ref<SheetAccess>(resolveAccess(user.value?.role ?? 'contributor'))
   const writeEnabled = ref(false)
   const canWrite = computed(() => writeEnabled.value && !queryFailed.value && !loading.value && !loadingWindow.value)
   const orderChanged = ref(false)
@@ -165,10 +167,11 @@ export function useFaanjyutWorkspace(viewport?: {
   async function syncColumns() {
     const generation = queryGeneration
     try {
-      const { data } = await $fetch<Envelope<{ columns: WorkspaceColumn[]; writeEnabled: boolean }>>('/api/faanjyut/workspace', { query: { view: 'columns' } })
+      const { data } = await $fetch<Envelope<{ columns: WorkspaceColumn[]; writeEnabled: boolean; access: SheetAccess }>>('/api/faanjyut/workspace', { query: { view: 'columns' } })
       if (generation !== queryGeneration) return
       const counts = columnIndex.value
       columns.value = data.columns.map(column => ({ ...column, filledCount: counts.get(column.id)?.filledCount }))
+      access.value = data.access
       writeEnabled.value = data.writeEnabled
       await parkInvalidEditor()
       const ids = preferences.value.matrixColumns.filter(id => columnIndex.value.has(id))
@@ -182,7 +185,7 @@ export function useFaanjyutWorkspace(viewport?: {
     const edit = editing.value
     if (edit && (!writeEnabled.value || !columnIndex.value.get(edit.columnId)?.canEdit || !orderedIds.value.includes(edit.lexemeId))) {
       await parkDraft()
-      toast.add({ title: '此格已移除或轉為唯讀，修改已保留在草稿箱', color: 'warning' })
+      toast.add({ title: '此格已移除或轉為只讀，修改已保留在草稿箱', color: 'warning' })
     }
   }
 
@@ -207,10 +210,10 @@ export function useFaanjyutWorkspace(viewport?: {
       ) {
         return
       }
-      persistEnrichedDraft({ ...session, error: '編輯權已失效，請重新開啟草稿。' })
+      persistEnrichedDraft({ ...session, error: '編輯權已失效，請重新打開草稿。' })
       if (editing.value?.token === session.token) editing.value = null
       if (warnings.value?.draft.token === session.token) warnings.value = null
-      error.value = '連線中斷或編輯權已失效，文字已保留為草稿。'
+      error.value = '連接中斷或編輯權已失效，文字已保留為草稿。'
     },
     onReconnect: syncWorkspace,
     onOrderChanged: () => {
@@ -384,6 +387,7 @@ export function useFaanjyutWorkspace(viewport?: {
     try {
       const res = await $fetch<
         Envelope<{
+          access?: SheetAccess
           columns?: WorkspaceColumn[]
           orderedIds: string[]
           coverageTotal?: number
@@ -416,6 +420,7 @@ export function useFaanjyutWorkspace(viewport?: {
       if (res.data.columns) columns.value = res.data.columns
       const oldPosition = anchorId ? orderedIds.value.indexOf(anchorId) : 0
       orderedIds.value = res.data.orderedIds
+      if (res.data.access) access.value = res.data.access
       writeEnabled.value = res.data.writeEnabled
       if (background) await parkInvalidEditor()
       if (anchorId && !orderedIds.value.includes(anchorId)) {
@@ -471,7 +476,7 @@ export function useFaanjyutWorkspace(viewport?: {
     } catch (cause) {
       preferenceError.value = extractFaanJyutError(cause)
       toast.add({
-        title: '偏好設定未儲存',
+        title: '偏好設置未保存',
         description: extractFaanJyutError(cause),
         color: 'error',
       })
@@ -597,7 +602,7 @@ export function useFaanjyutWorkspace(viewport?: {
       const message = owner?.name ? owner.name + ' 正在編輯此格' : extractFaanJyutError(cause)
       if (editing.value === session && !owner && (!navigator.onLine || !cause?.response && !cause?.statusCode && !cause?.status)) {
         session.ready = undefined
-        toast.add({ title: '離線編輯，文字會儲存在本機', color: 'warning' })
+        toast.add({ title: '離線編輯，文字會保存在本地', color: 'warning' })
         return false
       }
       if (editing.value === session) editing.value = null
@@ -651,7 +656,7 @@ export function useFaanjyutWorkspace(viewport?: {
     const baseVersion = expected?.version ?? previous?.baseVersion ?? current?.version ?? 0
     const value = replacement ?? previous?.value ?? baseValue
     if (previous && !restore && !expected) {
-      toast.add({ title: replacement === undefined ? '繼續本機草稿' : '輸入將取代草稿，按 Esc 還原原稿', color: 'info' })
+      toast.add({ title: replacement === undefined ? '繼續本地草稿' : '輸入將取代草稿，按 Esc 恢復原稿', color: 'info' })
     }
     const session: EditSession = reactive({
       lexemeId, columnId, token: '', expiresAt: '', baseValue, baseVersion, value,
@@ -663,7 +668,7 @@ export function useFaanjyutWorkspace(viewport?: {
     if (!commit) editing.value = session
     if (needsSave(session)) persistEnrichedDraft(session)
     if (navigator.onLine) session.ready = acquire(session)
-    else toast.add({ title: '離線編輯，文字會儲存在本機', color: 'warning' })
+    else toast.add({ title: '離線編輯，文字會保存在本地', color: 'warning' })
     if (commit) await saveSession(session)
   }
 
@@ -679,7 +684,7 @@ export function useFaanjyutWorkspace(viewport?: {
   async function submit(session: EditSession, acknowledge?: string[]) {
     const key = addressKey(session)
     if (!session.ready) {
-      persistEnrichedDraft({ ...session, error: '離線草稿，連線後可重試。' })
+      persistEnrichedDraft({ ...session, error: '離線草稿，連接後可重試。' })
       return false
     }
     // 先更新畫面，版本、進度和撤銷記錄在伺服器確認後才更新。
@@ -749,7 +754,7 @@ export function useFaanjyutWorkspace(viewport?: {
             persistEnrichedDraft({ ...retained, conflict: true, error: '請比較新版本與草稿。' })
             conflicts.value = retained as EditSession
           } catch {
-            error.value = '未能載入目前值，草稿已保留。'
+            error.value = '未能加載當前值，草稿已保留。'
           }
         }
         toast.add({
@@ -845,7 +850,7 @@ export function useFaanjyutWorkspace(viewport?: {
       if (warnings.value || conflicts.value || !navigator.onLine) break
       if (await retryDraft(draft)) saved++
     }
-    toast.add({ title: '已儲存 ' + saved + ' 條，待處理 ' + (list.length - saved) + ' 條',
+    toast.add({ title: '已保存 ' + saved + ' 條，待處理 ' + (list.length - saved) + ' 條',
       color: saved === list.length ? 'success' : 'warning' })
   }
 
@@ -1032,7 +1037,7 @@ export function useFaanjyutWorkspace(viewport?: {
     error,
     connected,
     orderChanged,
-    writeEnabled, canWrite, syncColumns,
+    access, writeEnabled, canWrite, syncColumns,
     selected,
     selectedRowMeta,
     selectedCellSnapshot,

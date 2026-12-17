@@ -65,7 +65,7 @@ export function useFaanjyutClipboard(
       await navigator.clipboard.writeText(value)
       toast.add({ title: '已複製', color: 'success' })
     } catch {
-      toast.add({ title: '瀏覽器拒絕剪貼簿寫入', color: 'warning' })
+      toast.add({ title: '瀏覽器拒絕剪貼板寫入', color: 'warning' })
     }
   }
 

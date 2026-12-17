@@ -10,7 +10,7 @@
           <span v-if="batchPrompt.unchanged">相同 {{ batchPrompt.unchanged }}</span>
           <button v-if="batchPrompt.skipped" class="text-primary cursor-pointer" :aria-pressed="onlySkipped"
             @click="onlySkipped = !onlySkipped">
-            {{ onlySkipped ? '顯示全部' : '只看略過的 ' + batchPrompt.skipped + ' 格' }}
+            {{ onlySkipped ? '顯示全部' : '只看跳過的 ' + batchPrompt.skipped + ' 格' }}
           </button>
         </div>
         <BatchSummary v-if="batchPrompt.counts" :counts="batchPrompt.counts" :labels="labels" />
@@ -30,7 +30,7 @@
         </div>
         <div v-if="retryReasons.length" class="flex flex-wrap gap-2">
           <UButton v-for="reason in retryReasons" :key="reason" variant="outline" size="sm" @click="retrySkipped(reason)">
-            {{ reason === '有本機草稿' ? '另行寫入，保留本機草稿' : '重試「' + reason + '」' }}
+            {{ reason === '有本地草稿' ? '另行寫入，保留本地草稿' : '重試「' + reason + '」' }}
           </UButton>
         </div>
       </div>
@@ -39,10 +39,10 @@
       <div class="flex w-full flex-wrap gap-2">
         <UButton v-if="batchPrompt?.source" variant="ghost" @click="emit('copy', batchPrompt.source)">複製原文</UButton>
         <UButton v-if="problemRows" variant="ghost" @click="emit('copy', problemRows)">複製問題行</UButton>
-        <UButton v-if="lines.length" variant="ghost" @click="copyList">複製清單</UButton>
+        <UButton v-if="lines.length" variant="ghost" @click="copyList">複製列表</UButton>
         <UButton class="ml-auto" color="neutral" variant="outline" @click="answerBatch(false)">{{ batchPrompt?.action ? '取消' : '關閉' }}</UButton>
         <UButton v-if="batchPrompt?.nonEmptyCount" @click="answerBatch('skipEmpty')">
-          略過空白，寫入 {{ batchPrompt.nonEmptyCount }} 格
+          跳過空白，寫入 {{ batchPrompt.nonEmptyCount }} 格
         </UButton>
         <UButton v-if="batchPrompt?.action" :color="batchPrompt.clearCount ? 'error' : 'primary'" @click="answerBatch(true)">
           {{ batchPrompt.action }}{{ batchPrompt.clearCount ? '，清空 ' + batchPrompt.clearCount + ' 格' : '' }}
@@ -71,7 +71,7 @@ const lines = computed(() => {
 const problemRows = computed(() => lines.value.flatMap(item => item.sourceLine ? [item.sourceLine] : []).join('\n'))
 function copyList() {
   const rows = lines.value.map(item => [item.label, item.reason ?? '', item.written ?? '', item.before ?? '', item.after ?? ''])
-  rows.unshift(['詞條', '略過原因', '上次寫入', '目前值', '目標值'])
+  rows.unshift(['詞條', '跳過原因', '上次寫入', '當前值', '目標值'])
   emit('copy', rows.map(row => row.map(encodeGridText).join('\t')).join('\n'))
 }
 </script>

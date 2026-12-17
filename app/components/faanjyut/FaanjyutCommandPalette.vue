@@ -8,7 +8,7 @@
             v-model="query"
             class="fj-cmd-input"
             placeholder="列名、AC9160、詞條鍵或 #結果行"
-            aria-label="搜尋列或指令"
+            aria-label="搜索列或指令"
             role="combobox"
             aria-expanded="true"
             aria-controls="fj-commands"
@@ -47,7 +47,7 @@
             <span v-if="item.meta" class="fj-cmd-meta">{{ item.meta }}</span>
             <span v-if="item.badge" class="fj-cmd-badge">{{ item.badge }}</span>
           </button>
-          <p v-if="!items.length" class="fj-cmd-empty">{{ /^[:#]?\d+$/.test(query.trim()) ? '請輸入目前結果內的行號 1–' + totalRows : '沒有符合的列或操作' }}</p>
+          <p v-if="!items.length" class="fj-cmd-empty">{{ /^[:#]?\d+$/.test(query.trim()) ? '請輸入當前結果內的行號 1–' + totalRows : '沒有符合的列或操作' }}</p>
         </div>
       </div>
     </template>
@@ -122,7 +122,7 @@ const items = computed<PaletteItem[]>(() => {
     if (item.label.includes(q)) result.push({ ...item, kind: 'action', badge: '本列' })
   }
   if (/^(?:[a-z]+\d+|>\d+|JC-\S+|\d+)$/i.test(q)) {
-    result.push({ kind: 'action', key: 'coordinate', label: q, badge: /^(>|JC-)/i.test(q) ? '詞條鍵' : '匯入時原表', action: () => emit('coordinate', q) })
+    result.push({ kind: 'action', key: 'coordinate', label: q, badge: /^(>|JC-)/i.test(q) ? '詞條鍵' : '導入時原表', action: () => emit('coordinate', q) })
   }
   const rowMatch = q.match(/^[:#]?(\d+)$/)
   if (rowMatch) {
@@ -133,7 +133,7 @@ const items = computed<PaletteItem[]>(() => {
         kind: 'jumpRow',
         row: num,
         label: `跳至第 ${num} 行`,
-        meta: `目前結果共 ${props.totalRows.toLocaleString()} 行`,
+        meta: `當前結果共 ${props.totalRows.toLocaleString()} 行`,
         badge: '行跳轉',
       })
     }

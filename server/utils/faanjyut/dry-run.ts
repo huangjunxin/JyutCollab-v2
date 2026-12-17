@@ -162,7 +162,7 @@ export async function runDryRunDbPhase(db: DryRunDb, validated: ValidatedExport,
       blockers.push({
         code: FINDING_CODES.databaseMutated,
         severity: 'blocker',
-        message: 'dry-run 前後 collection 名單或計數不一致（資料庫被改動）',
+        message: 'dry-run 前後 collection 名單或計數不一致（數據庫被改動）',
         details: {
           namesChanged: !namesEqual,
           countsChanged: !countsEqual,

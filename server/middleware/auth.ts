@@ -1,3 +1,5 @@
+import { sheetAccess } from '../utils/faanjyut/access'
+import type { SheetAccess } from '../../shared/faanjyut-access'
 import type { AuthUser } from '../../shared/types/auth'
 import { getActiveAuthUserById } from '../utils/auth'
 
@@ -72,12 +74,14 @@ export default defineEventHandler(async (event) => {
     })
   }
 
-  event.context.auth = freshUser
+  event.context.auth = path.startsWith('/api/faanjyut/')
+    ? { ...freshUser, faanjyut: await sheetAccess(freshUser) }
+    : freshUser
 })
 
 // Extend event context types（session.user 與 toAuthUser 一致，含 dialectPermissions）
 declare module 'h3' {
   interface H3EventContext {
-    auth?: AuthUser
+    auth?: AuthUser & { faanjyut?: SheetAccess }
   }
 }

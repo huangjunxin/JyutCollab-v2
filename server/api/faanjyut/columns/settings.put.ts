@@ -2,6 +2,7 @@ import mongoose from 'mongoose'
 import { z } from 'zod'
 import { FaanJyutColumn } from '../../../utils/FaanJyutColumn'
 import { FAANJYUT_SOURCE_BOOK } from '../../../../shared/faanjyut'
+import { may } from '../../../../shared/faanjyut-access'
 import { workspaceCanEdit, workspaceColumns } from '../../../utils/faanjyut/workspace'
 import { checkWriteFlag } from '../../../utils/faanjyut/cells'
 import { parseFaanjyutInput } from '../../../utils/faanjyut/http'
@@ -35,7 +36,7 @@ const Body = z.object({
 
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
-  if (!user) throw createError({ statusCode: 401, message: '請先登入' })
+  if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
   const flagError = checkWriteFlag(useRuntimeConfig(event))
   if (flagError) throw createError({ statusCode: 503, message: flagError })
 
@@ -51,8 +52,8 @@ export default defineEventHandler(async (event) => {
       for (const { id, note, ...settings } of columns) {
         const column = byId.get(id)
         if (!column) throw createError({ statusCode: 404, message: '找不到此列' })
-        if (user.role !== 'admin' && (Object.keys(settings).length || note === undefined || !['domestic', 'external'].includes(column.sourceRole) || !workspaceCanEdit(column, user))) {
-          throw createError({ statusCode: 403, message: '沒有權限修改此列設定' })
+        if (!may(user, 'columns') && (!may(user, 'notation') || Object.keys(settings).length || note === undefined || !['domestic', 'external'].includes(column.sourceRole) || !workspaceCanEdit(column, user))) {
+          throw createError({ statusCode: 403, message: '沒有權限修改此列設置' })
         }
         const { label, displayLabel, shortLabel, fullName, style, defaultWidth } = settings
         const $set: Record<string, unknown> = { updatedBy: user.id }

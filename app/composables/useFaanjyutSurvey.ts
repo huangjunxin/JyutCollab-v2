@@ -62,7 +62,7 @@ export function useFaanjyutSurvey(
     const deferred = active.value?.deferred[id]
     if (deferred) return deferred === 'skip' ? '暫跳' : '待查'
     const lock = locks.value[k]
-    if (lock && lock.sessionId !== workspace.sessionId.value) return '被佔用'
+    if (lock && lock.sessionId !== workspace.sessionId.value) return '被占用'
     return '餘下'
   }
 
@@ -130,7 +130,7 @@ export function useFaanjyutSurvey(
         if (token !== generation) return
         review.value = !!summary.value.unfinished.length && !workspace.warnings.value && !workspace.conflicts.value
       }
-      toast.add({ title: !ids.length ? '目前篩選下沒有未填格' : direction < 0 ? '已到第一格' :
+      toast.add({ title: !ids.length ? '當前篩選下沒有未填格' : direction < 0 ? '已到第一格' :
         summary.value.counts.has('餘下') ? '已到末尾，可從頭開始' : '本輪已走完' })
     } finally {
       if (token === generation) busy.value = false
@@ -140,7 +140,7 @@ export function useFaanjyutSurvey(
   async function start(columnId: string, resume?: Progress, bottom = false) {
     const column = columns.value.find(c => c.id === columnId)
     if (!column?.canEdit || !workspace.writeEnabled.value) {
-      toast.add({ title: '此列目前無法補錄，仍可查看資料', color: 'warning' })
+      toast.add({ title: '此列當前無法補錄，仍可查看資料', color: 'warning' })
       if (column && resume?.cursor) await view.locate({ columnId, lexemeId: resume.cursor })
       return
     }

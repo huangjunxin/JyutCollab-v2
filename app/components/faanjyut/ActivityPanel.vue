@@ -25,7 +25,7 @@
       :aria-expanded="!!expanded[item.id]"
       @click="toggle(item)"
     >
-      {{ expanded[item.id] ? '收合' : '展開' }}{{ onlyColumn ? '本列' : '這批' }} {{ item.count }} 格
+      {{ expanded[item.id] ? '收起' : '展開' }}{{ onlyColumn ? '本列' : '這批' }} {{ item.count }} 格
     </button>
     <template v-if="expanded[item.id]">
       <button v-if="onlyColumn" class="link ml-3" :disabled="expanded[item.id]!.loading" @click="expand(item, !expanded[item.id]!.allColumns)">
@@ -50,12 +50,12 @@
     <template v-if="expanded[item.id]">
       <p v-if="expanded[item.id]!.error" class="error">{{ expanded[item.id]!.error }}</p>
       <button v-if="expanded[item.id]!.hasMore" class="link" :disabled="expanded[item.id]!.loading" @click="load(item)">
-        {{ expanded[item.id]!.loading ? '載入中…' : '載入這批其餘修改' }}
+        {{ expanded[item.id]!.loading ? '加載中…' : '加載這批其餘修改' }}
       </button>
     </template>
   </article>
-  <button v-if="more && !error" class="link mt-2" :disabled="loading" @click="load()">載入更多修改</button>
-  <p v-if="loading" class="muted" role="status">載入中…</p>
+  <button v-if="more && !error" class="link mt-2" :disabled="loading" @click="load()">加載更多修改</button>
+  <p v-if="loading" class="muted" role="status">加載中…</p>
   <p v-else-if="!error && !entries.length" class="muted">沒有近期修改</p>
 </template>
 
@@ -146,7 +146,7 @@ async function load(item?: Activity) {
     }
   } catch (e) {
     if (current !== request) return
-    const message = extractFaanJyutError(e, '載入修改失敗')
+    const message = extractFaanJyutError(e, '加載修改失敗')
     if (group) group.error = message
     else error.value = message
   } finally {

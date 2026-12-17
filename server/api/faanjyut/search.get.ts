@@ -67,7 +67,7 @@ export default defineEventHandler(async (event) => {
     if (!validated.success) {
       throw createError({
         statusCode: 400,
-        message: formatZodErrorToMessage(validated.error, { q: '搜尋字詞', limit: '每維數量' })
+        message: formatZodErrorToMessage(validated.error, { q: '搜索字詞', limit: '每維數量' })
       })
     }
 
@@ -219,7 +219,7 @@ export default defineEventHandler(async (event) => {
     if (error?.statusCode) throw error
     throw createError({
       statusCode: 500,
-      message: '搜尋失敗'
+      message: '搜索失敗'
     })
   }
 })

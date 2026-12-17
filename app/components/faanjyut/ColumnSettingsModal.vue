@@ -1,7 +1,7 @@
 <template>
   <UModal
     :open="open"
-    :title="column?.label + ' 列設定'"
+    :title="column?.label + ' 列設置'"
     :dismissible="!saving"
     :ui="{ content: 'sm:max-w-xl', body: 'overflow-auto min-h-0', footer: 'justify-end' }"
     @update:open="close"
@@ -16,14 +16,14 @@
               type="number"
               min="32"
               max="640"
-              :placeholder="'跟隨預設 (' + shared + ' px)'"
+              :placeholder="'跟隨默認 (' + shared + ' px)'"
             />
           </label>
           <label v-if="admin">
-            全體預設列寬
+            全體默認列寬
             <input v-model="shared" type="number" min="32" max="640" required />
           </label>
-          <button v-if="personal !== ''" type="button" class="reset" @click="personal = ''">跟隨預設</button>
+          <button v-if="personal !== ''" type="button" class="reset" @click="personal = ''">跟隨默認</button>
         </section>
         <section v-if="admin" class="appearance">
           <div class="pair">
@@ -70,7 +70,7 @@
           <p v-if="contrastWarning" class="warn">{{ contrastWarning }}</p>
         </section>
         <label v-if="canNote">
-          音系與記音規範
+          {{ column && ['domestic', 'external'].includes(column.sourceRole) ? '音系與記音規則' : '列說明' }}
           <textarea v-model="note" maxlength="10000" rows="6" spellcheck="false" />
         </label>
         <p v-if="error" role="alert" class="text-error">{{ error }}</p>
@@ -78,7 +78,7 @@
     </template>
     <template #footer>
       <UButton color="neutral" variant="ghost" :disabled="saving" @click="close(false)">取消</UButton>
-      <UButton type="submit" form="fj-column-settings" :loading="saving" :disabled="admin && !label">儲存</UButton>
+      <UButton type="submit" form="fj-column-settings" :loading="saving" :disabled="admin && !label">保存</UButton>
     </template>
   </UModal>
 </template>
@@ -100,6 +100,7 @@ import { defaultWidth } from '~/utils/faanjyutView'
 const props = defineProps<{
   writeEnabled: boolean
   isAdmin: boolean
+  notation: boolean
   open: boolean
   column: WorkspaceColumn | null
   density: WorkspaceDensity
@@ -107,7 +108,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ 'update:open': [boolean]; saved: []; resize: [id: string, width: number | null] }>()
 const admin = computed(() => props.writeEnabled && props.isAdmin)
-const canNote = computed(() => props.writeEnabled && (props.isAdmin || (props.column?.canEdit && ['domestic', 'external'].includes(props.column.sourceRole))))
+const canNote = computed(() => props.writeEnabled && (props.isAdmin || (props.notation && props.column?.canEdit && ['domestic', 'external'].includes(props.column.sourceRole))))
 const shared = ref(0)
 const personal = ref<number | ''>('')
 
@@ -213,7 +214,7 @@ async function save() {
     if (personal.value !== (props.width ?? '')) emit('resize', column.id, personal.value === '' ? null : personal.value)
     emit('update:open', false)
   } catch (e: unknown) {
-    error.value = extractFaanJyutError(e, '儲存失敗')
+    error.value = extractFaanJyutError(e, '保存失敗')
   } finally {
     saving.value = false
   }

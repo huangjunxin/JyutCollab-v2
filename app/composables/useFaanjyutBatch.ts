@@ -120,7 +120,7 @@ export function useFaanjyutBatch(options: {
       if (await prompt({
         title: '請檢查義項引用',
         lines: warnings.map((label: string, i: number) => ({ label, target: issues?.[i] })),
-        action: '保留現有引用並儲存',
+        action: '保留現有引用並保存',
       })) return send(items, operationId, warnings)
       stopping = true
       return { updated: [], skipped: items.map(i => ({ ...i, reason: '未確認引用' })) }
@@ -134,8 +134,8 @@ export function useFaanjyutBatch(options: {
     if (isThemeColumn(col)) return '請使用詞場編輯器'
     if (!isLanguageColumn(col) && input.value.trim() === '_') return '不適用「無此詞」'
     if (input.value.length > (isLanguageColumn(col) ? 500 : 5000)) return '文字過長'
-    if (!input.keepDraft && options.drafts.value[addressKey(input)]) return '有本機草稿'
-    if (lock && lock.sessionId !== options.sessionId.value) return '被佔用'
+    if (!input.keepDraft && options.drafts.value[addressKey(input)]) return '有本地草稿'
+    if (lock && lock.sessionId !== options.sessionId.value) return '被占用'
     if (input.baseVersion !== undefined && input.baseVersion !== (original?.version ?? 0)) return '此格已有後續修改'
     return ''
   }
@@ -145,7 +145,7 @@ export function useFaanjyutBatch(options: {
     const operationId = crypto.randomUUID()
     if (batchBusy.value || !inputs.length && !outside.length) return saved
     if (!options.writeEnabled.value || !navigator.onLine || options.error.value) {
-      toast.add({ title: options.error.value || '請先連線並確認字表可寫', color: 'warning' })
+      toast.add({ title: options.error.value || '請先連接並確認字表可寫', color: 'warning' })
       return saved
     }
     batchBusy.value = true
@@ -210,7 +210,7 @@ export function useFaanjyutBatch(options: {
         if (!decision) return saved
         if (decision === 'skipEmpty') {
           skippedBlanks = writes.filter(item => !item.value).map(item => ({
-            label: label(item), target: item, reason: '空白略過',
+            label: label(item), target: item, reason: '空白跳過',
           }))
           chunks = groupWrites(writes.filter(item => item.value))
         }
@@ -220,7 +220,7 @@ export function useFaanjyutBatch(options: {
           skipped.push(...chunk.map(item => ({ ...item, reason: '已停止' })))
           continue
         }
-        batchProgress.value = '正在儲存第 ' + (chunks.indexOf(chunk) + 1) + '／' + chunks.length + ' 批'
+        batchProgress.value = '正在保存第 ' + (chunks.indexOf(chunk) + 1) + '／' + chunks.length + ' 批'
         for (const item of chunk) options.pending.value[addressKey(item)] = true
         try {
           const result = await send(chunk, operationId)
@@ -256,7 +256,7 @@ export function useFaanjyutBatch(options: {
       if (failed) await prompt(report)
       else toast.add({ title, color: 'success' })
     } catch (e) {
-      toast.add({ title: extractFaanJyutError(e, '未能載入待修改的資料'), color: 'error' })
+      toast.add({ title: extractFaanJyutError(e, '未能加載待修改的資料'), color: 'error' })
     } finally {
       batchProgress.value = ''
       batchBusy.value = false
@@ -278,7 +278,7 @@ export function useFaanjyutBatch(options: {
     if (!retry) return
     answerBatch(false)
     await nextTick()
-    await batchEdit(retry.map(item => ({ ...item, keepDraft: reason === '有本機草稿' })))
+    await batchEdit(retry.map(item => ({ ...item, keepDraft: reason === '有本地草稿' })))
   }
 
   async function replay(from: SavedCell[][], to: SavedCell[][]) {

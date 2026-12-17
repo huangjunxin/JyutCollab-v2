@@ -28,7 +28,7 @@ export default defineEventHandler(async (event) => {
   const user = event.context.auth
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
   if (useRuntimeConfig(event).faanjyutWriteEnabled !== true)
-    throw createError({ statusCode: 503, message: '泛粵字表寫入功能未開啟' })
+    throw createError({ statusCode: 503, message: '泛粵字表寫入功能未啟用' })
   const body = parseFaanjyutInput(Body, await readBody(event))
   await connectDB()
   const db = mongoose.connection.db!
@@ -123,7 +123,7 @@ export default defineEventHandler(async (event) => {
       if (current.version !== body.baseVersion)
         throw createError({
           statusCode: 409,
-          message: '此格已被修改，請重新載入',
+          message: '此格已被修改，請重新加載',
         })
 
       if (current.value !== body.value && (field === 'definitionRaw' || parseFaanjyutSenseReferences(body.value).length)) {

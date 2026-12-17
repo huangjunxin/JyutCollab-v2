@@ -1,6 +1,7 @@
 /**
  * 泛粵字表詞條詳情聚合（FaanjyutV1Design §7、§12 API 面清單）。
  */
+import { workspaceColumnLabel } from '../../../utils/faanjyut/workspace'
 import mongoose from 'mongoose'
 import { assembleLexemeDetail } from '../../../utils/faanjyut/lexeme-detail'
 import { checkWriteFlag } from '../../../utils/faanjyut/cells'
@@ -36,7 +37,7 @@ export default defineEventHandler(async (event) => {
 
     const [allActiveColumns, cells, entries, etymons, links] = await Promise.all([
       FaanJyutColumn.find({ sourceBook: 'faanjyut', status: 'active' })
-        .select('id label shortLabel sourceRole sourceColumnLetter dialectId languageCode regionCode order style status')
+        .select('id label fullName displayLabel shortLabel sourceRole sourceColumnLetter dialectId languageCode regionCode order style status')
         .lean(),
       FaanJyutCellState.find({ lexemeId: id })
         .select('id columnId raw status projection source')
@@ -52,8 +53,8 @@ export default defineEventHandler(async (event) => {
         .lean()
     ])
 
-    const domesticColumns = allActiveColumns.filter((col: any) => col.sourceRole === 'domestic')
-    const columnLabelById = new Map(allActiveColumns.map((col: any) => [col.id, col.label]))
+    const readingColumns = allActiveColumns.filter((col: any) => col.sourceRole === 'domestic' || col.sourceRole === 'external')
+    const columnLabelById = new Map(allActiveColumns.map(col => [col.id, workspaceColumnLabel(col)]))
 
     const linkTargetIds = [...new Set(
       links
@@ -141,7 +142,7 @@ export default defineEventHandler(async (event) => {
 
     const data = assembleLexemeDetail({
       lexeme,
-      columns: domesticColumns.map((column: any) => ({ ...column, style: column.style ? { ...column.style } : null })),
+      columns: readingColumns.map((column: any) => ({ ...column, label: column.fullName || column.label, style: column.style ? { ...column.style } : null })),
       allColumns: allActiveColumns.map((column: any) => ({ ...column, style: column.style ? { ...column.style } : null })),
       cells,
       entries: entries.map((entry: any) => ({
@@ -159,7 +160,7 @@ export default defineEventHandler(async (event) => {
     const config = useRuntimeConfig(event)
     const writeEnabled = !checkWriteFlag(config)
 
-    return { success: true, data, writeEnabled }
+    return { success: true, data, writeEnabled, access: event.context.auth?.faanjyut?.items }
   } catch (error: any) {
     console.error('Get faanjyut lexeme detail error:', error?.message ?? error)
     if (error?.statusCode) throw error

@@ -15,7 +15,7 @@ import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 /** §12：單次批次 edits 上限（1–100） */
 export const CELL_BATCH_MAX_EDITS = 100
 
-export const WRITE_DISABLED_MESSAGE = '泛粵字表寫入功能未開啟'
+export const WRITE_DISABLED_MESSAGE = '泛粵字表寫入功能未啟用'
 export const COLUMN_NOT_FOUND_MESSAGE = '此方言列不存在或不可編輯'
 export const NO_PERMISSION_MESSAGE = '你沒有權限編輯此方言列'
 export const CELL_CONFLICT_MESSAGE = '此格正在被他人編輯，請刷新後重試'

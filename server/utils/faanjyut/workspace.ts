@@ -1,11 +1,12 @@
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
 import { resolveFaanjyutColumnMeta } from '../../../shared/faanjyut-columns'
+import { may, metadataAccess } from '../../../shared/faanjyut-access'
 import { canEditColumn } from './matrix'
 
 export function workspaceCanEdit(column: any, user: any): boolean {
   if (column.status !== 'active') return false
   if (!user) return false
-  if (FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter]) return true
+  if (FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter]) return may(user, metadataAccess(column.sourceColumnLetter))
   return canEditColumn(column, user)
 }
 

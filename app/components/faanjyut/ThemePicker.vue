@@ -3,12 +3,12 @@
     <input
       v-model="query"
       type="search"
-      aria-label="搜尋三級詞場"
-      placeholder="搜尋三級詞場，例如親屬、氣象"
+      aria-label="搜索三級詞場"
+      placeholder="搜索三級詞場，例如親屬、氣象"
       @keydown.enter.prevent="chooseFirst"
     />
     <p v-if="term" role="status">
-      {{ matches.length ? '有搜尋文字，請選擇詞場或清除搜尋。' : '找不到相符的詞場，請修改或清除搜尋。' }}
+      {{ matches.length ? '有搜索文字，請選擇詞場或清除搜索。' : '找不到相符的詞場，請修改或清除搜索。' }}
     </p>
     <div v-if="term && matches.length" class="results">
       <button v-for="path in matches" :key="path.DK" type="button" @click="choose(path)">

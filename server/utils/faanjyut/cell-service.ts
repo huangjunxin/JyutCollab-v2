@@ -10,7 +10,6 @@ import { Entry } from '../Entry'
 import { Lexeme } from '../Lexeme'
 import { FaanJyutCellState } from '../FaanJyutCellState'
 import { resolveMatrixCell, type MatrixValueColumn, type MatrixCellDoc, type MatrixCellStateName } from './matrix'
-import { normalizeDefinition } from '../../../shared/faanjyut-senses'
 import { buildCompositePronunciation } from './composite'
 import {
   applySet,
@@ -110,10 +109,7 @@ export async function writeWorkspaceCell(
   const { session, db, lexeme, column, user } = args
   const now = args.now ?? new Date()
   const field = FAANJYUT_METADATA_FIELDS[column.sourceColumnLetter ?? '']
-  const value =
-    field === 'definitionRaw'
-      ? normalizeDefinition(args.rawValue)
-      : args.rawValue.trim()
+  const value = args.rawValue.trim()
 
   const current = await resolveCellCurrentValue({
     lexeme,
@@ -124,7 +120,7 @@ export async function writeWorkspaceCell(
   if (args.baseVersion !== undefined && current.version !== args.baseVersion) {
     throw createError({
       statusCode: 409,
-      message: '此格已被修改，請重新載入'
+      message: '此格已被修改，請重新加載'
     })
   }
 
@@ -226,7 +222,7 @@ export async function writeWorkspaceCell(
   } catch (error: any) {
     if (error?.statusCode) throw error
     if (error?.code === 11000 || error?.code === 'VERSION_CONFLICT') {
-      throw createError({ statusCode: 409, message: '此格已被修改，請重新載入' })
+      throw createError({ statusCode: 409, message: '此格已被修改，請重新加載' })
     }
     throw error
   }

@@ -188,7 +188,7 @@ function switchText(flag: boolean): string {
         v-if="!writeEnabled"
         class="jc-card border-l-4 border-l-amber-500 p-3 mb-3 text-sm text-amber-700 dark:text-amber-300"
       >
-        泛粵寫入開關目前處於關閉（唯讀）狀態，無法啟動新的導出任務；仍可下載既有導出檔案。
+        泛粵寫入開關當前處於關閉（只讀）狀態，無法啟動新的導出任務；仍可下載既有導出文件。
       </div>
       <div class="jc-card p-4">
         <div class="flex flex-wrap items-center gap-x-8 gap-y-3">
@@ -238,7 +238,7 @@ function switchText(flag: boolean): string {
           <thead>
             <tr class="border-b border-gray-200 dark:border-slate-700 bg-[#F8FAFC] dark:bg-[var(--jc-dark-surface)]">
               <th class="text-left px-3 py-2 text-xs font-semibold text-[var(--jc-muted)]">時間</th>
-              <th class="text-left px-3 py-2 text-xs font-semibold text-[var(--jc-muted)]">檔名</th>
+              <th class="text-left px-3 py-2 text-xs font-semibold text-[var(--jc-muted)]">文件名</th>
               <th class="text-left px-3 py-2 text-xs font-semibold text-[var(--jc-muted)]">開關</th>
               <th class="text-right px-3 py-2 text-xs font-semibold text-[var(--jc-muted)]">大小</th>
               <th class="text-left px-3 py-2 text-xs font-semibold text-[var(--jc-muted)]">生成者</th>

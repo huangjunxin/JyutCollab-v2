@@ -1,3 +1,4 @@
+import { withdrawable } from '../../utils/faanjyut/access'
 import { actorNames } from '../../utils/faanjyut/actors'
 import { z } from 'zod'
 import mongoose from 'mongoose'
@@ -22,6 +23,8 @@ const Body = z.object({
     .transform((arr) => [...new Set(arr)]),
   trash: z.boolean().optional().default(false),
 })
+
+import { may } from '../../../shared/faanjyut-access'
 
 export default defineEventHandler(async (event) => {
   if (!event.context.auth)
@@ -109,6 +112,9 @@ export default defineEventHandler(async (event) => {
     .sort({ createdAt: 1 }).toArray() : []
   const actors = await actorNames(archived)
   const byRow = new Map(archived.map(e => [e.action === 'undoSplit' ? e.targetId : e.sourceId, e]))
+  const user = event.context.auth
+  const retractable = !trash && !may(user, 'delete') && may(user, 'withdraw')
+    ? await withdrawable(lexemes, user.id) : new Set<string>()
   const rowMap = new Map(
     rows.map((row) => {
       const cellsMap: Record<
@@ -139,6 +145,7 @@ export default defineEventHandler(async (event) => {
         {
           id: row.id,
           archive,
+          canWithdraw: retractable.has(row.id),
           ...countById.get(row.id),
           sourceKey: row.sourceKey,
           definitionRaw: row.definitionRaw,

@@ -18,8 +18,11 @@ const Body = z.object({
   parentId: z.string().optional(),
 })
 
+import { may } from '../../../shared/faanjyut-access'
+
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
+  if (user && !may(user, 'comment')) throw createError({ statusCode: 403, message: '無權發表批註' })
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
   const flagError = checkWriteFlag(useRuntimeConfig(event))
   if (flagError) throw createError({ statusCode: 503, message: flagError })
@@ -55,6 +58,12 @@ export default defineEventHandler(async (event) => {
   let comment: any
   try {
     await session.withTransaction(async () => {
+      await db.collection<any>('faanjyut_row_gates').updateOne(
+        { _id: body.lexemeId }, { $inc: { revision: 1 } }, { session, upsert: true },
+      )
+      if (!await Lexeme.exists({ id: body.lexemeId, 'status.publicationStatus': { $ne: 'archived' } }).session(session)) {
+        throw createError({ statusCode: 409, message: '詞條已刪除' })
+      }
       const parent = body.parentId
         ? await FaanJyutComment.findOne({
             id: body.parentId,

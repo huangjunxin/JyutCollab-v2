@@ -2,9 +2,9 @@
   <UModal v-model:open="open" title="草稿與待辦">
     <template #body>
       <div class="flex flex-wrap items-center gap-3">
-        <button v-if="!connected" @click="emit('reconnect')">重新連線</button>
+        <button v-if="!connected" @click="emit('reconnect')">重新連接</button>
         <template v-if="draftList.length">
-          <button :disabled="!canWrite || !!editing || !!pendingCount || retrying" @click="retryAll">全部重試儲存</button>
+          <button :disabled="!canWrite || !!editing || !!pendingCount || retrying" @click="retryAll">全部重試保存</button>
           <button @click="emit('copyAll')">複製全部草稿</button>
         </template>
       </div>
@@ -24,9 +24,9 @@
           <time class="mr-auto text-muted">{{ draftTime(draft.updatedAt) }}</time>
           <button @click="emit('copy', draft.value)">複製</button>
           <template v-if="!pending[addressKey(draft)] && !workspace.sameCell(editing, draft) && !retrying">
-            <button :disabled="!canWrite || !!editing" @click="retrySingleDraft(draft)">重試儲存</button>
+            <button :disabled="!canWrite || !!editing" @click="retrySingleDraft(draft)">重試保存</button>
             <button @click="emit('restore', draft)">{{ draft.conflict ? '定位並比較' : '定位並編輯' }}</button>
-            <button @click="discardDraft(draft)">捨棄</button>
+            <button @click="discardDraft(draft)">放棄</button>
           </template>
         </footer>
       </article>
@@ -68,10 +68,10 @@ function draftStatus(draft: CellDraft) {
   const key = addressKey(draft)
   if (unsaved.has(key)) return '只留在本頁，請先複製'
   if (draft.conflict) return '需合併'
-  if (pending.value[key]) return acquiring.value === key ? '已記在本機，正在取得編輯權' : '儲存中'
+  if (pending.value[key]) return acquiring.value === key ? '已保存在本地，正在申請編輯權限' : '保存中'
   if (workspace.sameCell(editing.value, draft)) return '編輯中'
-  if (locks.value[key] && locks.value[key]?.sessionId !== sessionId.value) return '被佔用'
-  return draft.error ? '待重試' : '本機草稿'
+  if (locks.value[key] && locks.value[key]?.sessionId !== sessionId.value) return '被占用'
+  return draft.error ? '待重試' : '本地草稿'
 }
 
 function draftTime(time: number) {
@@ -82,7 +82,7 @@ function draftTime(time: number) {
 
 function discardDraft(draft: CellDraft) {
   forgetDraft(draft)
-  toast.add({ title: '已捨棄草稿', actions: [{ label: '撤回', onClick: () => workspace.recoverDraft(draft) }] })
+  toast.add({ title: '已放棄草稿', actions: [{ label: '撤回', onClick: () => workspace.recoverDraft(draft) }] })
 }
 
 async function retryAll() {
@@ -92,7 +92,7 @@ async function retryAll() {
 
 async function retrySingleDraft(draft: CellDraft) {
   const ok = await retryDraft(draft)
-  toast.add({ title: ok ? '已儲存草稿' : '仍有草稿待處理', color: ok ? 'success' : 'warning' })
+  toast.add({ title: ok ? '已保存草稿' : '仍有草稿待處理', color: ok ? 'success' : 'warning' })
 }
 </script>
 

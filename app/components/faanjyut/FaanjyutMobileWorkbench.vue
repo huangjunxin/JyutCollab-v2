@@ -80,7 +80,7 @@
           </button>
           <button type="button" class="fj-m-key" @click="emit('openDetail', row.id)"><span>#{{ windowStart + idx + 1 }}</span> <strong>{{ row.sourceKey }}</strong> 詳情</button>
           <button
-            v-if="isAdmin && writeEnabled"
+            v-if="writeEnabled && (row.canWithdraw || access.move || access.merge || access.split || access.delete)"
             type="button"
             class="fj-m-more"
             :aria-label="(row.representativeChar?.display || row.sourceKey) + ' 詞條操作'"
@@ -117,12 +117,12 @@
       </article>
 
       <div v-if="!rows.length" class="fj-m-empty">
-        {{ error ? '載入失敗' : loading ? '載入中…' : '沒有符合條件的詞條' }}
+        {{ error ? '加載失敗' : loading ? '加載中…' : '沒有符合條件的詞條' }}
       </div>
 
       <div v-if="totalRows > windowStart + rows.length" class="fj-m-pager">
         <button type="button" class="fj-m-load-more" :disabled="loading" @click="emit('jump', windowStart + rows.length + 1)">
-          載入下一批詞條（目前 {{ windowStart + 1 }}–{{ windowStart + rows.length }} / {{ totalRows }}）
+          加載下一批詞條（當前 {{ windowStart + 1 }}–{{ windowStart + rows.length }} / {{ totalRows }}）
         </button>
       </div>
     </div>
@@ -174,16 +174,16 @@
             <span v-if="!definitionMode" class="text-xs">{{ referenceText(sheetRow.definitionRaw || '', sheetValue) }}</span>
             <div v-if="sheetCol.sourceMeta?.note" class="fj-m-phonetics">
               <button type="button" class="fj-m-phon-toggle" @click="showSheetPhon = !showSheetPhon">
-                {{ showSheetPhon ? '▾ 收合本點音系備註' : '▸ 展開本點音系備註' }}
+                {{ showSheetPhon ? '收起' : '查看' }}{{ isLanguageColumn(sheetCol) ? '音系與記音規則' : '列說明' }}
               </button>
               <pre v-if="showSheetPhon" class="fj-m-phon-pre">{{ sheetCol.sourceMeta.note }}</pre>
             </div>
 
             <div class="fj-m-sheet-actions">
-              <button v-if="isLanguageColumn(sheetCol) && writeEnabled && (sheetCol.canEdit || isAdmin)" class="fj-m-action-btn" @click="closeSheet(); emit('settings', sheetCol)">編輯音系</button>
+              <button v-if="isLanguageColumn(sheetCol) && writeEnabled && ((sheetCol.canEdit && access.notation) || access.columns)" class="fj-m-action-btn" @click="closeSheet(); emit('settings', sheetCol)">編輯音系</button>
               <button v-if="definitionMode || sheetCol.sourceColumnLetter === 'DD'" class="fj-m-action-btn" @click="openMeanings(sheetRow.id)">釋義與語法</button>
               <template v-if="sheetCol.id === fillColumn && editing">
-                <button class="fj-m-action-btn primary" @click="emit('advance')">儲存並下一格</button>
+                <button class="fj-m-action-btn primary" @click="emit('advance')">保存並下一格</button>
                 <button class="fj-m-action-btn" @click="emit('skip')">暫跳</button>
               </template>
               <template v-else-if="!fillColumn && isLanguageColumn(sheetCol)">
@@ -230,7 +230,7 @@
                 class="fj-m-action-btn primary"
                 @click="emit('finish')"
               >
-                儲存
+                保存
               </button>
             </div>
           </div>
@@ -255,7 +255,7 @@
               <select
                 v-model="scopeDraft" class="fj-m-select"
               >
-                <option value="all">全部資料</option>
+                <option value="all">全部內容</option>
                 <option value="headword">字頭</option>
                 <option value="definition">釋義</option>
                 <option value="phonetic">方音</option>
@@ -279,7 +279,7 @@
                 清除篩選
               </button>
               <button type="button" class="fj-m-action-btn primary" @click="emit('update:searchText', filterText); emit('filters', scopeDraft, stateDraft); filterSheetOpen = false">
-                套用
+                應用
               </button>
             </div>
           </div>
@@ -351,7 +351,7 @@ const props = defineProps<{
   hasActiveFilters: boolean
   loading: boolean
   writeEnabled: boolean
-  isAdmin: boolean
+  access: import('~shared/faanjyut-access').SheetAccess['items']
   canCreate: boolean
   draftCount: number
   isDark: boolean

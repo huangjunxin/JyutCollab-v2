@@ -36,7 +36,7 @@ export function useFaanjyutDrafts(options: {
   const prefix = () => 'faanjyut:drafts:' + options.getUserId() + ':'
 
   function storageFailed() {
-    storageError.value = '本機草稿未能寫入，離開前請複製文字。'
+    storageError.value = '本地草稿未能寫入，離開前請複製文字。'
     options.onStorageError(storageError.value)
   }
 

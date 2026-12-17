@@ -22,9 +22,9 @@
           </div>
         </div>
         <textarea v-model="result" rows="3" class="comparison w-full" aria-label="合併結果"
-          placeholder="選取版本、逐段採用或輸入合併結果" @input="chosen = true" />
+          placeholder="選中版本、逐段採用或輸入合併結果" @input="chosen = true" />
         <template v-if="chosen">
-          <div>儲存後的變化</div>
+          <div>保存後的變化</div>
           <div class="comparison">
             <template v-for="(seg, i) in diffStrings(current, result)" :key="i">
               <del v-if="seg.type === 'remove'">{{ seg.text }}</del>
@@ -39,7 +39,7 @@
     <template #footer>
       <UButton color="neutral" variant="soft" :disabled="busy" @click="emit('close')">保留草稿</UButton>
       <UButton :disabled="busy || !chosen" :loading="busy" @click="emit('save', result)">
-        {{ chosen && result === current ? '採用目前值並捨棄草稿' : '儲存合併結果' }}
+        {{ chosen && result === current ? '採用當前值並放棄草稿' : '保存合併結果' }}
       </UButton>
     </template>
   </UModal>
@@ -58,7 +58,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{ save: [value: string]; close: [] }>()
 const versions = computed(() => [
-  { label: '取目前值', value: props.current },
+  { label: '取當前值', value: props.current },
   { label: '取我的草稿', value: props.draft.value },
 ])
 const result = ref('')

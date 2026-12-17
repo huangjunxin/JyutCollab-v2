@@ -1,3 +1,4 @@
+import { parseColumnRules } from '~shared/faanjyut-filter'
 import type { ColumnFilterRule, WorkspaceSortBy } from '~/types/faanjyut-workspace'
 
 export function workspaceQuery(params: Record<string, unknown> = {}) {
@@ -9,9 +10,7 @@ export function workspaceQuery(params: Record<string, unknown> = {}) {
   let columnFilters: ColumnFilterRule[] = []
   if (value('columnFilters')) {
     try {
-      const parsed = JSON.parse(value('columnFilters'))
-      if (Array.isArray(parsed)) columnFilters = parsed.filter(rule =>
-        typeof rule?.columnId === 'string' && ['null', 'normal', 'absent', 'cleared'].includes(rule.state)).map(rule => rule.state === 'cleared' ? { ...rule, state: 'null' } : rule)
+      columnFilters = parseColumnRules(value('columnFilters'))
     } catch {}
   }
   return {

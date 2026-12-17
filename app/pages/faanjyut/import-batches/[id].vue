@@ -42,7 +42,7 @@ const countsWritten = computed<Array<[string, number]>>(() => {
 /** counts.written 鍵的繁中說明（數值是契約對象，鍵名保持原文） */
 const countKeyNotes: Record<string, string> = {
   faanjyut_columns: '方言列 132 ＋ 域外列 46',
-  lexemes: '＝ validRows，矩陣行數',
+  lexemes: '＝ validRows，字表行數',
   entries: '方音 Entry',
   external_etymons: '域外材料',
   faanjyut_cell_states: '含 _ / clear 狀態格',
@@ -60,12 +60,12 @@ function severityLabel(severity: 'blocker' | 'warning'): string {
   return severity === 'blocker' ? 'blocker' : 'warning'
 }
 
-/** sourceKey 項 → 矩陣定位（詳情路由是 lexeme id，非 sourceKey；q 參數由矩陣頁消費） */
+/** sourceKey 項 → 字表定位（詳情路由是 lexeme id，非 sourceKey；q 參數由字表頁消費） */
 function sourceKeyLink(sourceKey: string): string {
   return `/faanjyut?q=${encodeURIComponent(sourceKey)}`
 }
 
-/** sourceCell 項 → 矩陣定位 */
+/** sourceCell 項 → 字表定位 */
 function sourceCellLink(sourceCell: string): string {
   return `/faanjyut?cell=${encodeURIComponent(sourceCell)}`
 }
@@ -202,7 +202,7 @@ function findingGroupItemsCount(groups: FaanJyutFindingGroup[]): number {
 
         <!-- 批次資訊（繁體中文標籤） -->
         <div class="jc-card p-4 mb-4">
-          <h3 class="text-sm font-semibold text-[var(--jc-ink-strong)] dark:text-slate-100 mb-3">批次資訊</h3>
+          <h3 class="text-sm font-semibold text-[var(--jc-ink-strong)] dark:text-slate-100 mb-3">批次信息</h3>
           <dl class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-sm">
             <div>
               <dt class="text-xs font-semibold text-[var(--jc-muted)] mb-0.5">模式</dt>
@@ -255,8 +255,8 @@ function findingGroupItemsCount(groups: FaanJyutFindingGroup[]): number {
       <section class="mb-8">
         <h2 class="jc-serif text-lg font-bold text-[var(--jc-ink-strong)] dark:text-white mb-1">findings 跳轉（按 code 分組）</h2>
         <p class="text-xs text-gray-500 dark:text-slate-400 mb-3">
-          sourceKey 跳轉至<NuxtLink to="/faanjyut" class="text-blue-600 underline">矩陣定位</NuxtLink>（
-          <code class="jc-mono">?q=sourceKey</code>）；sourceCell 跳轉矩陣定位（
+          sourceKey 跳轉至<NuxtLink to="/faanjyut" class="text-blue-600 underline">字表定位</NuxtLink>（
+          <code class="jc-mono">?q=sourceKey</code>）；sourceCell 跳轉字表定位（
           <code class="jc-mono">?cell=sourceCell</code>）。
         </p>
 

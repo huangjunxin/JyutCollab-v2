@@ -19,10 +19,8 @@ import { boundedDistinctIds } from '../../utils/faanjyut/distinct-search'
 const MAX_SEARCH_LEXEMES = 20000
 const exampleRowId = lexemeId('>416461483360343')
 
-const ColumnFilterRuleSchema = z.object({
-  columnId: z.string().min(1).max(128),
-  state: z.enum(['null', 'normal', 'absent']),
-})
+import { parseColumnRules, type ColumnFilterRule } from '../../../shared/faanjyut-filter'
+import { matchingRows } from '../../utils/faanjyut/column-search'
 
 const Query = z.object({
   q: z.string().trim().max(100).optional(),
@@ -38,7 +36,7 @@ const Query = z.object({
   compare: z.enum(['all', 'both', 'missing', 'absent', 'left', 'right']).default('all'),
   cellFilter: z.enum(['null', 'normal', 'absent']).optional(),
   match: z.enum(['any', 'all']).default('any'),
-  columnFilters: z.string().max(4000).optional(),
+  columnFilters: z.string().max(16000).optional(),
   columnFilterLogic: z.enum(['and', 'or']).default('and'),
   theme: z.string().trim().max(120).optional(),
   rowMark: z.string().trim().max(40).optional(),
@@ -131,11 +129,10 @@ export default defineEventHandler(async (event) => {
   const writeEnabled = useRuntimeConfig(event).faanjyutWriteEnabled === true
   if (query.view === 'status') return { success: true, data: { writeEnabled } }
 
-  let parsedColumnFilters: Array<{ columnId: string; state: 'null' | 'normal' | 'absent' }> = []
+  let parsedColumnFilters: ColumnFilterRule[] = []
   if (query.columnFilters) {
     try {
-      const raw = JSON.parse(query.columnFilters)
-      parsedColumnFilters = z.array(ColumnFilterRuleSchema).max(10).parse(raw)
+      parsedColumnFilters = parseColumnRules(query.columnFilters)
     } catch {
       throw createError({ statusCode: 400, message: '列篩選條件格式無效' })
     }
@@ -164,7 +161,7 @@ export default defineEventHandler(async (event) => {
 
   const filledCounts = includeWorkspace ? await computeFilledCounts(docs) : undefined
   const columns = workspaceColumns(docs, user, filledCounts?.counts)
-  if (query.view === 'columns') return { success: true, data: { columns, writeEnabled } }
+  if (query.view === 'columns') return { success: true, data: { columns, writeEnabled, access: user.faanjyut } }
   const rawPrefs = (profile as any)?.faanjyutWorkspacePreferences
   const prefs = {
     matrixColumns: rawPrefs?.matrixColumns ?? (profile as any)?.faanjyutMatrixColumns ?? [],
@@ -334,22 +331,10 @@ export default defineEventHandler(async (event) => {
   let rows = await Lexeme.find(filter).select('id').sort(sortSpec).lean()
 
   if (parsedColumnFilters.length > 0 && rows.length > 0) {
-    const ruleColIds = [...new Set(parsedColumnFilters.map((r) => r.columnId))]
-    const ruleColumns = docs.filter((c) => ruleColIds.includes(c.id)) as any[]
-    if (ruleColumns.length === 0) {
-      rows = []
-    } else {
-      const candidateIds = rows.map((r) => r.id)
-      const stateByLexeme = await buildCellStateMap(candidateIds, ruleColumns)
-      rows = rows.filter((row) => {
-        const colMap = stateByLexeme.get(row.id)
-        const check = (rule: { columnId: string; state: string }) =>
-          (colMap?.get(rule.columnId) ?? 'null') === rule.state
-        return query.columnFilterLogic === 'or'
-          ? parsedColumnFilters.some(check)
-          : parsedColumnFilters.every(check)
-      })
-    }
+    const matches = await matchingRows(rows.map(row => row.id), columns, {
+      rules: parsedColumnFilters, logic: query.columnFilterLogic,
+    })
+    rows = rows.filter(row => matches.has(row.id))
   }
 
   if (query.cellFilter && rows.length > 0) {
@@ -450,7 +435,7 @@ export default defineEventHandler(async (event) => {
   return {
     success: true,
     data: {
-      ...(includeWorkspace ? { columns, preferences: prefs } : {}),
+      ...(includeWorkspace ? { columns, preferences: prefs, access: user.faanjyut } : {}),
       orderedIds: rows.map((row) => row.id),
       total: rows.length,
       matchColumns,

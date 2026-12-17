@@ -8,7 +8,7 @@
             @change="emit('change', { ...display, [option.key]: !display[option.key] })" />
           {{ option.label }}
         </label>
-        <button v-if="admin" class="border-t border-default p-2 text-primary" @click="close(); emit('widths')">批量設定預設列寬</button>
+        <button v-if="admin" class="border-t border-default p-2 text-primary" @click="close(); emit('widths')">批量設置默認列寬</button>
       </div>
     </template>
   </UPopover>
@@ -24,8 +24,8 @@ const options = computed<{ key: keyof WorkspaceDisplay; label: string; invert?: 
   { key: 'brief', label: '簡釋' },
   { key: 'darkEmpty', label: '深灰空格' },
   { key: 'hideProgress', label: '列頭已填格數', invert: true },
-  { key: 'letters', label: '匯入時原表列號' },
-  { key: 'sourceRows', label: '匯入時原表行號' },
-  { key: 'enterUp', label: 'Enter 儲存後上移' },
+  { key: 'letters', label: '導入時原表列號' },
+  { key: 'sourceRows', label: '導入時原表行號' },
+  { key: 'enterUp', label: 'Enter 保存後上移' },
 ])
 </script>

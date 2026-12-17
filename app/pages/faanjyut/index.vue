@@ -32,7 +32,7 @@
         :has-active-filters="activeFilterChips.length > 0 || !!query.q || !!query.cellFilter"
         :loading="loading || loadingWindow"
         :write-enabled="canWrite"
-        :is-admin="isAdmin"
+        :access="access.items"
         :can-create="canCreateLexeme"
         :draft-count="unfinishedCount"
         :is-dark="isDark"
@@ -58,10 +58,13 @@
           :selected="selected" :locate="jump" @start="startFind" @close="closeFind" />
         </template>
         <template #display>
+          <button class="fj-button" type="button" @click="advanced?.toggle()">高級篩選</button>
+          <button v-if="isAdmin" class="fj-button" type="button" @click="permissionsOpen = true">字表權限</button>
+          <button v-if="canWrite" class="fj-button" type="button" @click="openReplace()">替換</button>
           <button v-for="col in favoriteColumns" :key="col.id" type="button" class="shrink-0 px-2 min-h-9"
             :style="columnSwatchForId(col.id)" @click="jumpToColumn(col.id)">★ {{ col.label }}</button>
           <FaanjyutDisplayMenu :mobile="cardsMode" :display="preferences.display" @change="updateDisplay" />
-          <button v-if="hiddenColumns.length" class="fj-button" @click="restoreHidden">還原隱藏列</button>
+          <button v-if="hiddenColumns.length" class="fj-button" @click="restoreHidden">恢復隱藏列</button>
           <button v-if="bookmark && !taskColumns.length" class="fj-button" @click="resumeBookmark">上次位置</button>
         </template>
       </FaanjyutMobileWorkbench>
@@ -69,9 +72,9 @@
     <template v-else>
       <header class="fj-topbar">
         <button type="button" class="fj-button" @click="focusMode = !focusMode">{{ focusMode ? '退出專注' : '專注' }}</button>
-        <FaanjyutDisplayMenu :display="preferences.display" :admin="isAdmin && canWrite" @change="updateDisplay" @widths="openPicker(true)" />
+        <FaanjyutDisplayMenu :display="preferences.display" :admin="access.items.columns && canWrite" @change="updateDisplay" @widths="openPicker(true)" />
         <button v-if="!taskColumns.length && !hiddenColumns.length && collapsible.length" class="fj-button" @click="collapseFrozen">收窄凍結區</button>
-        <button v-if="!taskColumns.length && hiddenColumns.length" type="button" class="fj-button" @click="restoreHidden">還原隱藏列 ({{ hiddenColumns.length }})</button>
+        <button v-if="!taskColumns.length && hiddenColumns.length" type="button" class="fj-button" @click="restoreHidden">恢復隱藏列 ({{ hiddenColumns.length }})</button>
         <div class="fj-brand-meta">
           <h1>泛粵字表</h1>
           <span class="fj-count">
@@ -130,14 +133,18 @@
           </UPopover>
         </div>
 
-        <FaanjyutFindBar ref="findBar" v-model="found" :ids="orderedIds" :columns="matrixColumns"
+        <FaanjyutFindBar :can-replace="canWrite" @replace="openReplace" ref="findBar" v-model="found" :ids="orderedIds" :columns="matrixColumns"
           :selected="selected" :locate="jump" @start="startFind" @close="closeFind" />
         <button class="fj-button" type="button" :aria-expanded="filtersOpen" aria-controls="fj-filters"
           @click="filtersOpen = !filtersOpen">{{ filtersOpen ? '收起篩選' : '篩選' }}</button>
 
+        <button type="button" class="fj-button" title="拖入列標題添加條件"
+          :class="{ 'fj-primary': draggingColumn }" @dragover.prevent="draggingColumn = true"
+          @dragleave="draggingColumn = false" @drop.prevent="dropFilter" @click="advanced?.toggle()">高級篩選{{ query.columnFilters.length ? ' (' + query.columnFilters.length + ')' : '' }}</button>
+
         <form id="fj-filters" v-show="filtersOpen" class="fj-search-group" @submit.prevent="applySearch">
-          <select v-model="searchScope" class="fj-field" aria-label="搜尋範圍">
-            <option value="all">全部資料</option>
+          <select v-model="searchScope" class="fj-field" aria-label="搜索範圍">
+            <option value="all">全部內容</option>
             <option value="headword">字頭</option>
             <option value="definition">釋義</option>
             <option value="phonetic">方音</option>
@@ -152,7 +159,7 @@
             maxlength="100"
             @keydown.esc="cancelSearch"
           />
-          <button class="fj-button fj-primary" type="submit">套用篩選</button>
+          <button class="fj-button fj-primary" type="submit">應用篩選</button>
           <template v-if="query.q && !queryFailed">
               <span aria-live="polite" class="fj-count">{{ hitPosition }}/{{ hits.length }} {{ query.scope === 'key' ? '行' : '個命中' }}</span>
             <button type="button" class="fj-button" title="上一個命中格" @click="jumpSearchHit(-1)">
@@ -183,21 +190,6 @@
             <option value="any">任一列</option>
             <option value="all">全部列</option>
           </select>
-          <FaanjyutFilterPanel
-            :columns="columns"
-            :column-filters="query.columnFilters"
-            :column-filter-logic="query.columnFilterLogic"
-            :theme="query.theme"
-            :row-mark="query.rowMark"
-            :has-comments="query.hasComments"
-            :source="query.source"
-            :regex="query.regex" :literal="searchScope === 'literal'"
-            :sort-by="query.sortBy"
-            :sort-dir="query.sortDir"
-            :theme-options="themeOptions"
-            :load-theme-options="loadThemeOptions"
-            @apply="applyAdvancedFilter"
-          />
         </form>
 
         <div class="fj-actions">
@@ -224,10 +216,11 @@
             <button type="button" class="fj-button">更多 ▾</button>
             <template #content>
               <div class="fj-more-menu">
-                <button type="button" class="fj-more-item" :disabled="queryFailed" @click="shareAddress()">複製目前篩選</button>
+                <button type="button" class="fj-more-item" :disabled="queryFailed" @click="shareAddress()">複製當前篩選</button>
                 <button type="button" class="fj-more-item" @click="openPanel('trash')">
                   回收站
                 </button>
+                <button v-if="isAdmin" class="fj-more-item" type="button" @click="permissionsOpen = true">字表權限</button>
                 <NuxtLink v-if="isAdmin" class="fj-more-item" to="/faanjyut/import-batches">
                   導入報告
                 </NuxtLink>
@@ -235,7 +228,7 @@
                   導出
                 </NuxtLink>
                 <button type="button" class="fj-more-item" @click="refreshAtAnchor">
-                  重新載入矩陣
+                  刷新字表
                 </button>
               </div>
             </template>
@@ -251,7 +244,6 @@
         :presets="preferences.presets"
         :current-preset-id="preferences.currentPresetId"
         :dirty="presetDirty"
-        :is-admin="isAdmin"
         :density="preferences.density"
         :total-rows="coverageTotal"
         :freeze-error="freezeError"
@@ -272,6 +264,22 @@
 
     </template>
 
+    <FaanjyutFilterPanel ref="advanced" :selected="headerId || selected?.columnId"
+      :columns="columns"
+      :column-filters="query.columnFilters"
+      :column-filter-logic="query.columnFilterLogic"
+      :theme="query.theme"
+      :row-mark="query.rowMark"
+      :has-comments="query.hasComments"
+      :source="query.source"
+      :regex="query.regex" :literal="searchScope === 'literal'"
+      :sort-by="query.sortBy"
+      :sort-dir="query.sortDir"
+      :theme-options="themeOptions"
+      :load-theme-options="loadThemeOptions"
+      @apply="applyAdvancedFilter"
+    />
+
     <FaanjyutTaskBar
       v-model="query.compare" :survey="survey" :mobile="isMobile" :columns="columns" :presets="allPresets"
       :total="orderedIds.length" :editing="!!editing" :dark="isDark" :write-enabled="writeEnabled"
@@ -282,7 +290,7 @@
     </FaanjyutTaskBar>
     <UModal v-model:open="comparePicker" title="選擇另一個地名">
       <template #body>
-        <input v-model="compareText" autofocus class="fj-field w-full" placeholder="搜尋地名、簡稱或原表列" />
+        <input v-model="compareText" autofocus class="fj-field w-full" placeholder="搜索地名、簡稱或原表列" />
         <div class="mt-2 max-h-[55vh] overflow-auto grid grid-cols-2 gap-1">
           <button v-for="col in compareChoices" :key="col.id" type="button" class="px-3 py-2 text-left"
             :style="columnSwatchForId(col.id)" @click="compareWith(col.id)">{{ col.label }}</button>
@@ -306,7 +314,7 @@
 
       <div v-if="resultsStale && !error" class="fj-notice-banner">
         <span>{{ staleRows.size ? staleRows.size + ' 行有變更，' : '' }}篩選及排序待更新。</span>
-        <button type="button" class="fj-link" @click="refreshAtAnchor">重新套用</button>
+        <button type="button" class="fj-link" @click="refreshAtAnchor">重新應用</button>
       </div>
       <div v-if="unmappedRow" class="fj-notice-banner" role="status">
         <span>{{ unmappedRow.cell }} 未對應至現有列，已定位至第 {{ orderedIds.indexOf(unmappedRow.id) + 1 }} 行</span>
@@ -321,7 +329,7 @@
       </div>
       <div v-if="orderChanged" class="fj-notice-banner">
         <span>其他協作者已調整詞條行序或新增詞條。</span>
-        <button type="button" class="fj-link" @click="refreshAtAnchor">立即重新載入</button>
+        <button type="button" class="fj-link" @click="refreshAtAnchor">立即重新加載</button>
       </div>
 
       <div v-if="previousView && !taskColumns.length" class="fj-notice-banner">
@@ -334,11 +342,11 @@
       <div v-if="storageError" class="fj-error" role="alert">
         <span>{{ storageError }}</span>
         <button type="button" @click="copyDrafts">複製全部草稿</button>
-        <button type="button" @click="retryStorage">重試寫入本機</button>
+        <button type="button" @click="retryStorage">重試寫入本地</button>
       </div>
       <div v-if="preferenceError" class="fj-error" role="alert">
-        <span>視圖未儲存。{{ preferenceError }}</span>
-        <button type="button" @click="workspace.savePreferences()">重試儲存視圖</button>
+        <span>視圖未保存。{{ preferenceError }}</span>
+        <button type="button" @click="workspace.savePreferences()">重試保存視圖</button>
       </div>
       <div v-if="error" role="alert" class="fj-error">
         <span>{{ error }}</span>
@@ -347,7 +355,7 @@
         <button v-if="!queryFailed" type="button" aria-label="關閉提示" @click="error = ''">×</button>
       </div>
 
-      <FaanjyutQuickNote v-if="!isMobile" ref="quickNote" :columns="columns" :session-id="sessionId" :write-enabled="canWrite"
+      <FaanjyutQuickNote v-if="!isMobile" ref="quickNote" :columns="columns" :session-id="sessionId" :write-enabled="canWrite && access.items.comment"
         :comment-event="commentEvent" @focus="grid?.focusGrid()" @open="showComments" @changed="syncRowCommentCount" />
       <FaanjyutFormulaBar
         v-if="!isMobile"
@@ -361,7 +369,6 @@
         :editing="editing"
         :write-enabled="writeEnabled"
         :blocked-reason="blockedReason" :source-cell="selected ? getCell(selected)?.sourceCell : undefined"
-        @next-editable="fillColumn ? survey.seek() : nextEditable()"
         :survey="fillColumn"
         :favorite="!!selectedColumn && preferences.favorites.includes(selectedColumn.id)"
         :symbols="preferences.display.symbols" @symbols="setSymbols"
@@ -449,7 +456,7 @@
             <span>
               {{
                 loading || loadingWindow
-                  ? '載入中…'
+                  ? '加載中…'
                   : `第 ${orderedIds.length ? (grid?.visibleRange.start ?? 0) + 1 : 0}–${Math.min(orderedIds.length, grid?.visibleRange.end ?? 0)} 行 / 共 ${orderedIds.length.toLocaleString()} 行`
               }}
             </span>
@@ -468,15 +475,16 @@
                 <button class="fj-link" type="button">圖例</button>
                 <template #content>
                   <div class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 p-3 text-xs">
-                    <strong>空格</strong><span>未填</span><strong>灰條</strong><span>載入中</span>
-                    <strong>_</strong><span>無此詞</span><strong>藍框</strong><span>目前選取的格</span>
-                    <strong>黃框</strong><span>搜尋命中，↗ 表示隱藏列命中</span>
+                    <strong>空格</strong><span>未填</span><strong>灰條</strong><span>加載中</span>
+                    <strong>_</strong><span>無此詞</span><strong>藍框</strong><span>當前選中的單元格</span>
+                    <strong>黃框</strong><span>搜索命中，↗ 表示隱藏列命中</span>
                     <strong>右上角</strong><span>黃色為批註，灰色為已歸檔批註</span>
-                    <kbd>Enter / Shift+Enter</kbd><span>儲存後移動，Shift 反向</span>
-                    <kbd>Ctrl+Enter</kbd><span>原格儲存，補錄時前往下一未填格</span>
+                    <kbd>Enter / Shift+Enter</kbd><span>保存後移動，Shift 反向</span>
+                    <kbd>Ctrl+Enter</kbd><span>原格保存，補錄時前往下一未填格</span>
                     <kbd>Alt+↑ / Alt+↓</kbd><span>跳到本列上一個或下一個未填格</span>
                     <kbd>Backspace / Delete</kbd><span>清空並恢復未填</span>
                     <kbd>Alt+Enter</kbd><span>格內換行</span>
+                    <kbd>Ctrl+H</kbd><span>在當前結果中查找和替換</span>
                     <kbd>Ctrl+Alt+M</kbd><span>寫備註</span>
                     <kbd>Alt+Shift+F10</kbd><span>行選單</span>
                   </div>
@@ -488,7 +496,7 @@
         </div>
 
         <FaanjyutWorkspacePanels
-          ref="panels"
+          ref="panels" :access="access.items"
           :heading="panelPin?.tab === 'phonetics' ? panelPin.columnId : headerId"
           @meanings="openMeanings"
           @settings="showColumnSettings"
@@ -537,7 +545,7 @@
       :column="settingsColumn"
       :density="preferences.density"
       :write-enabled="canWrite"
-      :is-admin="isAdmin"
+      :is-admin="access.items.columns" :notation="access.items.notation"
       :width="settingsColumn ? preferences.widths[settingsColumn.id] : undefined"
       @resize="resizeColumn"
       @saved="workspace.syncColumns"
@@ -553,7 +561,7 @@
       <template #footer>
         <UButton color="neutral" variant="ghost" :disabled="batchBusy" @click="() => { meaning = null }">關閉</UButton>
         <UButton v-if="canWrite && (definitionColumn?.canEdit || grammarColumn?.canEdit)"
-          :disabled="!meaningChanges.length" :loading="batchBusy" @click="saveMeanings">儲存</UButton>
+          :disabled="!meaningChanges.length" :loading="batchBusy" @click="saveMeanings">保存</UButton>
       </template>
     </UModal>
     <FaanjyutRowOperationsModal
@@ -565,10 +573,12 @@
       @committed="rowsChanged"
       @history="showHistory"
     />
+    <FaanjyutPermissionModal v-if="permissionsOpen && isAdmin" v-model:open="permissionsOpen" :columns="columns" :write-enabled="writeEnabled" @saved="permissionsChanged" />
+    <FaanjyutReplaceModal v-if="replaceOpen" v-model:open="replaceOpen" :initial="replaceTerm" :column-id="replaceColumn" :workspace="workspace" @replaced="resetFind" />
     <FaanjyutCreateLexemeModal
       v-model:open="createOpen"
-      :columns="creationColumns"
-      :show-grammar="!!grammarColumn"
+      :columns="creationColumns" :access="access.items"
+      :show-grammar="!!grammarColumn && access.items.definition"
       :default-dialect-id="selectedColumn?.canEdit ? selectedColumn.dialectId : null"
       @saved="created"
       @locate-existing="locateByLexemeId"
@@ -586,11 +596,11 @@
       {{ copying ? '正在複製…' : batchProgress }}
       <button v-if="batchProgress" class="fj-link" @click="stopBatch">完成這批後停止</button>
     </div>
-    <UModal :open="!!pasteChoice" title="如何貼上多行文字？" @update:open="v => { if (!v) pasteChoice = null }">
+    <UModal :open="!!pasteChoice" title="如何粘貼多行文本？" @update:open="v => { if (!v) pasteChoice = null }">
       <template #body><pre class="whitespace-pre-wrap max-h-64 overflow-auto">{{ pasteChoice?.text }}</pre></template>
       <template #footer>
         <button class="fj-button" @click="pasteChoice = null">取消</button>
-        <button class="fj-button" @click="choosePaste(true)">貼入一格</button>
+        <button class="fj-button" @click="choosePaste(true)">粘貼到一格</button>
         <button class="fj-button fj-primary" @click="choosePaste(false)">分成 {{ pasteChoice?.matrix.length }} 行</button>
       </template>
     </UModal>
@@ -632,7 +642,7 @@
               保留草稿，返回檢查
             </button>
             <button type="button" class="fj-button fj-primary" @click="confirmWarnings(true)">
-              保留現有引用並儲存
+              保留現有引用並保存
             </button>
           </div>
         </div>
@@ -661,6 +671,7 @@ import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 import { useCommentDrafts } from '~/composables/useFaanjyutDrafts'
 import { useFaanjyutSurvey } from '~/composables/useFaanjyutSurvey'
 import { useFaanjyutClipboard } from '~/composables/useFaanjyutClipboard'
+import { filterLabel, type FilterCondition } from '~shared/faanjyut-filter'
 import { isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
 import { defaultMatrix, resolveFaanjyutColumnMeta } from '~shared/faanjyut-columns'
 import { builtinViews, frozenSpace, minimumViewport } from '~/utils/faanjyutView'
@@ -690,7 +701,7 @@ const {
   error,
   connected,
   orderChanged,
-  writeEnabled, canWrite, filterColumns, lastQuery, hits, staleRows, queryFailed, preferenceError, retryStorage,
+  access, writeEnabled, canWrite, filterColumns, lastQuery, hits, staleRows, queryFailed, preferenceError, retryStorage,
   selected,
   selectedRowMeta,
   editing,
@@ -760,6 +771,13 @@ const panels = ref<{ reload: () => Promise<void>; showComment: (id: string) => v
 const formulaBar = ref<{ openJump: () => void }>()
 
 const filtersOpen = ref(false)
+const advanced = ref<{ addColumn: (id: string) => void; toggle: () => void }>()
+const draggingColumn = ref(false)
+function dropFilter(event: DragEvent) {
+  draggingColumn.value = false
+  const id = event.dataTransfer?.getData('application/x-faanjyut-column')
+  if (id && columns.value.some(c => c.id === id)) advanced.value?.addColumn(id)
+}
 const searchText = ref('')
 const searchScope = ref(query.scope)
 const mobileMode = ref<'cards' | 'grid'>('cards')
@@ -858,14 +876,16 @@ const ctxPos = ref({ x: 0, y: 0 })
 const ctxItems = ref<ContextMenuItem[]>([])
 
 const isAdmin = computed(() => user.value?.role === 'admin')
-const canCreateLexeme = computed(
-  () =>
-    isAdmin.value && writeEnabled.value &&
-    creationColumns.value.some((column) => column.canEdit && column.dialectId),
-)
+const canCreateLexeme = computed(() => access.value.items.create && writeEnabled.value)
+const permissionsOpen = ref(false)
+async function permissionsChanged() {
+  await workspace.syncColumns()
+  await loadWindow(Math.max(0, selectedRowIndex.value - 1), true)
+}
 const onlinePeople = computed(() => [
   ...new Map(people.value.map((person) => [person.userId, person])).values(),
-])
+].sort((a, b) => (a.name || a.displayName || '').localeCompare(b.name || b.displayName || '', 'zh-CN')
+  || a.userId.localeCompare(b.userId)))
 const selectedRow = computed(
   () =>
     rows.value.find((row) => row.id === selected.value?.lexemeId) ??
@@ -884,8 +904,8 @@ const blockedReason = computed(() => {
   if (!selected.value || editing.value) return ''
   if (!writeEnabled.value) return '字表暫停寫入'
   if (queryFailed.value) return '請先更新結果'
-  if (!canWrite.value || batchBusy.value || !rows.value.some(row => row.id === selected.value?.lexemeId)) return '等候資料載入'
-  if (!selectedColumn.value?.canEdit) return '此列唯讀'
+  if (!canWrite.value || batchBusy.value || !rows.value.some(row => row.id === selected.value?.lexemeId)) return '等待數據加載'
+  if (!selectedColumn.value?.canEdit) return '此列只讀'
   const lock = locks.value[addressKey(selected.value)]
   return lock && lock.sessionId !== sessionId.value ? (lock.name || '協作者') + ' 正在編輯' : ''
 })
@@ -916,13 +936,13 @@ const presetDirty = computed(
 const syncStatus = computed(() => {
   const saving = pendingCount.value
   const local = draftList.value.filter(d => !pending.value[addressKey(d)]).length
-  const status = [connected.value ? '已連線' : '重連中']
-  if (!writeEnabled.value) status.push('唯讀')
+  const status = [connected.value ? '已連接' : '重連中']
+  if (!writeEnabled.value) status.push('只讀')
   if (saving) status.push(acquiring.value && pending.value[acquiring.value] && !storageError.value
-    ? '已記在本機，正在取得編輯權' : '儲存中 ' + saving)
-  if (workspace.savedAt.value && !saving && !local && !editing.value) status.push('已儲存')
-  if (local) status.push('本機草稿 ' + local)
-  if (storageError.value) status.push('本機寫入失敗')
+    ? '已保存在本地，正在申請編輯權限' : '保存中 ' + saving)
+  if (workspace.savedAt.value && !saving && !local && !editing.value) status.push('已保存')
+  if (local) status.push('本地草稿 ' + local)
+  if (storageError.value) status.push('本地寫入失敗')
   if (unsent.value.length) status.push('未發批註 ' + unsent.value.length)
   const label = status.join('，')
   return { status, tone: storageError.value || local || !connected.value ? 'warn' : saving ? 'busy' : 'ok', label, title: storageError.value || label }
@@ -935,7 +955,7 @@ const activeFilterChips = computed(() => {
   if (query.q) {
     chips.push({
       key: 'q',
-      label: `${query.scope === 'literal' ? '嚴格原文' : query.regex ? '正則' : '搜尋'}: ${query.q}`,
+      label: `${query.scope === 'literal' ? '嚴格原文' : query.regex ? '正則' : '搜索'}: ${query.q}`,
       remove: () => {
         searchText.value = ''
         query.q = ''
@@ -957,11 +977,10 @@ const activeFilterChips = computed(() => {
   }
   for (let i = 0; i < query.columnFilters.length; i++) {
     const r = query.columnFilters[i]!
-    const colName = columns.value.find((c) => c.id === r.columnId)?.label || r.columnId
-    const stateLabel = { null: '未填', normal: '有值', absent: '無此詞' }[r.state]
+    const label = filterLabel(r, id => columns.value.find(c => c.id === id)?.label || id)
     chips.push({
-      key: `col-${i}-${r.columnId}`,
-      label: `${i ? query.columnFilterLogic === 'and' ? '且 ' : '或 ' : ''}${colName}: ${stateLabel}`,
+      key: 'column-' + i,
+      label: (i ? query.columnFilterLogic === 'and' ? '且 ' : '或 ' : '') + label,
       remove: () => {
         query.columnFilters.splice(i, 1)
         void syncUrlAndRefresh()
@@ -1081,7 +1100,7 @@ function columnActions(col?: WorkspaceColumn) {
     { key: 'compare', label: '與另一地比較', action: () => chooseComparison(col.id) },
   ]
   if (col.canEdit && writeEnabled.value) {
-    actions.push({ key: 'paste-key', label: '對照詞條鍵貼入此列', action: () => openKeyPaste(col.id) })
+    actions.push({ key: 'paste-key', label: '按詞條鍵粘貼到此列', action: () => openKeyPaste(col.id) })
     actions.unshift({ key: 'bottom', label: '從表底往上填', action: () => { void survey.start(col.id, undefined, true) } })
     actions.unshift({ key: 'survey', label: '補錄此列', action: () => { void survey.start(col.id) } })
   }
@@ -1146,6 +1165,8 @@ async function followPeer(person: WorkspacePresence) {
 function resetLocalState() {
   survey.stop()
   filtersOpen.value = false
+  replaceOpen.value = false
+  permissionsOpen.value = false
   findBar.value?.clear()
   finding.value = false
   found.value = null
@@ -1267,11 +1288,11 @@ async function jumpCoordinate(input: string) {
     const gid = text.match(/[?#&]gid=(\d+)/)?.[1]
     const range = text.match(/[?#&]range=([a-z]+\d+)/i)?.[1]
     if (!range || (gid && gid !== '344769099') || !text.includes('/d/1OfMO2517Bcz-Yz4PbHL9p7KBuU4nuZD0gCrrsObvJZY/')) {
-      toast.add({ title: '請使用主表的單元格連結', color: 'warning' })
+      toast.add({ title: '請使用主表的單元格鏈接', color: 'warning' })
       return
     }
     text = range
-    toast.add({ title: '按匯入時座標定位，原表的行列可能已移動' })
+    toast.add({ title: '按導入時座標定位，原表的行列可能已移動' })
   }
   if (/^[:#]\d+$/.test(text)) return jumpToRowNumber(Number(text.slice(1)))
   const coordinate = /^([a-z]+)?(\d+)$/i.exec(text)
@@ -1281,7 +1302,7 @@ async function jumpCoordinate(input: string) {
     ?? columns.value.find(c => [c.label, c.shortLabel, c.fullName, c.rawLabel, ...resolveFaanjyutColumnMeta(c).aliases].includes(name))
   if (!key && !coordinate && col) return jumpToColumn(col.id)
   if (!key && (!coordinate || (coordinate[1] && !col))) {
-    toast.add({ title: '請輸入匯入時原表座標、列名、詞條鍵或 #結果行', color: 'warning' })
+    toast.add({ title: '請輸入導入時原表座標、列名、詞條鍵或 #結果行', color: 'warning' })
     return
   }
   const columnId = col?.id || selected.value?.columnId || visibleColumns.value[0]?.id
@@ -1430,7 +1451,7 @@ async function beginCell(address: CellAddress, replacement?: string) {
   }
   const column = columns.value.find((c) => c.id === address.columnId)
   if (batchBusy.value || queryFailed.value) {
-    toast.add({ title: '待資料更新後再編輯', color: 'warning' })
+    toast.add({ title: '數據更新後即可編輯', color: 'warning' })
     return
   }
   if (loading.value) return
@@ -1479,7 +1500,7 @@ async function applySingleCellOp(value: string, address = selected.value) {
     return
   }
   if (drafts.value[addressKey(address)]) {
-    toast.add({ title: '此格有本機草稿，請先處理草稿', color: 'warning' })
+    toast.add({ title: '此格有本地草稿，請先處理草稿', color: 'warning' })
     return
   }
   if (!rows.value.some(r => r.id === address.lexemeId) || cellValue(getCell(address)) === value) return
@@ -1520,31 +1541,6 @@ function editTab(event: KeyboardEvent) {
   event.preventDefault()
   void navigateCell(delta, 0)
   void nextTick(() => grid.value?.focusGrid())
-}
-
-function nextEditable() {
-  if (!selected.value || !canWrite.value) return
-  const cols = visibleColumns.value
-  const ids = orderedIds.value
-  const start = ids.indexOf(selected.value.lexemeId)
-  const col = cols.findIndex(c => c.id === selected.value?.columnId)
-  for (let row = Math.max(0, start); row < ids.length; row++) {
-    for (let i = row === start ? col + 1 : 0; i < cols.length; i++) {
-      const column = cols[i]!
-      if (!column.canEdit) continue
-      const address = { lexemeId: ids[row]!, columnId: column.id }
-      const lock = locks.value[addressKey(address)]
-      if (lock && lock.sessionId !== sessionId.value) continue
-      return editAt(address, row)
-    }
-  }
-  toast.add({ title: '後面沒有可寫格' })
-}
-
-async function editAt(address: CellAddress, row: number) {
-  await select(address)
-  if (!rows.value.some(r => r.id === address.lexemeId)) await loadWindow(row)
-  if (workspace.sameCell(selected.value, address)) await beginCell(address)
 }
 
 let panelTrigger: HTMLElement | null = null
@@ -1711,7 +1707,7 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
       action: () => void copyCell(address),
     },
     {
-      key: 'display', label: '複製顯示文字', action: () => void copyCell(address, 'display'),
+      key: 'display', label: '複製顯示文本', action: () => void copyCell(address, 'display'),
     },
     {
       key: 'keyed', label: '連同詞條鍵複製',
@@ -1719,12 +1715,12 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
     },
     {
       key: 'link',
-      label: '複製格直達連結',
+      label: '複製單元格鏈接',
       action: () => shareAddress(address),
     },
     { key: 'd2', divider: true },
     {
-      key: 'quick-note', label: '寫備註 Ctrl+Alt+M', disabled: !canWrite,
+      key: 'quick-note', label: '寫備註 Ctrl+Alt+M', disabled: !canWrite || !access.value.items.comment,
       action: () => openQuickNote(address),
     },
     {
@@ -1746,10 +1742,10 @@ function openCellMenu(address: CellAddress, event: MouseEvent) {
   ctxOpen.value = true
 }
 
-function filterColumn(columnId: string, state: ColumnFilterRule['state'], only = false) {
-  const rules = only ? [] : query.columnFilters.filter(rule => rule.columnId !== columnId)
-  if (rules.length >= 10) return toast.add({ title: '已達 10 個列條件，請先移除一項', color: 'warning' })
-  query.columnFilters = [...rules, { columnId, state }]
+function filterColumn(columnId: string, state: FilterCondition['state'], only = false) {
+  const rules = only ? [] : query.columnFilters.filter(rule =>
+    'rules' in rule || rule.ids.length !== 1 || rule.ids[0] !== columnId || ['contains', 'regex'].includes(rule.state))
+  query.columnFilters = [...rules, { ids: [columnId], state }]
   if (only) query.cellFilter = ''
   void syncUrlAndRefresh()
 }
@@ -1784,14 +1780,18 @@ function openColumnMenu(column: WorkspaceColumn, event: MouseEvent) {
       label: '篩選：此列未填',
       action: () => filterColumn(column.id, 'null'),
     },
+    ...(column.canEdit && !isThemeColumn(column) && canWrite.value ? [{
+      key: 'replace', label: '在此列中替換', action: () => void openReplace(undefined, column.id),
+    }] : []),
+    { key: 'filter-text', label: '在此列中搜索', action: () => advanced.value?.addColumn(column.id) },
     { key: 'only-normal', label: '只按此列有值', action: () => filterColumn(column.id, 'normal', true) },
     { key: 'only-null', label: '只按此列未填', action: () => filterColumn(column.id, 'null', true) },
     { key: 'd2', divider: true },
     ...(isLanguageColumn(column) || column.sourceMeta?.note ? [{
-      key: 'phonetics', label: '音系與記音規範',
+      key: 'phonetics', label: isLanguageColumn(column) ? '音系與記音規則' : '列說明',
       action: () => openPanel('phonetics'),
     }] : []),
-    { key: 'settings', label: '列設定', action: () => showColumnSettings(column) },
+    { key: 'settings', label: '列設置', action: () => showColumnSettings(column) },
   ]
   ctxOpen.value = true
 }
@@ -1814,32 +1814,14 @@ function openRowMenu(id: string, event: MouseEvent) {
       label: `複製詞條鍵 (${row?.sourceKey || id})`,
       action: () => void copyText(row?.sourceKey || id),
     },
-    ...(isAdmin.value && writeEnabled.value
-      ? [
-          { key: 'd1', divider: true },
-          {
-            key: 'move',
-            label: '移動詞條位置',
-            action: () => openRowOperation('move', id),
-          },
-          {
-            key: 'merge',
-            label: '合併至其他詞條',
-            action: () => openRowOperation('merge', id),
-          },
-          {
-            key: 'split',
-            label: '按義項拆分',
-            action: () => openRowOperation('split', id),
-          },
-          {
-            key: 'delete',
-            label: '移至回收站',
-            danger: true,
-            action: () => openRowOperation('delete', id),
-          },
-        ]
-      : []),
+    ...(['move', 'merge', 'split', 'delete'] as const).filter(action => writeEnabled.value &&
+      (access.value.items[action] || (action === 'delete' && row?.canWithdraw && access.value.items.withdraw))
+    ).map(action => ({
+      key: action, danger: action === 'delete',
+      label: { move: '移動詞條位置', merge: '合併到其他詞條', split: '按義項拆分',
+        delete: access.value.items.delete ? '移到回收站' : '撤回我新增的詞條' }[action],
+      action: () => openRowOperation(action, id),
+    })),
   ]
   ctxOpen.value = true
 }
@@ -1994,7 +1976,7 @@ async function loadPreset(id: string, builtin?: WorkspacePreset) {
   if (!validColumns.length) return toast.add({ title: '此視圖沒有可用列', color: 'warning' })
   const reason = freezeError(validColumns, validFrozen)
   if (reason) return toast.add({ title: reason, color: 'warning' })
-  if (presetDirty.value && !window.confirm('捨棄當前視圖未儲存的編排？')) return
+  if (presetDirty.value && !window.confirm('放棄當前視圖未保存的編排？')) return
   preferences.value.currentPresetId = id
   if (preset.density) preferences.value.density = preset.density
   await changeColumns(validColumns, validFrozen)
@@ -2049,7 +2031,7 @@ function updateDensity(density: WorkspaceDensity) {
 
 async function resetColumns() {
   const { matrixColumns: defaultIds, frozenColumnIds: defaultFrozen } = defaultMatrix(columns.value)
-  if (presetDirty.value && !window.confirm('捨棄當前視圖未儲存的編排？')) return
+  if (presetDirty.value && !window.confirm('放棄當前視圖未保存的編排？')) return
   preferences.value.currentPresetId = null
   await changeColumns(defaultIds, freezeError(defaultIds, defaultFrozen) ? [] : defaultFrozen)
 }
@@ -2141,7 +2123,16 @@ function warningText(value: unknown) {
 }
 
 const finding = ref(false)
-const findBar = ref<{ focus: () => void; clear: () => void }>()
+const replaceOpen = ref(false)
+const replaceTerm = ref('')
+const replaceColumn = ref<string>()
+async function openReplace(term = findBar.value?.term ?? '', columnId = selected.value?.columnId) {
+  if (!canWrite.value || batchBusy.value || !await finish()) return
+  replaceColumn.value = columnId
+  replaceTerm.value = term
+  replaceOpen.value = true
+}
+const findBar = ref<{ term: string; focus: () => void; clear: () => void }>()
 const found = shallowRef<Record<string, string[]> | null>(null)
 function startFind() {
   if (!finding.value) beforeJump.value = undefined
@@ -2150,10 +2141,13 @@ function startFind() {
 function focusSearchInput() {
   findBar.value?.focus()
 }
-function closeFind() {
+function resetFind() {
   findBar.value?.clear()
   finding.value = false
   found.value = null
+}
+function closeFind() {
+  resetFind()
   grid.value?.focusGrid()
 }
 function position() {
@@ -2215,6 +2209,11 @@ function onGlobalKeydown(event: KeyboardEvent) {
     return
   }
   if (target?.closest('.panel')) return
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'h' && !editing.value && canWrite.value) {
+    event.preventDefault()
+    void openReplace()
+    return
+  }
   if (event.key === 'Escape' && finding.value && !editing.value) {
     closeFind()
     return

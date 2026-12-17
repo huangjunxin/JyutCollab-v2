@@ -13,6 +13,8 @@ const Body = z.object({
   columnId: z.string().optional(),
 })
 
+import { may } from '../../../shared/faanjyut-access'
+
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
   if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
@@ -31,7 +33,7 @@ export default defineEventHandler(async (event) => {
       }).session(session)
       if (!comment)
         throw createError({ statusCode: 404, message: '批註不存在' })
-      if (comment.authorId !== user.id && user.role !== 'admin')
+      if (!may(user, comment.authorId === user.id ? 'comment' : 'moderate'))
         throw createError({
           statusCode: 403,
           message: '只有作者或管理員可更改狀態',

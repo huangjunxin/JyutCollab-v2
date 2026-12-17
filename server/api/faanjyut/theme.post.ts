@@ -29,11 +29,14 @@ const Body = z.object({
   mutationId: z.string().min(1).optional(),
 })
 
+import { may } from '../../../shared/faanjyut-access'
+
 export default defineEventHandler(async (event) => {
   const user = event.context.auth
-  if (!user) throw createError({ statusCode: 401, message: '請先登入' })
+  if (user && !may(user, 'theme')) throw createError({ statusCode: 403, message: '無權編輯詞場分類' })
+  if (!user) throw createError({ statusCode: 401, message: '請先登錄' })
   if (useRuntimeConfig(event).faanjyutWriteEnabled !== true)
-    throw createError({ statusCode: 503, message: '泛粵字表寫入功能未開啟' })
+    throw createError({ statusCode: 503, message: '泛粵字表寫入功能未啟用' })
   const body = parseFaanjyutInput(Body, await readBody(event))
   if (body.action !== 'acquire' && body.action !== 'release' && !body.tokens)
     throw createError({ statusCode: 400, message: '缺少編輯權' })
@@ -60,7 +63,7 @@ export default defineEventHandler(async (event) => {
     columns.map((column) => [column.sourceColumnLetter, column]),
   ) as Record<string, any>
   if (keys.some((key) => !byKey[key]))
-    throw createError({ statusCode: 409, message: '詞場欄位不存在' })
+    throw createError({ statusCode: 409, message: '詞場字段不存在' })
 
   const matchPrior = (prior: any) => {
     if (
@@ -214,7 +217,7 @@ export default defineEventHandler(async (event) => {
           body.action === 'save' &&
           currentVersions[key] !== body.baseVersions![key]
         ) {
-          throw createError({ statusCode: 409, message: '詞場已變更，請重新載入' })
+          throw createError({ statusCode: 409, message: '詞場已變更，請重新加載' })
         }
       }
 

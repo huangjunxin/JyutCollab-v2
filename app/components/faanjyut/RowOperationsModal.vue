@@ -31,7 +31,7 @@
               {{ searchError }}
               <button type="button" class="mini-btn" @click="searchAttempt++">重試</button>
             </p>
-            <p v-else-if="searching" class="muted" role="status">搜尋中…</p>
+            <p v-else-if="searching" class="muted" role="status">搜索中…</p>
             <p v-else-if="!candidates.length" class="muted" role="status">找不到其他詞條</p>
             <p v-else-if="candidateTotal > candidates.length" class="muted">
               顯示前 {{ candidates.length }} 筆，共 {{ candidateTotal }} 筆
@@ -47,17 +47,17 @@
                 @click="destination = row.id"
               >
                 <span class="cand-char jc-headword-rare-font">{{ headword(row) }}</span>
-                <span class="cand-def">{{ row.definitionRaw || '—' }}</span>
+                <span class="cand-def"><FaanjyutCellText definition :text="row.definitionRaw || '—'" /></span>
                 <span class="cand-key">{{ row.sourceKey }}</span>
               </button>
             </div>
           </template>
         </template>
-        <p v-if="loading" class="muted" role="status">正在載入預覽…</p>
+        <p v-if="loading" class="muted" role="status">正在加載預覽…</p>
         <template v-if="preview">
           <template v-if="action === 'move'">
             <strong class="preview-title">移動後的原表順序</strong>
-            <p v-if="originalOrder === false" class="warning">目前按其他順序顯示。移動會調整原表順序。</p>
+            <p v-if="originalOrder === false" class="warning">當前按其他順序顯示。移動會調整原表順序。</p>
           </template>
           <div v-for="({ row, label }, index) in summaries" :key="index" class="row-summary">
             <span class="muted">{{ label }}　</span>
@@ -69,23 +69,23 @@
             <span v-else>無</span>
           </div>
           <RowValueReview v-if="editing" ref="review" :split="action === 'split'" :fields="preview.fields" />
-          <p v-if="action === 'delete'" class="warning">詞條將移至回收站，可從回收站還原。</p>
-          <p v-if="preview.restoreMerge" class="warning">還原來源詞條時，目標詞條亦會回復合併前內容。</p>
+          <p v-if="action === 'delete'" class="warning">詞條將移至回收站，可從回收站恢復。</p>
+          <p v-if="preview.restoreMerge" class="warning">恢復來源詞條時，目標詞條亦會回復合併前內容。</p>
           <p v-if="preview.restoreSplit" class="warning">原詞條會回復拆分前內容，新詞條移至回收站。</p>
           <p v-if="preview.restoredDefinition !== undefined" class="row-summary">
-            <strong>{{ preview.restoreMerge ? '目標' : '原行' }}還原後釋義</strong>
+            <strong>{{ preview.restoreMerge ? '目標' : '原行' }}恢復後釋義</strong>
             {{ preview.restoredDefinition || '未填' }}
           </p>
           <section v-if="preview.restoreWarnings.length" class="warning">
             <p v-for="(warning, index) in preview.restoreWarnings" :key="index">{{ warning }}</p>
             <label class="checkbox-inline">
               <input v-model="restoreAccepted" type="checkbox" />
-              已核對還原後的義項與圈號
+              已核對恢復後的義項與圈號
             </label>
           </section>
           <div v-if="blocked" class="warning">
             <p v-if="preview.blockingCells.length">以下格已有後續修改，請先查看歷史。</p>
-            <p v-else>目標已移除或缺少合併紀錄，無法還原。</p>
+            <p v-else>目標已移除或缺少合併紀錄，無法恢復。</p>
             <button
               v-for="cell in preview.blockingCells"
               :key="cell.lexemeId + cell.columnId"
@@ -158,8 +158,8 @@ const labels = {
   split: '拆分詞條',
   move: '移動詞條',
   delete: '移至回收站',
-  restore: '還原詞條',
-  undoSplit: '還原拆分',
+  restore: '恢復詞條',
+  undoSplit: '恢復拆分',
 }
 type Action = keyof typeof labels
 type Identity = Pick<WorkspaceRow, 'definitionRaw' | 'sourceKey' | 'representativeChar'>
@@ -287,7 +287,7 @@ watch([context, query, moveToEnd, searchAttempt, destination], (_, __, onCleanup
       candidates.value = rows
       candidateTotal.value = total
     } catch (e) {
-      if (!signal.aborted) searchError.value = extractFaanJyutError(e, '搜尋失敗')
+      if (!signal.aborted) searchError.value = extractFaanJyutError(e, '搜索失敗')
     } finally {
       if (!signal.aborted) searching.value = false
     }

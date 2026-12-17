@@ -368,8 +368,8 @@ describe('faanjyut/lexeme-create Zod 拒', () => {
     expect(CreateLexemeBodySchema.safeParse({ ...base, definitionRaw: undefined }).success).toBe(false)
   })
 
-  it('initialCells 空陣列 → 拒', () => {
-    expect(CreateLexemeBodySchema.safeParse({ definitionRaw: 'x', initialCells: [] }).success).toBe(false)
+  it('允許先新增釋義，再補充方音', () => {
+    expect(CreateLexemeBodySchema.safeParse({ definitionRaw: 'x', initialCells: [] }).success).toBe(true)
   })
 
   it('重複 dialectId → 拒', () => {

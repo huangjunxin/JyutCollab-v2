@@ -7,13 +7,13 @@
     @update:open="close"
   >
     <template #body>
-      <p v-if="loading">載入中…</p>
+      <p v-if="loading">加載中…</p>
       <fieldset v-else-if="lease" class="grid gap-2 min-w-0" :disabled="saving">
         <p v-if="restoreNotice" class="draft">{{ restoreNotice }}</p>
         <div v-if="savedDraft" class="draft">
-          有未儲存的分類草稿。
-          <button type="button" class="link" @click="restoreDraft">載入草稿</button>
-          <button type="button" class="link" @click="discardDraft">捨棄</button>
+          有未保存的分類草稿。
+          <button type="button" class="link" @click="restoreDraft">加載草稿</button>
+          <button type="button" class="link" @click="discardDraft">放棄</button>
         </div>
 
         <ThemePicker v-model:search="pathSearch" :values="values" @change="Object.assign(values, $event)" />
@@ -25,7 +25,7 @@
     </template>
     <template #footer>
       <UButton color="neutral" variant="ghost" :disabled="saving" @click="close(false)">取消</UButton>
-      <UButton :loading="saving" :disabled="!lease || !valid" @click="save">儲存</UButton>
+      <UButton :loading="saving" :disabled="!lease || !valid" @click="save">保存</UButton>
     </template>
   </UModal>
 </template>
@@ -165,14 +165,14 @@ async function acquire() {
         (column) => column.id === props.restore!.columnId,
       )?.sourceColumnLetter
       if (key !== 'DI' && key !== 'DJ' && key !== 'DK') {
-        error.value = '找不到要還原的分類欄位。'
+        error.value = '找不到要恢復的分類字段。'
       } else if (
         result.data.baseVersions[key] !== props.restore.expectedVersion
       ) {
-        error.value = '此分類已有後續修改，請重新查看歷史；目前值已保留。'
+        error.value = '此分類已有後續修改，請重新查看歷史；當前值已保留。'
       } else {
         values[key] = props.restore.value
-        restoreNotice.value = '已填入歷史值，請檢查三級分類後儲存。'
+        restoreNotice.value = '已填入歷史值，請檢查三級分類後保存。'
       }
     }
     if (draftKey.value) {
@@ -200,7 +200,7 @@ async function acquire() {
     renewal = setInterval(renew, 15000)
   } catch (e: unknown) {
     if (current === generation) {
-      error.value = extractFaanJyutError(e, '載入分類失敗')
+      error.value = extractFaanJyutError(e, '加載分類失敗')
     }
   } finally {
     if (current === generation) loading.value = false
@@ -256,7 +256,7 @@ async function renew() {
     if (lease.value !== held) return
     stopRenewal()
     lease.value = null
-    error.value = extractFaanJyutError(e, '編輯權已失效，請重新載入')
+    error.value = extractFaanJyutError(e, '編輯權已失效，請重新加載')
   }
 }
 
@@ -349,7 +349,7 @@ async function save() {
     lease.value = null
     await close(false, true)
   } catch (e: any) {
-    error.value = extractFaanJyutError(e, '儲存失敗')
+    error.value = extractFaanJyutError(e, '保存失敗')
     const status = e?.statusCode ?? e?.status ?? e?.response?.status
     if (status === 409) {
       lease.value = null

@@ -15,16 +15,16 @@ const closing: Record<string, string> = {
 }
 
 export function normalizeDefinition(value: string): string {
-  const text = value.trim()
+  const text = value.trim().replace(/\$(?=\s*(?:[；;]|$))/gu, '').trimEnd()
   if (!text.includes('$')) return text
   const stack: string[] = []
   let result = ''
   for (const char of text) {
     if (char === stack.at(-1)) stack.pop()
     else if (closing[char]) stack.push(closing[char]!)
-    result += char === '$' && !stack.length ? '；' : char
+    result += char === '$' && !stack.length && !/\d/.test(text[result.length + 1] ?? '') ? '；' : char
   }
-  return text.endsWith('$') && !stack.length ? result.slice(0, -1).trimEnd() : result
+  return result
 }
 
 function senseGloss(text: string): string {
@@ -51,7 +51,7 @@ export function definitionLines(text: string, brief = false) {
       .replace(/[(（]([^()（）；：]+)[）〕]/gu, '（$1）')
     senses = parseFaanjyutSenses(repaired).senses
   }
-  if (!senses.length || (!brief && warnings.length)) return [{ index: null, text }]
+  if (!senses.length || (!brief && warnings.length)) return [{ index: null, text: normalizeDefinition(text) }]
   const lines = brief ? senses.map(s => ({ index: s.index, text: senseGloss(s.text) })).filter(s => s.text) : senses
   if (!lines.length) return [{ index: null, text: '' }]
   const numbered = lines.length > 1 || /\{\d+\}/.test(text)

@@ -9,7 +9,7 @@
       icon="i-heroicons-table-cells"
       :class="[$route.path === '/faanjyut' ? 'bg-[var(--jc-accent-soft)] text-[var(--jc-accent)]' : '']"
     >
-      矩陣
+      字表
     </UButton>
     <UButton
       v-if="isAdmin"

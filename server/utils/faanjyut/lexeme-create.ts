@@ -30,15 +30,13 @@ export const SOURCE_KEY_PREFIX = 'JC-'
 export const SOURCE_KEY_SEQ_DIGITS = 8
 export const LEXEME_ID_PREFIX = 'fjl_'
 export const LEXEME_ID_RANDOM_LENGTH = 20
-export const INITIAL_CELLS_MIN = 1
 export const INITIAL_CELLS_MAX = 30
 
-export const LEXEME_CREATE_FAILED_MESSAGE = '詞條建立失敗'
+export const LEXEME_CREATE_FAILED_MESSAGE = '創建詞條失敗'
 export const SOURCE_KEY_CONFLICT_MESSAGE = '詞條編號衝突，請重試'
 export const DEFINITION_REQUIRED_MESSAGE = '釋義為必填'
-export const INITIAL_CELLS_REQUIRED_MESSAGE = '至少需要一個初始方音格'
 export const INITIAL_CELLS_TOO_MANY_MESSAGE = `初始方音格最多 ${INITIAL_CELLS_MAX} 個`
-export const DUPLICATE_DIALECT_MESSAGE = '初始方音格不得重複同一方言'
+export const DUPLICATE_DIALECT_MESSAGE = '每種方言只填一次'
 
 /** 請求形狀（handler 以 zod 校驗後傳入；純函數再作防禦性校驗） */
 export interface CreateLexemeInput {
@@ -105,7 +103,7 @@ const InitialCellSchema = z.object({
 })
 
 export const CreateLexemeBodySchema = z.object({
-  definitionRaw: z.string().transform(normalizeDefinition).pipe(z.string().min(1, DEFINITION_REQUIRED_MESSAGE).max(5000)),
+  definitionRaw: z.string().trim().max(5000).refine(value => !!normalizeDefinition(value), DEFINITION_REQUIRED_MESSAGE),
   ackWarnings: z.array(z.string()).optional(),
   pos: z.string().max(5000).optional(),
   compositePronunciation: z.string().trim().max(5000).optional(),
@@ -118,7 +116,7 @@ export const CreateLexemeBodySchema = z.object({
       level3: z.string().trim().optional(),
     })
     .optional(),
-  initialCells: z.array(InitialCellSchema).min(INITIAL_CELLS_MIN).max(INITIAL_CELLS_MAX)
+  initialCells: z.array(InitialCellSchema).max(INITIAL_CELLS_MAX)
 }).superRefine((body, ctx) => {
   if ([body.definitionRaw, body.pos?.trim(), body.compositePronunciation, body.representativeChar].includes('_')) {
     ctx.addIssue({ code: 'custom', message: '「無此詞」只適用於方音格' })
@@ -213,7 +211,6 @@ export async function createLexeme(
 ): Promise<CreateLexemeResult> {
   const definitionRaw = input.definitionRaw.trim()
   if (!definitionRaw) throw new LexemeCreateError(400, DEFINITION_REQUIRED_MESSAGE)
-  if (input.initialCells.length < INITIAL_CELLS_MIN) throw new LexemeCreateError(400, INITIAL_CELLS_REQUIRED_MESSAGE)
   if (input.initialCells.length > INITIAL_CELLS_MAX) throw new LexemeCreateError(400, INITIAL_CELLS_TOO_MANY_MESSAGE)
   const seenDialects = new Set<string>()
   for (const cell of input.initialCells) {

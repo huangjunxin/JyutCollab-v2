@@ -35,8 +35,8 @@ export function keyInput(text: string, width: number, header: boolean) {
     const key = fields[0] || ''
     const value = fields.at(-1)?.trim() ?? ''
     const reason = !key ? '缺少詞條鍵' : key.length > 256 ? '詞條鍵過長'
-      : duplicates.has(key) ? '貼入資料鍵重複'
-      : fields.length !== width ? '欄數不符'
+      : duplicates.has(key) ? '粘貼內容中有重複的詞條鍵'
+      : fields.length !== width ? '列數不符'
       : width === keyedHeader.length && (!fields[2] || !['normal', 'absent', 'null', 'cleared'].includes(fields[3]!) || !/^\d+$/.test(fields[4]!)) ? '缺少列、原狀態或版本'
       : value === '—' || value === '∅' ? '請改用原文，無此詞請填 _' : ''
     return {
@@ -44,7 +44,7 @@ export function keyInput(text: string, width: number, header: boolean) {
       columnId: width === keyedHeader.length ? fields[2] : undefined,
     }
   })
-  if (!lines.length) throw new Error('請貼入資料行')
+  if (!lines.length) throw new Error('請粘貼數據行')
   return lines
 }
 
@@ -73,7 +73,7 @@ export async function resolveKeyRows(lines: KeyLine[], columnId: string, ids: st
     line.targetId = match.lexemeId
     line.position = positions.get(match.lexemeId)
     if (line.position) wanted.push(match.lexemeId)
-    else line.reason = '不在目前篩選內'
+    else line.reason = '不在當前篩選內'
   }
   return readGridRows(wanted, [columnId], [])
 }
@@ -101,13 +101,13 @@ export function matchKeyLine(line: KeyLine, row: WorkspaceRow, columnId: string)
   }
   line.write = { lexemeId: row.id, columnId, baseVersion, value: line.value }
   line.action = !line.value ? '清空' : line.value === '_' ? '標無此詞' : state === 'null' ? '補入' : '覆蓋'
-  if (!line.value) checks.push('空白略過')
+  if (!line.value) checks.push('空白跳過')
   else if (state !== 'null') checks.push('已有記錄')
   line.reason = checks.join('，')
   line.selected = !line.reason
 }
 
 export function problemText(lines: KeyLine[]) {
-  return lines.map(line => [String(line.number), line.reason || '未選取', ...line.fields]
+  return lines.map(line => [String(line.number), line.reason || '未選中', ...line.fields]
     .map(encodeGridText).join('\t')).join('\n')
 }

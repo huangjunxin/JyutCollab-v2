@@ -9,7 +9,9 @@ import { z } from 'zod'
 import { type ReviewField, reviewRowValues } from '../../../shared/faanjyut-row-review'
 import { getFaanjyutSenseWarnings } from '../../../shared/faanjyut-senses'
 import { requireSenseReview } from './sense-check'
-import { workspaceColumns } from './workspace'
+import { may } from '../../../shared/faanjyut-access'
+import { withdrawable } from './access'
+import { workspaceColumns, workspaceCanEdit } from './workspace'
 import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
 import { Lexeme } from '../Lexeme'
 import { Entry } from '../Entry'
@@ -180,6 +182,10 @@ export async function executeRowAction(
   body: RowActionBody,
   user: CellsUser
 ) {
+  const withdrawal = body.action === 'delete' && !may(user, 'delete') && may(user, 'withdraw')
+  if (!withdrawal && !may(user, body.action === 'undoSplit' ? 'split' : body.action)) {
+    throw createError({ statusCode: 403, message: '無權執行此詞條操作' })
+  }
   if (
     body.action === 'merge' &&
     (!body.targetId || body.targetId === body.lexemeId)
@@ -248,6 +254,12 @@ export async function executeRowAction(
       .lean(),
   ])
 
+  async function checkWithdrawal(session?: mongoose.ClientSession) {
+    if (withdrawal && !(await withdrawable(lexemes, user.id, session)).has(body.lexemeId)) {
+      throw createError({ statusCode: 403, message: '只能撤回自己新增且其他成員尚未修改或批註的詞條' })
+    }
+  }
+  if (body.preview) await checkWithdrawal()
   if (lexemes.length !== ids.length) {
     throw createError({ statusCode: 404, message: '詞條不存在' })
   }
@@ -409,7 +421,9 @@ export async function executeRowAction(
       }
 
       const lexemeCache = new Map<string, any>(lexemes.map((l) => [l.id, l]))
+      await checkWithdrawal(session)
       const saveCell = async (lexemeId: string, column: any, value: string) => {
+        if (!workspaceCanEdit(column, user)) throw createError({ statusCode: 403, message: '無權修改「' + column.label + '」列' })
         const lexDoc = lexemeCache.get(lexemeId)
         if (!lexDoc) throw createError({ statusCode: 404, message: '詞條不存在' })
         await writeWorkspaceCell({

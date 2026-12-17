@@ -5,8 +5,8 @@
     <button class="mini-pill" :aria-pressed="!unresolved" @click="unresolved = false">全部 {{ total }}</button>
     <button class="mini-pill" :aria-pressed="unresolved" @click="unresolved = true">未歸檔 {{ pending }}</button>
   </div>
-  <p v-if="error" class="error" role="alert">{{ error }} <button class="link" @click="reload()">重新載入</button></p>
-  <p v-if="loading" class="muted" role="status">載入中…</p>
+  <p v-if="error" class="error" role="alert">{{ error }} <button class="link" @click="reload()">重新加載</button></p>
+  <p v-if="loading" class="muted" role="status">加載中…</p>
   <article
     v-for="item in displayed"
     :id="commentId(item.id)"
@@ -28,20 +28,20 @@
     <p class="body">{{ item.content }}</p>
     <div v-if="!compact" class="actions">
       <span v-if="item.isResolved" class="meta">已歸檔</span>
-      <NuxtLink v-if="standalone" class="link" :to="matrixLink(item)">在字表查看</NuxtLink>
+      <NuxtLink v-if="standalone && route.path.startsWith('/faanjyut/lexemes/')" class="link" :to="matrixLink(item)">在字表查看</NuxtLink>
       <button v-if="writeEnabled" class="link" @click="reply(item)">回覆</button>
       <button
-        v-if="writeEnabled && (user?.role === 'admin' || item.authorId === user?.id)"
+        v-if="item.authorId === user?.id ? writeEnabled : moderate"
         class="link"
         :disabled="savingStatus.has(item.id)"
         @click="setStatus(item)"
       >{{ item.isResolved ? '取消歸檔' : '歸檔' }}</button>
     </div>
   </article>
-  <button v-if="more" class="link mt-2" :disabled="loading" @click="loadMore()">載入更多批註</button>
+  <button v-if="more" class="link mt-2" :disabled="loading" @click="loadMore()">加載更多批註</button>
   <p v-if="!compact && !loading && !error && !displayed.length" class="muted">沒有符合的批註</p>
   <form v-if="!compact || writeEnabled" class="comment-form" @submit.prevent="submit">
-    <p v-if="!writeEnabled" class="muted">暫停寫入，可閱讀和複製草稿。</p>
+    <p v-if="!writeEnabled" class="muted">只讀模式，可查看和複製草稿。</p>
     <div v-if="parent" class="meta">
       回覆{{ label(parent.columnId) }}「{{ summary(parent.id) }}」
       <button type="button" class="link" @click="replies.delete(thread)">取消回覆</button>
@@ -94,6 +94,7 @@ const props = defineProps<{
   target: { lexemeId: string; columnId?: string | null }
   columns: WorkspaceColumn[]
   writeEnabled?: boolean
+  moderate?: boolean
   commentEvent?: { seq: number; lexemeId: string; columnId?: string; commentId?: string } | null
 }>()
 const emit = defineEmits<{
@@ -206,7 +207,7 @@ async function loadMore(requested?: string) {
       await highlight(data.focused.id)
     }
   } catch (e) {
-    if (current === generation) error.value = extractFaanJyutError(e, '載入批註失敗')
+    if (current === generation) error.value = extractFaanJyutError(e, '加載批註失敗')
   } finally {
     if (current === generation) loading.value = false
   }
@@ -313,7 +314,7 @@ async function submit() {
   }
 }
 async function setStatus(item: Comment) {
-  if (!props.writeEnabled || savingStatus.has(item.id)) return
+  if (savingStatus.has(item.id) || !(item.authorId === user.value?.id ? props.writeEnabled : props.moderate)) return
   const source = thread.value
   const lexemeId = props.target.lexemeId
   savingStatus.add(item.id)
