@@ -49,6 +49,7 @@ describe('泛粵工作區編輯', () => {
     })
     await state.begin(address, '快')
     await state.select({ ...address, lexemeId: 'next' })
+    expect(state.getCell(address)?.raw).toBe('快')
     lease.resolve(envelope({ token: 't', expiresAt: 'later', value: '舊', version: 1 }))
     await state.awaitPendingSaves()
     expect(state.selected.value?.lexemeId).toBe('next')
@@ -110,7 +111,7 @@ describe('泛粵工作區編輯', () => {
     expect(state.windowStart.value).toBe(45)
     expect(state.rows.value.map(({ id }) => id)).toEqual(state.orderedIds.value.slice(45, 165))
     expect(state.getCell({ lexemeId: 'r100', columnId: 'col' })).toMatchObject({
-      state: 'cleared',
+      state: 'null',
       version: 2,
     })
     await state.loadWindow(105, true)

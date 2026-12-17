@@ -99,7 +99,7 @@ const props = defineProps<{
 }>()
 const emit = defineEmits<{
   navigate: [CellAddress]
-  restore: [{ target: CellAddress; value: string; expectedVersion: number; restoreNull: boolean }]
+  restore: [{ target: CellAddress; value: string; expectedVersion: number }]
   undoSplit: [string]
 }>()
 
@@ -122,7 +122,7 @@ let request = 0
 function display(item: Change, before: boolean) {
   const state = before ? item.previousState : item.state
   const raw = before ? item.previousValue : item.value
-  return raw === '_' ? '無此詞' : raw || (state === 'null' ? '未填' : '已清空')
+  return raw || (state === 'absent' ? '_' : '未填')
 }
 function address(item: Change) {
   return { lexemeId: props.target.lexemeId, columnId: item.columnId }
@@ -137,7 +137,6 @@ function confirmRestore(item: Change, before: boolean) {
   emit('restore', {
     target: address(item),
     value: (before ? item.previousValue : item.value) ?? '',
-    restoreNull: (before ? item.previousState : item.state) === 'null',
     expectedVersion: item.currentVersion,
   })
 }

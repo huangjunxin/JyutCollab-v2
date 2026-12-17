@@ -8,105 +8,22 @@ import {
   MATRIX_COLUMN_SOURCE_ROLES,
   buildColumnSelection,
   pivotMatrix,
-  type MatrixCellStateName,
-  type MatrixSelectedColumn
 } from '../../utils/faanjyut/matrix'
 import { buildSearchRegex } from '../../utils/faanjyut/search'
 import { boundedDistinctIds } from '../../utils/faanjyut/distinct-search'
+import { buildCellStateMap } from '../../utils/faanjyut/cell-index'
 
-/**
- * 審計 M25：cellFilter 的 DB 層選擇器（與 pivotMatrix 的內存 filter 同語義，後者保留作兜底）。
- * 返回 { match } 表示「命中該狀態的 lexemeId 集合」；{ exclude } 表示「其餘全部」（null 態 =
- * 全集 − 有值集合，故返回有值集合供 $nin）。0 列時無格可匹配 → match=[]（與原內存 filter
- * 空列全 false 行為一致）。
- */
 const MAX_DISTINCT_RESULTS = 20000
 
 const aggregateDistinctIds = (model: Parameters<typeof boundedDistinctIds>[0], match: Record<string, unknown>, field: string) =>
   boundedDistinctIds(model, match, field, MAX_DISTINCT_RESULTS)
 
-export async function cellFilterLexemeSelector(
-  cellFilter: MatrixCellStateName,
-  selectedColumns: MatrixSelectedColumn[]
-): Promise<{ match: string[] | null; exclude: string[] | null }> {
-  const columnIds = selectedColumns.map((c) => c.id)
-  if (columnIds.length === 0) return { match: [], exclude: null }
-  const colFilter = { columnId: { $in: columnIds } }
-
-  if (cellFilter === 'absent') {
-    return {
-      match: await aggregateDistinctIds(
-        FaanJyutCellState,
-        {
-          ...colFilter,
-          'status.flags.restoredNull': { $ne: true },
-          'status.flags.explicitlyAbsent': true
-        },
-        'lexemeId'
-      ),
-      exclude: null
-    }
-  }
-  if (cellFilter === 'cleared') {
-    return {
-      match: await aggregateDistinctIds(
-        FaanJyutCellState,
-        {
-          ...colFilter,
-          'status.flags.restoredNull': { $ne: true },
-          'status.flags.explicitlyAbsent': { $ne: true },
-          'status.flags.explicitlyCleared': true
-        },
-        'lexemeId'
-      ),
-      exclude: null
-    }
-  }
-
-  const domesticDialectIds = selectedColumns
-    .filter((c) => c.sourceRole === 'domestic' && c.dialectId)
-    .map((c) => c.dialectId!)
-
-  const [fromCells, fromEntries] = await Promise.all([
-    aggregateDistinctIds(
-      FaanJyutCellState,
-      {
-        ...colFilter,
-        'status.flags.restoredNull': { $ne: true },
-        'status.flags.explicitlyAbsent': { $ne: true },
-        'status.flags.explicitlyCleared': { $ne: true },
-        $or: [{ raw: { $exists: true, $ne: '' } }, { 'status.flags.hasOldNote': true }]
-      },
-      'lexemeId'
-    ),
-    domesticDialectIds.length > 0
-      ? aggregateDistinctIds(
-          Entry,
-          {
-            sourceBook: FAANJYUT_SOURCE_BOOK,
-            'dialect.name': { $in: domesticDialectIds },
-            'phonetic.original': { $exists: true, $ne: '' }
-          },
-          'lexemeId'
-        )
-      : Promise.resolve([] as string[])
-  ])
-  const hasValue = [...new Set([...fromCells, ...fromEntries])]
-  if (cellFilter === 'normal') return { match: hasValue, exclude: null }
-  return { match: null, exclude: hasValue }
-}
-
-/**
- * GET /api/faanjyut/matrix（見 FaanjyutV1Design.md §6/§12，P3 子任務 A）
- * 三次等值查詢 + 內存 pivot；要求登錄（全局 auth middleware 已強制）。
- * 響應含 per-column canEdit 與 writeEnabled（P4 寫接口開關，P3 恒 false）。
- */
 const QuerySchema = z.object({
   page: z.coerce.number().int().min(1).default(1),
   // 2026-08-07 無限滾動（方案 A）：前端每塊 200 行，上限隨之放寬
   perPage: z.coerce.number().int().min(1).max(200).default(50),
   columns: z.string().optional(),
-  cellFilter: z.enum(['null', 'normal', 'absent', 'cleared']).optional(),
+  cellFilter: z.enum(['null', 'normal', 'absent']).optional(),
   q: z.string().trim().min(1).max(100).optional()
 })
 
@@ -199,24 +116,19 @@ export default defineEventHandler(async (event) => {
   const columnIds = selectedColumns.map((c) => c.id)
 
   // ② Lexeme 分頁（按 meta.matrixOrder 升序）
-  // 審計 M25：cellFilter 下沉 DB 層——total/分頁按「滿足狀態篩選的詞條」計算，
-  // 不再先取全量頁內 50 行再內存過濾（原實現翻頁大部分頁為空）。
+  // 格狀態與工作區共用同一索引，在分頁前篩選。
   const lexemeFilter: Record<string, unknown> = {
     'meta.sourceBook': FAANJYUT_SOURCE_BOOK,
     'status.publicationStatus': { $ne: 'archived' }
   }
-  const lexemeIdConditions: Array<Record<string, unknown>> = []
-  const [matchedSearchIds, cellSelector] = await Promise.all([
-    q ? searchLexemeIds(q) : Promise.resolve(null),
-    cellFilter ? cellFilterLexemeSelector(cellFilter, selectedColumns) : Promise.resolve(null)
-  ])
-  if (matchedSearchIds) lexemeIdConditions.push({ id: { $in: matchedSearchIds } })
-  if (cellSelector) {
-    const selector = cellSelector
-    if (selector.match !== null) lexemeIdConditions.push({ id: { $in: selector.match } })
-    else if (selector.exclude !== null) lexemeIdConditions.push({ id: { $nin: selector.exclude } })
+  if (q) lexemeFilter.id = { $in: await searchLexemeIds(q) }
+  if (cellFilter) {
+    const ids = await Lexeme.distinct('id', lexemeFilter)
+    const states = await buildCellStateMap(ids, selectedColumns)
+    lexemeFilter.id = { $in: ids.filter(id =>
+      columnIds.some(column => (states.get(id)?.get(column) ?? 'null') === cellFilter)
+    ) }
   }
-  if (lexemeIdConditions.length > 0) lexemeFilter.$and = lexemeIdConditions
   const [total, lexemeDocs] = await Promise.all([
     Lexeme.countDocuments(lexemeFilter),
     Lexeme.find(lexemeFilter)

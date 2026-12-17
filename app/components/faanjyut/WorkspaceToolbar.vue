@@ -1,6 +1,7 @@
 <template>
   <div class="workspace-toolbar">
     <div class="presets">
+      <slot />
       <button
         v-for="preset in builtinPresets"
         :key="preset.id"

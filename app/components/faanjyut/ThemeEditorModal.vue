@@ -51,7 +51,7 @@ const props = defineProps<{
   lexemeId: string | null
   columns: WorkspaceColumn[]
   sessionId: string
-  restore?: { columnId: string; value: string; expectedVersion: number; restoreNull?: boolean } | null
+  restore?: { columnId: string; value: string; expectedVersion: number } | null
 }>()
 
 const emit = defineEmits<{ 'update:open': [boolean]; saved: [WorkspaceCellChange[]] }>()
@@ -65,7 +65,6 @@ const error = ref('')
 const savedDraft = ref<(ThemeValues & { search?: string }) | null>(null)
 const restoreNotice = ref('')
 const pathSearch = ref('')
-const restoreNull = ref<keyof ThemeValues>()
 
 const draftKey = computed(() =>
   user.value?.id && props.lexemeId
@@ -138,7 +137,6 @@ async function acquire() {
   loading.value = true
   error.value = ''
   restoreNotice.value = ''
-  restoreNull.value = undefined
   mutationId = null
   lease.value = null
   savedDraft.value = null
@@ -174,10 +172,7 @@ async function acquire() {
         error.value = '此分類已有後續修改，請重新查看歷史；目前值已保留。'
       } else {
         values[key] = props.restore.value
-        if (props.restore.restoreNull) restoreNull.value = key
-        restoreNotice.value = props.restore.restoreNull
-          ? '已選擇還原為未填，請檢查三級分類後儲存。'
-          : '已填入歷史值，請檢查三級分類後儲存。'
+        restoreNotice.value = '已填入歷史值，請檢查三級分類後儲存。'
       }
     }
     if (draftKey.value) {
@@ -230,7 +225,6 @@ function restoreDraft() {
   const { DI, DJ, DK, search } = savedDraft.value
   Object.assign(values, { DI, DJ, DK })
   pathSearch.value = search ?? ''
-  restoreNull.value = undefined
   restoreNotice.value = ''
   savedDraft.value = null
 }
@@ -333,7 +327,6 @@ async function save() {
         tokens: held.tokens,
         baseVersions: held.baseVersions,
         values: { ...values },
-        restoreNull: restoreNull.value && !values[restoreNull.value] ? restoreNull.value : undefined,
         mutationId,
       },
     })

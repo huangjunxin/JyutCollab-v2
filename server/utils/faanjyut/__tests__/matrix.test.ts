@@ -1,6 +1,6 @@
 /**
  * matrix 純邏輯單元測試（FaanjyutV1Design.md §6/§12）：
- * 默認列集、canEdit、格四態推導、無 cell_state 的 domestic 格 Entry 回退、
+ * 默認列集、canEdit、格三態推導、無 cell_state 的 domestic 格 Entry 回退、
  * 內存 pivot、cellFilter、性能預算守衛（50 行 × 30 列 < 500 KB）。不連真庫、不測 handler。
  */
 import { describe, expect, it } from 'vitest'
@@ -160,7 +160,7 @@ describe('faanjyut/matrix canEditColumn', () => {
   })
 })
 
-describe('faanjyut/matrix computeCellState 四態推導', () => {
+describe('faanjyut/matrix computeCellState 三態推導', () => {
   it('無文檔 → null', () => {
     expect(computeCellState(undefined)).toEqual({ state: 'null' })
     expect(computeCellState(null)).toEqual({ state: 'null' })
@@ -190,14 +190,15 @@ describe('faanjyut/matrix computeCellState 四態推導', () => {
     expect(view.state).toBe('absent')
   })
 
-  it('flags.explicitlyCleared → cleared', () => {
+  it('flags.explicitlyCleared → null', () => {
     const view = computeCellState(cell('l1', 'c1', {
-      status: { flags: { explicitlyCleared: true } }
+      raw: 'old', version: 4, status: { flags: { explicitlyCleared: true } }
     }))
-    expect(view.state).toBe('cleared')
+    expect(view).toMatchObject({ state: 'null', version: 4 })
+    expect(view.raw).toBeUndefined()
   })
 
-  it('absent 與 cleared 同時為真時 absent 優先', () => {
+  it('explicitlyAbsent 與 explicitlyCleared 並存時以無此詞優先', () => {
     const view = computeCellState(cell('l1', 'c1', {
       status: { flags: { explicitlyAbsent: true, explicitlyCleared: true } }
     }))
@@ -222,7 +223,7 @@ describe('faanjyut/matrix pivotMatrix', () => {
     })
     expect(row!.cells).toMatchObject({
       A: { raw: 'n.haan1' }, CZ: { raw: '節省', version: 3 }, DI: { raw: '動作' },
-      DD: { state: 'cleared' }, Q: { state: 'null' },
+      DD: { state: 'null' }, Q: { state: 'null' },
     })
   })
 
@@ -270,16 +271,15 @@ describe('faanjyut/matrix pivotMatrix', () => {
       cell('l1', 'c1', { raw: 'a', status: { flags: {} } }), // l1: normal + null(c2)
       cell('l2', 'c1', { status: { flags: { explicitlyAbsent: true } } }), // l2: absent + null(c2)
       cell('l3', 'c1', { status: { flags: { explicitlyCleared: true } } }),
-      cell('l3', 'c2', { raw: 'b', status: { flags: {} } }), // l3: cleared + normal
+      cell('l3', 'c2', { raw: 'b', status: { flags: {} } }), // l3: null + normal
       cell('l4', 'c1', { raw: 'c', status: { flags: {} } }),
       cell('l4', 'c2', { raw: 'd', status: { flags: {} } }) // l4: 全 normal
     ]
-    const ids = (filter?: 'null' | 'normal' | 'absent' | 'cleared') =>
+    const ids = (filter?: 'null' | 'normal' | 'absent') =>
       pivotMatrix({ lexemes, cells, columns, cellFilter: filter }).map((r) => r.id)
-    expect(ids('null')).toEqual(['l1', 'l2'])
+    expect(ids('null')).toEqual(['l1', 'l2', 'l3'])
     expect(ids('normal')).toEqual(['l1', 'l3', 'l4'])
     expect(ids('absent')).toEqual(['l2'])
-    expect(ids('cleared')).toEqual(['l3'])
     expect(ids(undefined)).toEqual(['l1', 'l2', 'l3', 'l4'])
   })
 })

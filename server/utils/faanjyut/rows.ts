@@ -409,7 +409,7 @@ export async function executeRowAction(
       }
 
       const lexemeCache = new Map<string, any>(lexemes.map((l) => [l.id, l]))
-      const saveCell = async (lexemeId: string, column: any, value: string, restoreNull = false) => {
+      const saveCell = async (lexemeId: string, column: any, value: string) => {
         const lexDoc = lexemeCache.get(lexemeId)
         if (!lexDoc) throw createError({ statusCode: 404, message: '詞條不存在' })
         await writeWorkspaceCell({
@@ -418,7 +418,6 @@ export async function executeRowAction(
           lexeme: lexDoc,
           column,
           rawValue: value,
-          restoreNull,
           user,
         })
       }
@@ -531,7 +530,7 @@ export async function executeRowAction(
           const before = splitHistory.beforeCells[column.id]
           const current = source.cells[column.id]
           if (before && (before.state !== current?.state || before.value !== cellText(current))) {
-            await saveCell(body.lexemeId, column, before.value, before.state === 'null')
+            await saveCell(body.lexemeId, column, before.value)
           }
         }
         await Lexeme.updateOne(
@@ -574,7 +573,7 @@ export async function executeRowAction(
             const before = mergeHistory.beforeCells[column.id]
             const current = target!.cells[column.id]
             if (before && (before.state !== current?.state || before.value !== cellText(current))) {
-              await saveCell(mergeTargetId, column, before.value, before.state === 'null')
+              await saveCell(mergeTargetId, column, before.value)
             }
           }
           await db.collection('faanjyut_row_history').insertOne(

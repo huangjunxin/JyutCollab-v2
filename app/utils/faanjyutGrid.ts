@@ -59,8 +59,7 @@ export const keyedHeader = ['sourceKey', '代表字', 'columnId', '原狀態', '
 export type CopyFormat = 'raw' | 'display' | 'keyed'
 
 function displayText(value: string, state: string | undefined, definition: boolean, brief: boolean) {
-  if (state === 'absent' || value === '_') return '—'
-  if (state === 'cleared') return '∅'
+  if (state === 'absent' || value === '_') return '_'
   if (!definition || !value) return value
   return definitionLines(value, brief).map(s => (s.index ? s.index + '. ' : '') + s.text).join('\n')
 }

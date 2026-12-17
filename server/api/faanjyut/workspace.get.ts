@@ -1,5 +1,5 @@
-import type { PipelineStage } from 'mongoose'
-import { metadataPath, metadataValue, type MatrixValueColumn, type MatrixCellStateName } from '../../utils/faanjyut/matrix'
+import { projectedColumns, statePipeline, buildCellStateMap } from '../../utils/faanjyut/cell-index'
+import { metadataValue, type MatrixValueColumn } from '../../utils/faanjyut/matrix'
 import { lexemeId } from '../../utils/faanjyut/stable-id'
 import { defaultMatrix } from '../../../shared/faanjyut-columns'
 import { z } from 'zod'
@@ -21,7 +21,7 @@ const exampleRowId = lexemeId('>416461483360343')
 
 const ColumnFilterRuleSchema = z.object({
   columnId: z.string().min(1).max(128),
-  state: z.enum(['null', 'normal', 'absent', 'cleared']),
+  state: z.enum(['null', 'normal', 'absent']),
 })
 
 const Query = z.object({
@@ -36,7 +36,7 @@ const Query = z.object({
   left: z.string().optional(),
   right: z.string().optional(),
   compare: z.enum(['all', 'both', 'missing', 'absent', 'left', 'right']).default('all'),
-  cellFilter: z.enum(['null', 'normal', 'absent', 'cleared']).optional(),
+  cellFilter: z.enum(['null', 'normal', 'absent']).optional(),
   match: z.enum(['any', 'all']).default('any'),
   columnFilters: z.string().max(4000).optional(),
   columnFilterLogic: z.enum(['and', 'or']).default('and'),
@@ -108,78 +108,8 @@ async function searchIdsWithRegex(regex: RegExp, columns: MatrixValueColumn[]): 
   return [...new Set([...lexemeIds, ...entryLexemeIds, ...cellLexemeIds])]
 }
 
-function projectedColumns(columns: MatrixValueColumn[]) {
-  return columns.flatMap(column => {
-    const path = metadataPath(column)
-    return path ? [{ id: column.id, path }] : []
-  })
-}
-
 function projection(fields: ReturnType<typeof projectedColumns>) {
   return ['id', ...fields.map(f => 'meta.' + f.path), 'meta.commonCharCandidates'].join(' ')
-}
-
-// 按列合併詞條、方音和格狀態。進度查詢只傳回各列計數。
-function statePipeline(candidateIds: string[], columns: MatrixValueColumn[]): PipelineStage[] {
-  const lexemeId = { $in: candidateIds }
-  const fields = projectedColumns(columns)
-  const dialects = columns.filter(c => c.sourceRole === 'domestic' && c.dialectId)
-  const pipeline: PipelineStage[] = [
-    { $match: { lexemeId, columnId: { $in: columns.map(c => c.id) } } },
-    { $project: {
-      columnId: 1, lexemeId: 1,
-      state: { $switch: { branches: [
-        { case: '$status.flags.restoredNull', then: 'null' },
-        { case: '$status.flags.explicitlyAbsent', then: 'absent' },
-        { case: '$status.flags.explicitlyCleared', then: 'cleared' },
-        { case: { $ne: [{ $ifNull: ['$raw', ''] }, ''] }, then: 'normal' },
-      ], default: null } },
-    } },
-  ]
-  if (dialects.length) {
-    const names = dialects.map(c => c.dialectId)
-    pipeline.push({ $unionWith: { coll: Entry.collection.name, pipeline: [
-      { $match: { lexemeId, sourceBook: FAANJYUT_SOURCE_BOOK, 'dialect.name': { $in: names },
-        'phonetic.original': { $exists: true, $nin: ['', null, []] } } },
-      { $project: { lexemeId: 1, state: 'normal',
-        columnId: { $arrayElemAt: [dialects.map(c => c.id), { $indexOfArray: [names, '$dialect.name'] }] } } },
-    ] } })
-  }
-  if (fields.length) {
-    const filled = fields.map(({ id, path }) => ({
-      $cond: [{ $ne: [{ $ifNull: ['$meta.' + path, ...(path === 'headword' ? ['$meta.commonCharCandidates'] : []), ''] }, ''] }, id, null],
-    }))
-    pipeline.push({ $unionWith: { coll: Lexeme.collection.name, pipeline: [
-      { $match: { id: lexemeId } },
-      { $project: { lexemeId: '$id', state: 'normal', columnId: { $setDifference: [filled, [null]] } } },
-      { $unwind: '$columnId' },
-    ] } })
-  }
-  const rows = (state: MatrixCellStateName) => ({ $addToSet: {
-    $cond: [{ $eq: ['$state', state] }, '$lexemeId', '$$REMOVE'],
-  } })
-  pipeline.push(
-    { $group: { _id: '$columnId', normal: rows('normal'), absent: rows('absent'), cleared: rows('cleared'), restored: rows('null') } },
-    { $project: { absent: 1, cleared: 1,
-      normal: { $setDifference: ['$normal', { $setUnion: ['$absent', '$cleared', '$restored'] }] },
-    } },
-  )
-  return pipeline
-}
-
-async function buildCellStateMap(candidateIds: string[], columns: MatrixValueColumn[]) {
-  const byRow = new Map<string, Map<string, MatrixCellStateName>>()
-  if (!candidateIds.length || !columns.length) return byRow
-  const result = await FaanJyutCellState.aggregate(statePipeline(candidateIds, columns))
-  for (const column of result) {
-    for (const state of ['normal', 'absent', 'cleared'] as const) {
-      for (const id of column[state]) {
-        if (!byRow.has(id)) byRow.set(id, new Map())
-        byRow.get(id)!.set(column._id, state)
-      }
-    }
-  }
-  return byRow
 }
 
 async function computeFilledCounts(columns: MatrixValueColumn[]) {
@@ -201,7 +131,7 @@ export default defineEventHandler(async (event) => {
   const writeEnabled = useRuntimeConfig(event).faanjyutWriteEnabled === true
   if (query.view === 'status') return { success: true, data: { writeEnabled } }
 
-  let parsedColumnFilters: Array<{ columnId: string; state: 'null' | 'normal' | 'absent' | 'cleared' }> = []
+  let parsedColumnFilters: Array<{ columnId: string; state: 'null' | 'normal' | 'absent' }> = []
   if (query.columnFilters) {
     try {
       const raw = JSON.parse(query.columnFilters)
@@ -245,6 +175,7 @@ export default defineEventHandler(async (event) => {
     density: rawPrefs?.density ?? 'compact',
     display: rawPrefs?.display ?? {},
     references: rawPrefs?.references ?? [],
+    favorites: rawPrefs?.favorites ?? [],
   }
   if (needsPreferences) {
     const activeIds = new Set(columns.map(c => c.id))
@@ -422,33 +353,12 @@ export default defineEventHandler(async (event) => {
   }
 
   if (query.cellFilter && rows.length > 0) {
-    const selectedIds = selectedColumns.map((column) => column.id)
-    if (!selectedIds.length) {
-      rows = []
-    } else {
-      const candidateIds = rows.map((row) => row.id)
-      const stateByLexeme = await buildCellStateMap(candidateIds, selectedColumns)
-      rows = rows.filter((row) => {
-        const colMap = stateByLexeme.get(row.id)
-        let matchCount = 0
-        if (query.cellFilter === 'null') {
-          let nonNull = 0
-          if (colMap) {
-            for (const state of colMap.values()) {
-              if (state !== 'null') nonNull += 1
-            }
-          }
-          matchCount = selectedIds.length - nonNull
-        } else if (colMap) {
-          for (const state of colMap.values()) {
-            if (state === query.cellFilter) matchCount += 1
-          }
-        }
-        return query.match === 'all'
-          ? matchCount === selectedIds.length
-          : matchCount > 0
-      })
-    }
+    const states = await buildCellStateMap(rows.map(row => row.id), selectedColumns)
+    rows = rows.filter(row => {
+      const cells = states.get(row.id)
+      const matches = (column: MatrixValueColumn) => (cells?.get(column.id) ?? 'null') === query.cellFilter
+      return selectedColumns.length && (query.match === 'all' ? selectedColumns.every(matches) : selectedColumns.some(matches))
+    })
   }
 
   const { fill, left, right, compare } = query
@@ -507,8 +417,7 @@ export default defineEventHandler(async (event) => {
       const overrides = await FaanJyutCellState.find({
         lexemeId: { $in: entries.flatMap(e => e.lexemeId ? [e.lexemeId] : []) },
         columnId: { $in: candidates.filter(c => c.sourceRole === 'domestic').map(c => c.id) },
-        $or: [{ raw: { $type: 'string', $ne: '' } }, { 'status.flags.explicitlyAbsent': true }, { 'status.flags.explicitlyCleared': true }],
-        'status.flags.restoredNull': { $ne: true },
+        $or: [{ raw: { $type: 'string', $ne: '' } }, { 'status.flags.explicitlyAbsent': true }, { 'status.flags.explicitlyCleared': true }, { 'status.flags.restoredNull': true }],
       }).select('lexemeId columnId').lean()
       for (const cell of overrides) shadowed.add(cell.lexemeId + ':' + cell.columnId)
     }

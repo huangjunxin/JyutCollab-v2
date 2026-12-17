@@ -14,8 +14,10 @@ const Preferences = z.object({
     sourceRows: z.boolean().optional(),
     letters: z.boolean().optional(),
     enterUp: z.boolean().optional(),
+    symbols: z.boolean().optional(),
   }).default({}),
   references: z.array(z.string().max(128)).max(MAX_COLUMNS).default([]),
+  favorites: z.array(z.string().max(128)).max(MAX_COLUMNS).default([]),
   matrixColumns: z.array(z.string().max(128)).max(MAX_COLUMNS).default([]),
   frozenColumnIds: z.array(z.string().max(128)).max(MAX_FROZEN_COLUMNS).default([]),
   widths: z

@@ -6,7 +6,6 @@
       <dd v-if="item.edited">改寫 {{ item.edited }}</dd>
       <dd v-if="item.absent">無此詞 {{ item.absent }}</dd>
       <dd v-if="item.cleared">清空 {{ item.cleared }}</dd>
-      <dd v-if="item.restored">恢復未填 {{ item.restored }}</dd>
     </dl>
   </div>
 </template>

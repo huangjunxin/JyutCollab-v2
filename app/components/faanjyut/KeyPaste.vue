@@ -71,7 +71,7 @@
         <UButton v-if="plan" variant="ghost" @click="invalidate()">修改貼入內容</UButton>
         <UButton variant="outline" class="ml-auto" color="neutral" @click="emit('close')">取消</UButton>
         <UButton v-if="!plan" :disabled="!source || busy || !canWrite" :loading="busy" @click="preview">預覽</UButton>
-        <UButton v-else :disabled="!selected.length || !canWrite || batchBusy" @click="apply">確認寫入 {{ selected.length }} 格</UButton>
+        <UButton v-else :disabled="!selected.length || !canWrite || batchBusy" @click="apply">確認寫入 {{ selected.length }} 格<span v-if="clearCount" class="font-bold">，清空 {{ clearCount }} 格</span></UButton>
       </div>
     </template>
   </UModal>
@@ -101,6 +101,7 @@ let sequence = 0
 const lines = computed(() => plan.value?.lines ?? [])
 const same = computed(() => lines.value.filter(line => line.reason === '相同').length)
 const problems = computed(() => lines.value.filter(line => !line.selected && line.reason !== '相同'))
+const clearCount = computed(() => selected.value.filter(line => !line.value).length)
 const blanks = computed(() => problems.value.filter(line => line.reason === '空白略過').length)
 const shown = computed(() => onlyIssues.value
   ? lines.value.filter(line => line.reason !== '相同' && (line.reason || !line.selected))

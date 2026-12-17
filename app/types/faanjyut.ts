@@ -6,11 +6,10 @@
 
 // ---- 詞條詳情（GET /api/faanjyut/lexemes/:id） ----
 
-/** 四態格視圖（FaanjyutV1Design §6.3） */
+/** 格視圖（FaanjyutV1Design §6.3） */
 export type FaanJyutCellView =
   | { state: 'null' }
   | { state: 'absent' }
-  | { state: 'cleared' }
   | { state: 'normal'; raw: string | null }
 
 export interface FaanJyutLexemeDetail {

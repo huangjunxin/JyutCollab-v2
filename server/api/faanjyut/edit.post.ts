@@ -22,7 +22,6 @@ const Body = z.object({
   mutationId: z.string().min(1).max(128),
   value: z.string().max(5000),
   ackWarnings: z.array(z.string()).optional(),
-  restoreNull: z.boolean().optional(),
 })
 
 export default defineEventHandler(async (event) => {
@@ -39,8 +38,7 @@ export default defineEventHandler(async (event) => {
     if (
       prior.lexemeId !== body.lexemeId ||
       prior.columnId !== body.columnId ||
-      prior.value !== body.value ||
-      !!prior.restoreNull !== !!body.restoreNull
+      prior.value !== body.value
     )
       throw createError({ statusCode: 409, message: '修改識別碼已使用' })
     return prior.result
@@ -138,7 +136,6 @@ export default defineEventHandler(async (event) => {
         lexeme: row as any,
         column: column as any,
         rawValue: body.value,
-        restoreNull: body.restoreNull,
         user,
         baseVersion: body.baseVersion,
         now,
@@ -162,7 +159,6 @@ export default defineEventHandler(async (event) => {
           lexemeId: body.lexemeId,
           columnId: body.columnId,
           value: body.value,
-          restoreNull: body.restoreNull,
           result: finalResult,
           createdAt: now,
         },

@@ -36,6 +36,9 @@
           <span v-if="selectedColumn.sourceColumnLetter" class="fj-fb-col-letter">{{ selectedColumn.sourceColumnLetter }}</span>
         </button>
         <span v-else class="fj-fb-col-empty">未選中</span>
+        <button v-if="selectedColumn && isLanguageColumn(selectedColumn)" type="button" class="fj-fb-btn"
+          :aria-pressed="favorite" :title="favorite ? '取消收藏此列' : '收藏此列'"
+          @mousedown.prevent @click="emit('favorite', selectedColumn.id)">{{ favorite ? '★' : '☆' }}</button>
 
         <button
           v-if="selectedRow && visibleColumns.some(c => c.sourceColumnLetter === 'K')"
@@ -57,7 +60,7 @@
           :value="currentText"
           :class="expanded ? 'fj-fb-textarea' : 'fj-fb-input'"
           :readonly="!canEditSelected"
-          :placeholder="selected ? (canEditSelected ? (survey ? 'Enter 儲存並前往下一未填格' : 'Enter 儲存後' + (enterUp ? '上移' : '下移') + '，Alt+Enter 換行') : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
+          :placeholder="selected ? (canEditSelected ? (survey && survey === selected.columnId ? 'Enter 儲存並前往下一未填格' : 'Enter 儲存後' + (enterUp ? '上移' : '下移') + '，Alt+Enter 換行') : '此格只讀') : '點擊表格任一格開始閱覽或編輯'"
           :rows="expanded ? 4 : 1"
           spellcheck="false"
           @focus="handleFocus"
@@ -77,12 +80,16 @@
             </div>
           </template>
         </UPopover>
+        <template v-if="selectedColumn && isLanguageColumn(selectedColumn) && !survey">
+          <button type="button" class="fj-fb-btn" title="上一個未填格 (Alt+↑)" @mousedown.prevent @click="emit('seekBlank', -1)">↑ 未填</button>
+          <button type="button" class="fj-fb-btn" title="下一個未填格 (Alt+↓)" @mousedown.prevent @click="emit('seekBlank', 1)">↓ 未填</button>
+        </template>
         <button v-if="selectedColumn && isLanguageColumn(selectedColumn) && !survey" class="fj-fb-btn" @click="emit('compare', selectedColumn.id)">比較</button>
         <button v-if="isTheme && selected && !blockedReason" class="fj-fb-btn" @click="emit('begin', selected)">編輯詞場</button>
         <button v-if="selected && (isDefinition || selectedColumn?.sourceColumnLetter === 'DD')" type="button"
           class="fj-fb-btn" @click="emit('meanings', selected.lexemeId)">釋義與語法</button>
-        <button v-if="canEditSelected" type="button" class="fj-fb-btn"
-          :aria-expanded="symbolsVisible" @mousedown.prevent @click="showSymbols = !symbolsVisible">符號</button>
+        <button v-if="canEditSelected || symbolsVisible" type="button" class="fj-fb-btn"
+          :aria-expanded="symbolsVisible" @mousedown.prevent @click="emit('symbols', !symbolsVisible)">符號</button>
         <button v-if="currentText" type="button" class="fj-fb-btn" :aria-pressed="inspect" @mousedown.prevent @click="inspect = !inspect">檢查字形</button>
         <UPopover v-if="blockedReason">
           <button class="fj-fb-btn">{{ blockedReason }} ▾</button>
@@ -126,7 +133,7 @@
           type="button"
           class="fj-fb-btn"
           title="標記為確認無此詞 (_)"
-          @click="emit('markAbsent')"
+          @mousedown.prevent @click="emit('markAbsent')"
         >
           無此詞 _
         </button>
@@ -135,7 +142,7 @@
           type="button"
           class="fj-fb-btn"
           title="清空此格"
-          @click="emit('clearCell')"
+          @mousedown.prevent @click="emit('clearCell')"
         >
           清空
         </button>
@@ -171,14 +178,14 @@
       :ids-column="columns.find(c => c.sourceColumnLetter === 'M')?.id" />
     <div
       v-if="symbolsVisible"
-      class="fj-fb-symbols"
+      class="fj-fb-symbols" :class="{ pinned: symbols }"
     >
       <FaanjyutNotationGuide :column="selectedColumn" />
       <button
         v-for="(sym, i) in symbolButtons"
         :key="i"
         type="button"
-        class="fj-fb-sym-btn"
+        class="fj-fb-sym-btn" :disabled="!canEditSelected"
         :title="sym.hint || sym.label" @mousedown.prevent @click="insertSymbol(sym.label)"
       >
         {{ sym.label }}
@@ -224,8 +231,10 @@ import { isLanguageColumn } from '~/utils/faanjyutGrid'
 import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 const props = defineProps<{
+  favorite: boolean
+  symbols?: boolean
   enterUp?: boolean
-  survey?: boolean
+  survey?: string
   selected: CellAddress | null
   selectedRow?: Omit<WorkspaceRow, 'cells'> & { cells?: WorkspaceRow['cells'] }
   selectedColumn?: WorkspaceColumn
@@ -243,6 +252,9 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
+  favorite: [id: string]
+  symbols: [visible: boolean]
+  seekBlank: [direction: -1 | 1]
   begin: [address: CellAddress]
   input: [value: string]
   sense: [value: { row: string; symbol: string; columns: string[] } | null]
@@ -290,9 +302,7 @@ const canEditSelected = computed(
   () => !!props.selected && props.writeEnabled && !props.blockedReason && !!props.selectedColumn?.canEdit && !isTheme.value,
 )
 
-const showSymbols = ref<boolean>()
-const symbolsVisible = computed(() => canEditSelected.value && (showSymbols.value ?? (expanded.value || isEditingHere.value)))
-watch(() => props.selected, () => { showSymbols.value = undefined })
+const symbolsVisible = computed(() => props.symbols ?? (canEditSelected.value && (expanded.value || isEditingHere.value)))
 
 const currentText = computed(() =>
   isEditingHere.value ? (props.editing?.value ?? '') : props.value,
@@ -626,6 +636,15 @@ defineExpose({ openJump })
   border-top: 1px solid var(--fj-hairline);
   background: var(--fj-surface-soft);
 }
+.fj-fb-symbols.pinned {
+  position: static;
+  box-shadow: none;
+  height: 36px;
+  flex-wrap: nowrap;
+  white-space: nowrap;
+  scrollbar-width: thin;
+}
+.fj-fb-sym-btn:disabled { opacity: .55; cursor: default; }
 .fj-fb-sym-label {
   font-size: 11px;
   color: var(--fj-muted);

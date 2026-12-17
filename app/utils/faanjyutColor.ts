@@ -150,7 +150,6 @@ export function getColumnCellStyle(
 ): {
   backgroundColor: string
   color: string
-  backgroundImage?: string
 } {
   const base = extractColumnBaseColor(column)
   const contrast = darkEmpty && (column.sourceRole === 'domestic' || column.sourceRole === 'external')
@@ -162,20 +161,10 @@ export function getColumnCellStyle(
       ? '#0f172a'
       : '#f8fafc'
 
-  if (state === 'cleared') {
-    return {
-      backgroundColor: isDark ? '#422e15' : '#fef3c7',
-      color: isDark ? '#fcd34d' : '#92400e',
-    }
-  }
-
   if (state === 'absent' || value === '_') {
     return {
       backgroundColor: contrast ? '#66686c' : isDark ? '#3c4657' : '#d8dde6',
       color: contrast || isDark ? '#fff' : '#1f2937',
-      backgroundImage: isDark
-        ? 'repeating-linear-gradient(-45deg, transparent, transparent 5px, rgba(148,163,184,0.10) 5px, rgba(148,163,184,0.10) 6px)'
-        : 'repeating-linear-gradient(-45deg, transparent, transparent 5px, rgba(15,23,42,0.06) 5px, rgba(15,23,42,0.06) 6px)',
     }
   }
 

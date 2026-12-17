@@ -21,7 +21,6 @@ const Body = z.object({
         columnId: z.string().min(1),
         value: z.string().max(5000),
         baseVersion: z.number().int().nonnegative(),
-        restoreNull: z.boolean().optional(),
       }),
     )
     .min(1)
@@ -84,10 +83,10 @@ export default defineEventHandler(async (event) => {
       if (accepted.length) await checkSenseEdits(session, accepted, body.ackWarnings)
       const updated = []
       for (const item of accepted) {
-        const { lexemeId, columnId, value, baseVersion, restoreNull } = item
+        const { lexemeId, columnId, value, baseVersion } = item
         const result = await writeWorkspaceCell({
           session, db, lexeme: byLexeme.get(lexemeId)!, column: byColumn.get(columnId)!,
-          rawValue: value, baseVersion, restoreNull, user, now, emitEvent: true, operationId: body.operationId,
+          rawValue: value, baseVersion, user, now, emitEvent: true, operationId: body.operationId,
         })
         if (result.changed) updated.push({ lexemeId, columnId, ...result })
       }

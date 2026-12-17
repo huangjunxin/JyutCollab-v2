@@ -46,7 +46,6 @@
               <option value="normal">有值</option>
               <option value="null">未填</option>
               <option value="absent">無此詞 (_)</option>
-              <option value="cleared">已清空 (∅)</option>
             </select>
             <button
               type="button"

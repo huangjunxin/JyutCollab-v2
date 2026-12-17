@@ -248,7 +248,6 @@ const emit = defineEmits<{
       target: { lexemeId: string; columnId: string }
       value: string
       expectedVersion: number
-      restoreNull?: boolean
     },
   ]
   restoreRow: [string]
@@ -310,7 +309,7 @@ const pronunciations = computed(() => {
   const rows = detail.value?.pronunciations || []
   if (!emptyOnly.value) return rows
   const editable = new Set(props.columns.filter((column) => column.canEdit).map((column) => column.id))
-  return rows.filter((row) => editable.has(row.columnId) && ['null', 'cleared'].includes(row.cell.state))
+  return rows.filter((row) => editable.has(row.columnId) && row.cell.state === 'null')
 })
 function jumpColumn(columnId: string) {
   if (detail.value) emit('navigate', { lexemeId: detail.value.header.id, columnId })

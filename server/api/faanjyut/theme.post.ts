@@ -26,7 +26,6 @@ const Body = z.object({
   tokens: triple.optional(),
   baseVersions: versions.optional(),
   values: triple.optional(),
-  restoreNull: z.enum(keys).optional(),
   mutationId: z.string().min(1).optional(),
 })
 
@@ -67,7 +66,6 @@ export default defineEventHandler(async (event) => {
     if (
       prior.kind !== 'theme' ||
       prior.lexemeId !== body.lexemeId ||
-      prior.restoreNull !== (body.restoreNull ?? null) ||
       JSON.stringify(prior.values) !== JSON.stringify(body.values)
     )
       throw createError({ statusCode: 409, message: '修改識別碼已使用' })
@@ -239,7 +237,6 @@ export default defineEventHandler(async (event) => {
             lexeme: row as any,
             column: byKey[key],
             rawValue: body.values![key],
-            restoreNull: body.restoreNull === key,
             user,
             baseVersion: currentVersions[key],
             now,
@@ -274,7 +271,6 @@ export default defineEventHandler(async (event) => {
             kind: 'theme',
             lexemeId: body.lexemeId,
             values: body.values,
-            restoreNull: body.restoreNull ?? null,
             result,
             createdAt: now,
           },

@@ -4,6 +4,7 @@
     <template #body>
       <div v-if="batchPrompt" class="space-y-2">
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm tabular-nums">
+          <strong v-if="batchPrompt.clearCount" class="text-error">將清空 {{ batchPrompt.clearCount }} 格</strong>
           <span v-if="batchPrompt.rows">{{ batchPrompt.rows }} 行</span>
           <span v-if="batchPrompt.batches && batchPrompt.batches > 1">{{ batchPrompt.batches }} 批</span>
           <span v-if="batchPrompt.unchanged">相同 {{ batchPrompt.unchanged }}</span>
@@ -40,7 +41,12 @@
         <UButton v-if="problemRows" variant="ghost" @click="emit('copy', problemRows)">複製問題行</UButton>
         <UButton v-if="lines.length" variant="ghost" @click="copyList">複製清單</UButton>
         <UButton class="ml-auto" color="neutral" variant="outline" @click="answerBatch(false)">{{ batchPrompt?.action ? '取消' : '關閉' }}</UButton>
-        <UButton v-if="batchPrompt?.action" @click="answerBatch(true)">{{ batchPrompt.action }}</UButton>
+        <UButton v-if="batchPrompt?.nonEmptyCount" @click="answerBatch('skipEmpty')">
+          略過空白，寫入 {{ batchPrompt.nonEmptyCount }} 格
+        </UButton>
+        <UButton v-if="batchPrompt?.action" :color="batchPrompt.clearCount ? 'error' : 'primary'" @click="answerBatch(true)">
+          {{ batchPrompt.action }}{{ batchPrompt.clearCount ? '，清空 ' + batchPrompt.clearCount + ' 格' : '' }}
+        </UButton>
       </div>
     </template>
   </UModal>

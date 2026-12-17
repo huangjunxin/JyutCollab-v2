@@ -85,14 +85,14 @@ export function matchKeyLine(line: KeyLine, row: WorkspaceRow, columnId: string)
   const head = row.representativeChar?.display || row.representativeChar?.raw || ''
   const current = faanJyutCellInputValue(cell)
   line.head = head
-  line.current = state === 'null' ? '未填' : state === 'cleared' ? '已清空' : state === 'absent' ? '無此詞' : current || '有記錄，無記音'
+  line.current = state === 'null' ? '未填' : state === 'absent' ? '無此詞' : current || '有記錄，無記音'
   if (row.sourceKey !== line.key) {
     line.reason = '詞條鍵已變更'
     return
   }
   const checks: string[] = []
   if (line.fields.length > 2 && line.fields[1] && line.fields[1] !== head) checks.push('原代表字「' + line.fields[1] + '」不符')
-  if (line.columnId && (Number(line.fields[4]) !== baseVersion || line.fields[3] !== state)) {
+  if (line.columnId && (Number(line.fields[4]) !== baseVersion || (line.fields[3] === 'cleared' ? 'null' : line.fields[3]) !== state)) {
     checks.push('原版本 ' + line.fields[4] + '，現為 ' + baseVersion)
   }
   if (line.value === current) {

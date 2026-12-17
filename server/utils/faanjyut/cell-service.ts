@@ -1,10 +1,10 @@
 /**
- * 泛粵協作格讀寫領域服務（統一 edit / lease / rows / theme 的格現值解析、四態寫入、
+ * 泛粵協作格讀寫領域服務（統一 edit / lease / rows / theme 的格現值解析、三態寫入、
  * Lexeme.meta 投影、Entry/ExternalEtymon 同步與審計記錄）。
  */
 import { createError } from 'h3'
 import type mongoose from 'mongoose'
-import { FAANJYUT_SOURCE_BOOK } from '../../../shared/faanjyut'
+import { FAANJYUT_SOURCE_BOOK, faanJyutCellState } from '../../../shared/faanjyut'
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
 import { Entry } from '../Entry'
 import { Lexeme } from '../Lexeme'
@@ -46,7 +46,8 @@ export async function resolveCellCurrentValue(args: {
 
   const version = cellState?.version ?? 0
   let view = resolveMatrixCell(column, cellState, meta)
-  if (column.sourceRole === 'domestic' && column.dialectId && view.state === 'null' && !cellState?.status?.flags?.restoredNull) {
+  const flags = cellState?.status?.flags
+  if (column.sourceRole === 'domestic' && column.dialectId && view.state === 'null' && !flags?.restoredNull && !flags?.explicitlyCleared) {
     const entry = await Entry.findOne({
       lexemeId, 'dialect.name': column.dialectId, sourceBook: FAANJYUT_SOURCE_BOOK,
     }).select('phonetic.original').session(session ?? null).lean()
@@ -79,7 +80,6 @@ export interface WriteWorkspaceCellArgs {
   lexeme: CellsLexemeDoc
   column: CellsColumnDoc & { sourceColumnLetter?: string }
   rawValue: string
-  restoreNull?: boolean
   user: CellsUser
   /** 若提供則校驗樂觀鎖版本（不匹配拋 409） */
   baseVersion?: number
@@ -102,7 +102,7 @@ export interface WriteWorkspaceCellResult {
 
 /**
  * 單一泛粵格寫入領域服務（在調用方事務 session 內執行）：
- * 統一處理元數據列、域內方言列、域外語言列的四態寫入、投影、EditHistory、faanjyut_cell_history 與事件。
+ * 統一處理元數據列、域內方言列、域外語言列的三態寫入、投影、EditHistory、faanjyut_cell_history 與事件。
  */
 export async function writeWorkspaceCell(
   args: WriteWorkspaceCellArgs
@@ -128,9 +128,8 @@ export async function writeWorkspaceCell(
     })
   }
 
-  const restoreNull = !!args.restoreNull && !value
-  const state = restoreNull ? 'null' : !value ? 'cleared' : value === '_' ? 'absent' : 'normal'
-  if (current.value === value && (args.restoreNull === undefined || current.state === state)) {
+  const state = faanJyutCellState(value)
+  if (current.value === value) {
     return {
       changed: false,
       previousState: current.state,
@@ -232,13 +231,6 @@ export async function writeWorkspaceCell(
     throw error
   }
 
-  if (restoreNull) {
-    await FaanJyutCellState.updateOne(
-      { lexemeId: lexeme.id, columnId: column.id },
-      { $set: { 'status.flags.restoredNull': true, 'status.flags.explicitlyCleared': false } },
-      { session },
-    )
-  }
   const nextVersion = current.version + 1
   await db.collection('faanjyut_cell_history').insertOne(
     {

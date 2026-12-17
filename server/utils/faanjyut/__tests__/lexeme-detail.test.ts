@@ -1,6 +1,6 @@
 /**
  * lexeme-detail 純函數單元測試（FaanjyutV1Design §7 七區塊）：
- * 詞條頭、義項去重、四態格、softDeleted 過濾、域外分組與語言標籤、
+ * 詞條頭、義項去重、三態格、softDeleted 過濾、域外分組與語言標籤、
  * unresolved/broken 鏈接與目標解析、批注歸屬/排序/作者回退/線程佔位、編輯歷史倒序、導入追溯。
  * 不連真庫，只測 server/utils/faanjyut/lexeme-detail.ts。
  */
@@ -173,7 +173,7 @@ function buildInput(overrides: Partial<AssembleLexemeDetailInput> = {}): Assembl
   return base
 }
 
-describe('faanjyut/lexeme-detail cellViewForCellState 四態', () => {
+describe('faanjyut/lexeme-detail cellViewForCellState 三態', () => {
   it('無文檔 → null', () => {
     expect(cellViewForCellState(null)).toEqual({ state: 'null' })
     expect(cellViewForCellState(undefined)).toEqual({ state: 'null' })
@@ -183,8 +183,8 @@ describe('faanjyut/lexeme-detail cellViewForCellState 四態', () => {
     expect(cellViewForCellState({ id: 'c', columnId: 'x', status: { flags: { explicitlyAbsent: true } } })).toEqual({ state: 'absent' })
   })
 
-  it('explicitlyCleared → cleared（優先於 absent 之外的其餘 flag）', () => {
-    expect(cellViewForCellState({ id: 'c', columnId: 'x', status: { flags: { explicitlyCleared: true, hasQuestion: true } } })).toEqual({ state: 'cleared' })
+  it('explicitlyCleared → null（優先於 absent 之外的其餘 flag）', () => {
+    expect(cellViewForCellState({ id: 'c', columnId: 'x', status: { flags: { explicitlyCleared: true, hasQuestion: true } } })).toEqual({ state: 'null' })
   })
 
   it('否則 → normal + raw', () => {
@@ -214,7 +214,7 @@ describe('faanjyut/lexeme-detail assembleLexemeDetail', () => {
     ])
   })
 
-  it('pronunciations：僅 active 列、按 originalOrder 升序、四態正確、域內列附 Entry、regionCode 透傳', () => {
+  it('pronunciations：僅 active 列、按 originalOrder 升序、三態正確、域內列附 Entry、regionCode 透傳', () => {
     const { pronunciations } = assembleLexemeDetail(buildInput())
     expect(pronunciations.map((p) => p.columnId)).toEqual([COL_TS, COL_HK, COL_GZ, COL_OCH]) // 99 的 inactive 列被過濾
 
@@ -224,7 +224,7 @@ describe('faanjyut/lexeme-detail assembleLexemeDetail', () => {
     expect(ts.entry).toEqual({ entryId: ENTRY_TS, headword: { display: '粵', normalized: '粵', isPlaceholder: false }, phonetic: { original: 'juot9' } })
 
     const hk = pronunciations.find((p) => p.columnId === COL_HK)!
-    expect(hk.cell).toEqual({ state: 'cleared' })
+    expect(hk.cell).toEqual({ state: 'null' })
     expect(hk.regionCode).toBe('HK')
     expect(hk.entry).toBeNull() // 無對應 Entry
 

@@ -5,7 +5,7 @@ import { computeCellState, resolveMatrixCell, type MatrixCellView } from './matr
  * 輸入為 handler 以等值查詢取回的 lean 文檔（本文件不 import mongoose）：
  *   1. header：詞條頭（key/代表字/綜合音/常用字候選/釋義/狀態/matrixOrder）
  *   2. senses：泛粵 entries 的義項去重聚合
- *   3. pronunciations：全部 active 列小卡 + 四態格視圖；域內列附對應 Entry 的 headword/phonetic
+ *   3. pronunciations：全部 active 列小卡 + 三態格視圖；域內列附對應 Entry 的 headword/phonetic
  *   4. externalMaterials：按 languageCode 分組（排除 meta.softDeleted），附語言 label
  *   5. links：從本詞條出發的關係卡（targetLexeme 已由 handler 解析附入）
  *   6. comments：targetType ∈ lexeme/cell/externalEtymon 且屬於本詞條，按原表時間排序
@@ -134,12 +134,11 @@ export interface AssembleLexemeDetailInput {
   histories: DetailHistoryInput[]
 }
 
-// ---- 四態格視圖（與矩陣同邏輯，見 FaanjyutV1Design §6.3） ----
+// ---- 三態格視圖（與矩陣同邏輯，見 FaanjyutV1Design §6.3） ----
 
 export type CellView =
   | { state: 'null' }
   | { state: 'absent' }
-  | { state: 'cleared' }
   | { state: 'normal'; raw: string | null }
 
 function detailView({ state, raw }: MatrixCellView): CellView {
@@ -253,7 +252,7 @@ export interface LexemeDetailData {
     sourceCell: string | null
     /** 2026-08-07：源表列名（批注坐标可读化，如 CU4216 → 融列） */
     sourceColumn: string | null
-    /** 2026-08-07：批注所在格的值（entry phonetic.original / cell_state.raw / _ / ∅），无则 null */
+    /** 2026-08-07：批注所在格的值（entry phonetic.original / cell_state.raw / _），无则 null */
     cellValue: string | null
   }>
   editHistory: Array<{
@@ -308,7 +307,7 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
     }
   }
 
-  // ---- 3. 各方言點方音：全部 active 列小卡 + 四態 + 域內列附 Entry ----
+  // ---- 3. 各方言點方音：全部 active 列小卡 + 三態 + 域內列附 Entry ----
   const cellByColumnId = new Map(cells.map((cell) => [cell.columnId, cell]))
   const entryById = new Map(entries.filter((entry) => entry.id).map((entry) => [entry.id, entry]))
   const entryByDialectName = new Map(
@@ -439,7 +438,6 @@ export function assembleLexemeDetail(input: AssembleLexemeDetailInput): LexemeDe
       (cell?.projection?.entryId ? entryById.get(cell.projection.entryId) : undefined)
     const view = detailCell(col, cell, lexeme, entry)
     if (view.state === 'absent') return '_'
-    if (view.state === 'cleared') return '∅'
     return view.raw ?? null
   }
 

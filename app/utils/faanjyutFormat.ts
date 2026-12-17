@@ -78,18 +78,17 @@ export function faanJyutDisplayValue(value: unknown, emptyFallback = '—'): str
   return text.length === 0 ? emptyFallback : text
 }
 
-/** 格四態展示文字（詳情頁/側欄通用）：absent → '_'，cleared → '∅'，normal/null → raw 或 emptyFallback */
+/** 格展示文字（詳情頁/側欄通用）：absent → '_'，normal/null → raw 或 emptyFallback */
 export function faanJyutCellDisplayText(
   cell: { state?: string; raw?: string | null } | null | undefined,
   emptyFallback = '—'
 ): string {
   if (!cell) return emptyFallback
   if (cell.state === 'absent') return '_'
-  if (cell.state === 'cleared') return '∅'
   return cell.raw || emptyFallback
 }
 
-/** 格四態編輯輸入值（矩陣格與編輯器通用）：absent → '_'，其餘取 raw ?? '' */
+/** 格編輯輸入值（矩陣格與編輯器通用）：absent → '_'，其餘取 raw ?? '' */
 export function faanJyutCellInputValue(
   cell: { state?: string; raw?: string | null } | null | undefined
 ): string {

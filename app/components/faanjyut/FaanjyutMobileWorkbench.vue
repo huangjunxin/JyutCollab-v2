@@ -1,24 +1,13 @@
 <template>
   <div class="fj-mobile" :class="{ 'is-grid': viewMode === 'grid' }">
     <div class="fj-m-topbar">
-      <form class="fj-m-search-form" @submit.prevent="emit('search')">
-        <input
-          :value="searchText" maxlength="100"
-          class="fj-m-search"
-          placeholder="搜尋字頭、釋義或方音…"
-          aria-label="搜尋泛粵字表"
-          @input="emit('update:searchText', ($event.target as HTMLInputElement).value)"
-        />
-        <button type="submit" class="fj-m-icon-btn fj-m-primary" aria-label="搜尋">
-          搜
-        </button>
-      </form>
+      <slot name="find" />
       <button
         type="button"
         class="fj-m-icon-btn"
         :class="{ active: hasActiveFilters }"
         aria-label="篩選"
-        @click="scopeDraft = scope; stateDraft = cellFilter; filterSheetOpen = true"
+        @click="filterText = searchText; scopeDraft = scope; stateDraft = cellFilter; filterSheetOpen = true"
       >
         篩
       </button>
@@ -168,7 +157,9 @@
               placeholder="輸入方音或釋義…"
             />
 
-            <div v-if="editing" class="fj-m-sym-row">
+            <button v-if="editing" class="fj-m-chip" :aria-expanded="display.symbols !== false"
+              @mousedown.prevent @click="emit('symbols', display.symbols === false)">符號</button>
+            <div v-if="editing && display.symbols !== false" class="fj-m-sym-row">
               <FaanjyutNotationGuide :column="sheetCol" />
               <button
                 v-for="(sym, i) in symbols" :key="i" :title="sym.hint || sym.label"
@@ -196,6 +187,9 @@
                 <button class="fj-m-action-btn" @click="emit('skip')">暫跳</button>
               </template>
               <template v-else-if="!fillColumn && isLanguageColumn(sheetCol)">
+                <button class="fj-m-action-btn" @click="emit('favorite', sheetCol.id)">{{ favorites.includes(sheetCol.id) ? '取消收藏' : '收藏此列' }}</button>
+                <button class="fj-m-action-btn" @click="preview = null; emit('seekBlank', -1)">↑ 未填</button>
+                <button class="fj-m-action-btn" @click="preview = null; emit('seekBlank', 1)">↓ 未填</button>
                 <button v-if="sheetCol.canEdit && writeEnabled" class="fj-m-action-btn" @click="closeSheet(); emit('survey', sheetCol.id)">補錄此列</button>
                 <button v-if="sheetCol.canEdit && writeEnabled" class="fj-m-action-btn" @click="closeSheet(); emit('survey', sheetCol.id, true)">從表底往上填</button>
                 <button class="fj-m-action-btn" @click="closeSheet(); emit('compare', sheetCol.id)">與另一地比較</button>
@@ -253,7 +247,11 @@
           </header>
           <div class="fj-m-sheet-body">
             <label class="fj-m-field-label">
-              搜尋範圍
+              篩選文字
+              <input v-model="filterText" maxlength="100" class="fj-m-search" placeholder="字頭、釋義或方音" />
+            </label>
+            <label class="fj-m-field-label">
+              篩選範圍
               <select
                 v-model="scopeDraft" class="fj-m-select"
               >
@@ -274,14 +272,13 @@
                 <option value="null">未填</option>
                 <option value="normal">有值</option>
                 <option value="absent">無此詞 (_)</option>
-                <option value="cleared">已清空 (∅)</option>
               </select>
             </label>
             <div class="fj-m-sheet-actions">
               <button type="button" class="fj-m-action-btn" @click="emit('resetFilters'); filterSheetOpen = false">
                 清除篩選
               </button>
-              <button type="button" class="fj-m-action-btn primary" @click="emit('filters', scopeDraft, stateDraft); filterSheetOpen = false">
+              <button type="button" class="fj-m-action-btn primary" @click="emit('update:searchText', filterText); emit('filters', scopeDraft, stateDraft); filterSheetOpen = false">
                 套用
               </button>
             </div>
@@ -332,6 +329,7 @@ import { getColumnSwatchStyle } from '~/utils/faanjyutColor'
 
 type Query = ReturnType<typeof workspaceQuery>
 const props = defineProps<{
+  favorites: string[]
   task: boolean
   fillColumn: string
   editing: EditSession | null
@@ -362,7 +360,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   'update:searchText': [string]
   filters: [scope: Query['scope'], state: Query['cellFilter']]
-  search: []
+  favorite: [id: string]
+  symbols: [visible: boolean]
+  seekBlank: [direction: -1 | 1]
   resetFilters: []
   jump: [index: number]
   toggleColumn: [id: string]
@@ -389,6 +389,7 @@ const emit = defineEmits<{
 
 const viewMode = defineModel<'cards' | 'grid'>('viewMode', { required: true })
 const expandedColumns = ref(new Set<string>())
+const filterText = ref(props.searchText)
 const scopeDraft = ref(props.scope)
 const stateDraft = ref(props.cellFilter)
 const inputEl = ref<HTMLTextAreaElement>()
@@ -418,7 +419,7 @@ function openHeader(row: WorkspaceRow, letter: string) {
 }
 
 const prioritized = computed(() => props.visibleColumns.filter(c => !['K', 'A', 'CZ'].includes(c.sourceColumnLetter || ''))
-  .sort((a, b) => Number(b.canEdit) - Number(a.canEdit)))
+  .sort((a, b) => Number(props.favorites.includes(b.id)) - Number(props.favorites.includes(a.id)) || Number(b.canEdit) - Number(a.canEdit)))
 function columnsFor(id: string) {
   if (props.task) return props.visibleColumns.filter(c => !['K', 'A', 'CZ'].includes(c.sourceColumnLetter || ''))
   const selected = props.selected?.lexemeId === id ? props.selected.columnId : undefined
@@ -438,8 +439,7 @@ function swatchStyle(col: WorkspaceColumn) {
 
 function cellDisplay(cell?: WorkspaceCell) {
   if (!cell || cell.state === 'null') return '未填'
-  if (cell.state === 'absent') return '—'
-  if (cell.state === 'cleared') return '∅'
+  if (cell.state === 'absent') return '_'
   return cell.raw || '未填'
 }
 
@@ -485,7 +485,7 @@ defineExpose({ reveal, getAnchor })
 
 <style scoped>
 .fj-mobile.is-grid { flex: none; }
-.fj-mobile .current { outline: 2px solid var(--jc-accent); outline-offset: -2px; }
+.fj-mobile .current { outline: 2px solid #155eef; outline-offset: -2px; box-shadow: inset 0 0 0 3px white; }
 .fj-mobile {
   display: flex;
   flex-direction: column;
@@ -501,12 +501,6 @@ defineExpose({ reveal, getAnchor })
   padding: 6px 8px;
   border-bottom: 1px solid var(--fj-border);
   background: var(--fj-surface);
-}
-.fj-m-search-form {
-  display: flex;
-  flex: 1;
-  min-width: 0;
-  gap: 4px;
 }
 .fj-m-search {
   flex: 1;
@@ -532,8 +526,7 @@ defineExpose({ reveal, getAnchor })
   flex-shrink: 0;
   cursor: pointer;
 }
-.fj-m-icon-btn.active,
-.fj-m-primary {
+.fj-m-icon-btn.active {
   background: var(--jc-accent-surface);
   border-color: var(--jc-accent-surface);
   color: white;

@@ -73,7 +73,7 @@ export interface CellAddress {
 
 export interface ColumnFilterRule {
   columnId: string
-  state: 'null' | 'normal' | 'absent' | 'cleared'
+  state: 'null' | 'normal' | 'absent'
 }
 
 export interface WorkspaceFilterSnapshot {
@@ -119,11 +119,13 @@ export interface WorkspaceDisplay {
   sourceRows?: boolean
   letters?: boolean
   enterUp?: boolean
+  symbols?: boolean
 }
 
 export interface WorkspacePreferences {
   display: WorkspaceDisplay
   references: string[]
+  favorites: string[]
   matrixColumns: string[]
   widths: Record<string, number>
   presets: WorkspacePreset[]
@@ -148,7 +150,6 @@ export interface CellDraft extends CellAddress {
   baseVersion: number
   updatedAt: number
   baseState?: string
-  restoreNull?: boolean
   error?: string
   cursor?: [number, number]
   conflict?: boolean
@@ -169,7 +170,6 @@ export type EditSession = CellDraft & {
 export type CellWrite = CellAddress & {
   value: string
   baseVersion: number
-  restoreNull?: boolean
 }
 
 export type SavedCell = CellAddress & {

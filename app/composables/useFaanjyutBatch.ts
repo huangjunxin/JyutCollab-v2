@@ -1,5 +1,6 @@
 import type { Ref } from 'vue'
 import type { CellAddress, CellDraft, CellLease, CellWrite, SavedCell, WorkspaceCell, WorkspaceColumn, WorkspaceRow } from '~/types/faanjyut-workspace'
+import { faanJyutCellState } from '~shared/faanjyut'
 import { summarizeBatch } from '~shared/faanjyut-batch'
 import { addressKey, cellValue } from './useFaanjyutDrafts'
 import { isLanguageColumn, isThemeColumn, readGridRows } from '~/utils/faanjyutGrid'
@@ -9,7 +10,6 @@ type Input = CellAddress & {
   keepDraft?: boolean
   value: string
   baseVersion?: number
-  restoreNull?: boolean
   written?: string
 }
 type Skipped = Input & { reason: string }
@@ -34,13 +34,15 @@ type Report = {
   unchanged?: number
   skipped?: number
   batches?: number
+  clearCount?: number
+  nonEmptyCount?: number
 }
-type Prompt = Report & { resolve: (ok: boolean) => void }
+type Decision = boolean | 'skipEmpty'
+type Prompt = Report & { resolve: (ok: Decision) => void }
 type ReviewedPaste = { rows: Map<string, WorkspaceRow>; omitted: BatchLine[]; same: number }
 
 function display(value: string, state?: string) {
   if (state === 'absent' || value === '_') return '無此詞'
-  if (state === 'cleared') return '已清空'
   if (state === 'null') return '未填'
   return value || '無記音'
 }
@@ -93,7 +95,7 @@ export function useFaanjyutBatch(options: {
   }
 
   function prompt(report: Report) {
-    return new Promise<boolean>(resolve => {
+    return new Promise<Decision>(resolve => {
       batchPrompt.value = { ...report, resolve }
     })
   }
@@ -102,7 +104,7 @@ export function useFaanjyutBatch(options: {
     if (lastBatch.value && !batchPrompt.value && !batchBusy.value) void prompt(lastBatch.value)
   }
 
-  function answerBatch(accepted: boolean) {
+  function answerBatch(accepted: Decision) {
     batchPrompt.value?.resolve(accepted)
     batchPrompt.value = null
   }
@@ -165,42 +167,53 @@ export function useFaanjyutBatch(options: {
       const originals = new Map(inputs.map(item => [addressKey(item), item]))
       let unchanged = reviewed?.same ?? 0
       for (const input of inputs) {
-        const { lexemeId, columnId, value, restoreNull } = input
+        const { lexemeId, columnId } = input
+        const value = input.value.trim() ? input.value : ''
         const original = cell(input)
         const reason = batchBlocker(input, original)
         const baseVersion = input.baseVersion ?? original?.version ?? 0
         if (reason) skipped.push({ ...input, baseVersion, reason })
         else if (!history && value === cellValue(original)) unchanged++
-        else writes.push({ lexemeId, columnId, value, restoreNull, baseVersion })
+        else writes.push({ lexemeId, columnId, value, baseVersion })
       }
       const rejected = (): BatchLine[] => [
         ...skipped.map(i => ({
           label: label(i), target: i, reason: i.reason,
           written: originals.get(addressKey(i))?.written,
           before: display(cellValue(cell(i)), cell(i)?.state ?? 'null'),
-          after: display(i.value, i.restoreNull ? 'null' : !i.value ? 'cleared' : undefined),
+          after: display(i.value, faanJyutCellState(i.value)),
         })),
         ...outside.map(label => ({ label, reason: '超出範圍' })),
         ...(reviewed?.omitted ?? []),
       ]
-      const chunks = groupWrites(writes)
+      let chunks = groupWrites(writes)
+      let skippedBlanks: BatchLine[] = []
+      const clearCount = writes.filter(item => !item.value).length
       const issues = skipped.length + outside.length
-      if (!reviewed && writes.length && ((!history && (inputs.length > 1 || inputs.some(i => i.keepDraft))) || issues || chunks.length > 1)) {
+      if (!reviewed && writes.length && ((!history && (inputs.length > 1 || clearCount || inputs.some(i => i.keepDraft))) || issues || chunks.length > 1)) {
         const lineItems = writes.map(item => ({
           label: label(item), target: item,
           before: display(cellValue(cell(item)), cell(item)?.state ?? 'null'),
-          after: display(item.value, item.restoreNull ? 'null' : !item.value ? 'cleared' : undefined),
+          after: display(item.value, faanJyutCellState(item.value)),
         }))
         const title = history ? '可' + history + ' ' + writes.length + ' 格' + (issues ? '，需比較 ' + issues + ' 格' : '') : '即將寫入 ' + writes.length + ' 格'
-        if (!await prompt({
+        const decision = await prompt({
+          clearCount, nonEmptyCount: source !== undefined && clearCount ? writes.length - clearCount : 0,
           title, lines: [...rejected(), ...lineItems], action: history ? '確認' + history : '確認寫入',
           source, batches: chunks.length, unchanged, skipped: issues,
           rows: new Set(writes.map(item => item.lexemeId)).size,
           counts: summarizeBatch(writes.map(item => ({
             columnId: item.columnId, previousState: cell(item)?.state ?? 'null',
-            state: item.restoreNull ? 'null' : item.value === '_' ? 'absent' : item.value ? 'normal' : 'cleared',
+            state: faanJyutCellState(item.value),
           }))),
-        })) return saved
+        })
+        if (!decision) return saved
+        if (decision === 'skipEmpty') {
+          skippedBlanks = writes.filter(item => !item.value).map(item => ({
+            label: label(item), target: item, reason: '空白略過',
+          }))
+          chunks = groupWrites(writes.filter(item => item.value))
+        }
       }
       for (const chunk of chunks) {
         if (stopping) {
@@ -230,11 +243,11 @@ export function useFaanjyutBatch(options: {
       const title = saved.length ? (history ? '已' + history : '已寫入') + ' ' + saved.length + ' 格'
         : failed ? '沒有寫入任何格' : '內容未變'
       const report: Report = {
-        title, source, unchanged, skipped: failed + (reviewed?.omitted.length ?? 0),
+        title, source, unchanged, skipped: failed + skippedBlanks.length + (reviewed?.omitted.length ?? 0),
         retry: history ? undefined : skipped,
         rows: new Set(saved.map(item => item.lexemeId)).size,
         counts: summarizeBatch(saved),
-        lines: [...rejected(), ...saved.map(item => ({
+        lines: [...rejected(), ...skippedBlanks, ...saved.map(item => ({
           label: label(item), target: item, before: display(item.previousValue, item.previousState),
           after: display(item.value, item.state),
         }))],
@@ -269,12 +282,13 @@ export function useFaanjyutBatch(options: {
   }
 
   async function replay(from: SavedCell[][], to: SavedCell[][]) {
+    if (batchBusy.value || !await options.finish()) return
+    await options.awaitPendingSaves()
     const entry = from.at(-1)
-    if (!entry || batchBusy.value || !await options.finish()) return
-    if (entry !== from.at(-1)) return
+    if (!entry || batchBusy.value) return
     const saved = await execute(entry.map(c => ({
       lexemeId: c.lexemeId, columnId: c.columnId, value: c.previousValue,
-      written: display(c.value, c.state), restoreNull: c.previousState === 'null', baseVersion: c.version,
+      written: display(c.value, c.state), baseVersion: c.version,
     })), [], from === undoStack.value ? '撤銷' : '重做')
     if (!saved.length) return
     const completed = new Set(saved.map(addressKey))

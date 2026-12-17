@@ -51,7 +51,6 @@
     --fj-grid-head-bottom: rgba(15, 23, 42, 0.28);
     --fj-grid-shadow-pin: rgba(15, 23, 42, 0.22);
     --fj-sel-outer: #0F172A;
-    --fj-sel-inner: #D32913;
     --fj-editor-bg: #FFFFFF;
     --fj-editor-shadow: var(--jc-shadow-hard-lg);
     --fj-danger: #DC2626;
@@ -81,7 +80,6 @@
     --fj-grid-head-bottom: rgba(248, 250, 252, 0.28);
     --fj-grid-shadow-pin: rgba(248, 250, 252, 0.20);
     --fj-sel-outer: #FFFFFF;
-    --fj-sel-inner: #F87171;
     --fj-editor-bg: #020617;
     --fj-editor-shadow: var(--jc-shadow-hard-lg-dark);
     --fj-danger: #F87171;

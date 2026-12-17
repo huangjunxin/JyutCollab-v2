@@ -3,7 +3,6 @@ export interface BatchCounts {
   edited: number
   absent: number
   cleared: number
-  restored: number
 }
 
 export function summarizeBatch(changes: {
@@ -14,9 +13,9 @@ export function summarizeBatch(changes: {
 }[]) {
   const columns = new Map<string, BatchCounts>()
   for (const { columnId, state, previousState, count = 1 } of changes) {
-    const counts = columns.get(columnId) ?? { filled: 0, edited: 0, absent: 0, cleared: 0, restored: 0 }
-    const key = state === 'null' ? 'restored' : state === 'absent' || state === 'cleared' ? state
-      : previousState === 'null' ? 'filled' : 'edited'
+    const counts = columns.get(columnId) ?? { filled: 0, edited: 0, absent: 0, cleared: 0 }
+    const key = state === 'null' || state === 'cleared' ? 'cleared' : state === 'absent' ? 'absent'
+      : previousState === 'null' || previousState === 'cleared' ? 'filled' : 'edited'
     counts[key] += count
     columns.set(columnId, counts)
   }

@@ -1,7 +1,7 @@
 import { FAANJYUT_METADATA_FIELDS } from '../../../shared/faanjyut-collaboration'
 /**
  * 泛粵矩陣只讀 API 純邏輯（見 FaanjyutV1Design.md §6/§12）：
- * 列選擇與 canEdit 計算、格四態推導、內存 pivot、響應體積估算。
+ * 列選擇與 canEdit 計算、格狀態推導、內存 pivot、響應體積估算。
  * 本模塊不觸庫，供 handler 薄殼與 vitest 直接測試。
  */
 
@@ -37,7 +37,7 @@ export type ColumnSelectionResult =
   | { ok: true; columns: MatrixSelectedColumn[] }
   | { ok: false; error: string }
 
-export type MatrixCellStateName = 'null' | 'normal' | 'absent' | 'cleared'
+export type MatrixCellStateName = 'null' | 'normal' | 'absent'
 
 /** 格狀態文檔的最小結構 */
 export interface MatrixCellDoc {
@@ -57,7 +57,7 @@ export interface MatrixCellDoc {
   version?: number
 }
 
-/** 格視圖（§6.3 四態；UI 據 state 渲染，absent 顯示 `_`） */
+/** 格視圖（§6.3；UI 據 state 渲染，absent 顯示 `_`） */
 export interface MatrixCellView {
   state: MatrixCellStateName
   raw?: string
@@ -169,11 +169,6 @@ export function buildColumnSelection(args: {
   }
 }
 
-/**
- * 格四態推導（§6.3）：
- * 無文檔 → null；flags.explicitlyAbsent → absent；flags.explicitlyCleared → cleared；
- * 否則 normal（有值，顯示 raw）。absent 優先於 cleared。
- */
 type CellContent = Pick<MatrixCellDoc, 'status' | 'raw' | 'source' | 'version' | 'editedAfterImport'>
 
 export function computeCellState(cell: CellContent | null | undefined): MatrixCellView {
@@ -186,7 +181,7 @@ export function computeCellState(cell: CellContent | null | undefined): MatrixCe
   }
   if (flags.restoredNull) return { ...base, state: 'null' }
   if (flags.explicitlyAbsent) return { ...base, state: 'absent', raw: cell.raw }
-  if (flags.explicitlyCleared) return { ...base, state: 'cleared', raw: cell.raw }
+  if (flags.explicitlyCleared) return { ...base, state: 'null' }
   return { ...base, state: 'normal', raw: cell.raw }
 }
 
@@ -231,7 +226,7 @@ export function resolveMatrixCell(
   meta?: Record<string, unknown>, entry?: MatrixEntryDoc | null,
 ): MatrixCellView {
   const view = computeCellState(cell)
-  if (view.state === 'absent' || view.state === 'cleared' || view.raw || cell?.status?.flags?.restoredNull) return view
+  if (view.raw || (cell && view.state !== 'normal')) return view
   const path = metadataPath(column)
   const projected = column.sourceRole === 'domestic' ? entryCellView(entry) : undefined
   const raw = path ? metadataValue(meta, path) : projected?.raw

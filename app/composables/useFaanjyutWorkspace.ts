@@ -11,6 +11,7 @@ import type {
   WorkspacePreferences,
   WorkspaceRow,
 } from '~/types/faanjyut-workspace'
+import { faanJyutCellState } from '~shared/faanjyut'
 import { workspaceQuery, queryParams } from '~/utils/faanjyutQuery'
 import { extractFaanJyutError } from '~/utils/faanjyutFormat'
 import {
@@ -55,6 +56,7 @@ export function useFaanjyutWorkspace(viewport?: {
     matrixColumns: [],
     display: {},
     references: [],
+    favorites: [],
     widths: {},
     presets: [],
     frozenColumnIds: [],
@@ -197,9 +199,7 @@ export function useFaanjyutWorkspace(viewport?: {
     getWarningDraft: () => warnings.value?.draft ?? null,
     getCellVersion: (address) => getCell(address)?.version ?? -1,
     isPendingCell: (key) => !!pending.value[key],
-    onCellPatch: (address, value, version, state) => {
-      patchCell(address, value, version, state ?? (value === '' ? 'cleared' : undefined))
-    },
+    onCellPatch: patchCell,
     onLeaseExpired: (session) => {
       if (
         editing.value?.token !== session.token &&
@@ -285,7 +285,7 @@ export function useFaanjyutWorkspace(viewport?: {
     const changed = new Map<string, WorkspaceRow>()
     for (const change of changes) {
       const { lexemeId, columnId, value, version } = change
-      const state = change.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
+      const state = change.state ?? faanJyutCellState(value)
       const before = getCell(change)
       const col = columnIndex.value.get(columnId)
       if (lexemeId !== exampleRowId && col?.filledCount !== undefined &&
@@ -553,8 +553,7 @@ export function useFaanjyutWorkspace(viewport?: {
   }
 
   function needsSave(session: EditSession) {
-    return session.value !== session.baseValue || (session.restoreNull !== undefined &&
-      !session.value && session.baseState !== (session.restoreNull ? 'null' : 'cleared'))
+    return session.value !== session.baseValue
   }
 
   async function acquire(session: EditSession) {
@@ -573,9 +572,12 @@ export function useFaanjyutWorkspace(viewport?: {
       if (session.cancelled) return false
       const changed = data.version !== session.baseVersion || data.value !== session.baseValue
       const dirty = needsSave(session)
-      const state = data.state ?? (data.value ? undefined : session.baseState ?? 'null')
-      patchCell(session, data.value, data.version, state)
-      if (changed && dirty && (data.value !== session.value || session.restoreNull !== undefined)) {
+      const state = data.state ?? faanJyutCellState(data.value)
+      if (changed) patchCells([{
+        ...session, value: data.value, version: data.version, state,
+        previousValue: session.baseValue, previousState: session.baseState,
+      }])
+      if (changed && dirty && data.value !== session.value) {
         conflicts.value = { ...session }
         persistEnrichedDraft({ ...session, conflict: true, error: '此格已有後續修改，請比較兩個版本。' })
         if (editing.value === session) editing.value = null
@@ -589,6 +591,7 @@ export function useFaanjyutWorkspace(viewport?: {
       return true
     } catch (cause: any) {
       if (session.cancelled) return false
+      if (pending.value[key]) patchCell(session, session.baseValue, session.baseVersion, session.baseState)
       const owner = cause?.data?.data?.owner
       if (owner?.sessionId && owner?.expiresAt) updateLease({ lexemeId, columnId, ...owner }, 'acquire')
       const message = owner?.name ? owner.name + ' 正在編輯此格' : extractFaanJyutError(cause)
@@ -609,8 +612,11 @@ export function useFaanjyutWorkspace(viewport?: {
   async function begin(
     address: CellAddress,
     replacement?: string,
-    restore = false,
-    expected?: { version: number; value: string; restoreNull?: boolean },
+    { restore, expected, commit }: {
+      restore?: boolean
+      expected?: { version: number; value: string }
+      commit?: boolean
+    } = {},
   ) {
     const key = addressKey(address)
     const peer = locks.value[key]
@@ -647,24 +653,24 @@ export function useFaanjyutWorkspace(viewport?: {
     if (previous && !restore && !expected) {
       toast.add({ title: replacement === undefined ? '繼續本機草稿' : '輸入將取代草稿，按 Esc 還原原稿', color: 'info' })
     }
-    editing.value = {
+    const session: EditSession = reactive({
       lexemeId, columnId, token: '', expiresAt: '', baseValue, baseVersion, value,
       baseState: current?.state ?? previous?.baseState ?? 'null',
       cursor: replacement === undefined ? previous?.cursor : undefined,
-      originalDraft: previous, updatedAt: Date.now(), restoreNull: expected ? expected.restoreNull : replacement === undefined ? previous?.restoreNull : undefined,
+      originalDraft: previous, updatedAt: Date.now(),
       mutationId: restore && !expected ? previous?.mutationId : undefined,
-    }
-    const session = editing.value
+    })
+    if (!commit) editing.value = session
     if (needsSave(session)) persistEnrichedDraft(session)
     if (navigator.onLine) session.ready = acquire(session)
     else toast.add({ title: '離線編輯，文字會儲存在本機', color: 'warning' })
+    if (commit) await saveSession(session)
   }
 
   function updateValue(value: string) {
     const session = editing.value
     if (!session) return
     session.value = value
-    session.restoreNull = undefined
     session.mutationId = undefined
     session.updatedAt = Date.now()
     persistEnrichedDraft(session)
@@ -676,6 +682,8 @@ export function useFaanjyutWorkspace(viewport?: {
       persistEnrichedDraft({ ...session, error: '離線草稿，連線後可重試。' })
       return false
     }
+    // 先更新畫面，版本、進度和撤銷記錄在伺服器確認後才更新。
+    patchCell(session, session.value)
     if (!(await session.ready)) return false
     if (!needsSave(session)) {
       forgetDraft(session)
@@ -687,7 +695,6 @@ export function useFaanjyutWorkspace(viewport?: {
     if (!drafts.value[key] || drafts.value[key]?.value === draft.value) {
       persistEnrichedDraft(draft)
     }
-    patchCell(session, session.value)
     try {
       const res = await $fetch<Envelope<SavedCell>>(
         '/api/faanjyut/edit',
@@ -702,13 +709,12 @@ export function useFaanjyutWorkspace(viewport?: {
             sessionId: sessionId.value,
             mutationId,
             ackWarnings: acknowledge,
-            restoreNull: session.restoreNull,
           },
         },
       )
       const { value, version } = res.data
       savedAt.value = Date.now()
-      const state = res.data.state ?? (value === '_' ? 'absent' : value ? 'normal' : 'cleared')
+      const state = res.data.state ?? faanJyutCellState(value)
       patchCells([{ ...session, value, version, state, previousState: session.baseState, previousValue: session.baseValue }])
       const latest = drafts.value[key]
       if (latest?.mutationId === mutationId) forgetDraft(session)
@@ -721,6 +727,7 @@ export function useFaanjyutWorkspace(viewport?: {
       }
       return true
     } catch (cause: any) {
+      patchCell(session, session.baseValue, session.baseVersion, session.baseState)
       const details =
         cause?.data?.data ?? cause?.data ?? cause?.response?._data?.data
       const savedDraft = drafts.value[key]
@@ -744,8 +751,6 @@ export function useFaanjyutWorkspace(viewport?: {
           } catch {
             error.value = '未能載入目前值，草稿已保留。'
           }
-        } else {
-          patchCell(session, session.baseValue, session.baseVersion, session.baseState)
         }
         toast.add({
           title: '文字已保留為草稿',
@@ -753,9 +758,6 @@ export function useFaanjyutWorkspace(viewport?: {
           color: 'error',
         })
         await release(session)
-      }
-      if (details?.warnings?.length) {
-        patchCell(session, session.baseValue, session.baseVersion, session.baseState)
       }
       return false
     }
@@ -814,7 +816,7 @@ export function useFaanjyutWorkspace(viewport?: {
     if (accept) return saveSession(dialog.draft, dialog.messages)
     await release(dialog.draft)
     applyRemote(dialog.draft)
-    if (resume) await begin(dialog.draft, undefined, true)
+    if (resume) await begin(dialog.draft, undefined, { restore: true })
   }
 
   const batch = useFaanjyutBatch({
@@ -832,7 +834,7 @@ export function useFaanjyutWorkspace(viewport?: {
       persistEnrichedDraft({ ...draft, error: (lock.name || '協作者') + ' 正在編輯此格' })
       return false
     }
-    await begin(draft, undefined, true)
+    await begin(draft, undefined, { restore: true })
     return sameCell(editing.value, draft) && await finish()
   }
 
@@ -854,6 +856,38 @@ export function useFaanjyutWorkspace(viewport?: {
     selected.value = address && { lexemeId: address.lexemeId, columnId: address.columnId }
     syncSelectionSnapshots(address)
     publishSelection()
+  }
+
+  async function findBlank(direction: -1 | 1) {
+    const origin = selected.value
+    const ids = orderedIds.value
+    if (!origin) return
+    const start = ids.indexOf(origin.lexemeId)
+    if (start < 0) return
+    const columnId = origin.columnId
+    let blanks: Set<string> | undefined
+    for (let i = start + direction; i >= 0 && i < ids.length; i += direction) {
+      const lexemeId = ids[i]!
+      if (lexemeId === exampleRowId) continue
+      const target = { lexemeId, columnId }
+      const key = addressKey(target)
+      const lock = locks.value[key]
+      if (drafts.value[key] || pending.value[key] || (lock && lock.sessionId !== sessionId.value)) continue
+      const row = rowIndex.value.get(lexemeId)
+      if (row) {
+        if (!cellValue(row.cells[columnId])) return target
+        continue
+      }
+      if (!blanks) {
+        const { data } = await $fetch<Envelope<{ orderedIds: string[] }>>('/api/faanjyut/workspace', {
+          query: { view: 'rows', fill: columnId },
+        })
+        if (origin !== selected.value || ids !== orderedIds.value || editing.value) return
+        blanks = new Set(data.orderedIds)
+      }
+      if (blanks.has(lexemeId)) return target
+    }
+    toast.add({ title: direction < 0 ? '上方已沒有未填格' : '下方已沒有未填格' })
   }
 
   async function navigateCell(dx: number, dy: number) {
@@ -956,6 +990,7 @@ export function useFaanjyutWorkspace(viewport?: {
       matrixColumns: [],
       display: {},
       references: [],
+      favorites: [],
       widths: {},
       presets: [],
       frozenColumnIds: [],
@@ -1043,6 +1078,7 @@ export function useFaanjyutWorkspace(viewport?: {
     updateValue,
     retryDraft,
     retryAllDrafts,
+    findBlank,
     navigateCell,
     confirmWarnings,
     forgetDraft,

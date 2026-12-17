@@ -11,7 +11,7 @@ export function workspaceQuery(params: Record<string, unknown> = {}) {
     try {
       const parsed = JSON.parse(value('columnFilters'))
       if (Array.isArray(parsed)) columnFilters = parsed.filter(rule =>
-        typeof rule?.columnId === 'string' && ['null', 'normal', 'absent', 'cleared'].includes(rule.state))
+        typeof rule?.columnId === 'string' && ['null', 'normal', 'absent', 'cleared'].includes(rule.state)).map(rule => rule.state === 'cleared' ? { ...rule, state: 'null' } : rule)
     } catch {}
   }
   return {
@@ -21,7 +21,7 @@ export function workspaceQuery(params: Record<string, unknown> = {}) {
     compare: choice('compare', ['all', 'both', 'missing', 'absent', 'left', 'right']),
     regex: value('scope') !== 'literal' && value('regex') === 'true',
     columns: value('cellFilter') ? value('columns') : '',
-    cellFilter: choice('cellFilter', ['', 'null', 'normal', 'absent', 'cleared']),
+    cellFilter: value('cellFilter') === 'cleared' ? 'null' as const : choice('cellFilter', ['', 'null', 'normal', 'absent']),
     match: choice('match', ['any', 'all']),
     columnFilters,
     columnFilterLogic: choice('columnFilterLogic', ['and', 'or']),

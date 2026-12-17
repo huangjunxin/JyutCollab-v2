@@ -162,7 +162,7 @@
             :aria-label="
               column.column.label +
               '，' +
-              (item.row ? displayValue(item.row.cells[column.column.id]) || '未填' : '載入中')
+              (item.row ? valueOf(item.row.cells[column.column.id]) || '未填' : '載入中')
             "
             :title="presenceTitle(item.id, column.column.id)"
             :aria-readonly="!column.column.canEdit || !writeEnabled || !!peerLock(item.id, column.column.id)"
@@ -197,7 +197,7 @@
             <FaanjyutCellText
               v-else
               :class="[valueAlignmentClass(column.column), { invisible: isEditing(item.id, column.column.id) }]"
-              :text="displayValue(item.row.cells[column.column.id])"
+              :text="valueOf(item.row.cells[column.column.id])"
               :definition="column.column.sourceColumnLetter === 'CZ'"
               :brief="display.brief" :column="column.column"
             />
@@ -361,7 +361,8 @@ const emit = defineEmits<{
   closeNote: []
   copy: [address: CellAddress]
   pasteMatrix: [start: CellAddress, matrix: string[][], text: string]
-  batchEdit: [items: Array<{ lexemeId: string; columnId: string; value: string }>]
+  seekBlank: [direction: -1 | 1]
+  setCell: [value: string, address: CellAddress]
   openSearch: []
   openJump: []
   openCommandPalette: []
@@ -496,7 +497,7 @@ const selectionSummary = computed(() => {
   const row = rowMap.value.get(lexemeId)
   const cell = row?.cells[columnId]
   const lock = peerLock(lexemeId, columnId)
-  const state = !row ? '載入中' : cell?.state === 'absent' ? '無此詞' : cell?.state === 'cleared' ? '已清空' : valueOf(cell) || '未填'
+  const state = !row ? '載入中' : cell?.state === 'absent' ? '無此詞' : valueOf(cell) || '未填'
   return state + (lock ? '，' + (lock.name || '協作者') + ' 正在編輯' : '') + '，第 ' + ((rowIndexMap.value.get(lexemeId) ?? -1) + 1) + ' 行，' + (props.columns.find(c => c.id === columnId)?.label ?? '')
 })
 
@@ -516,12 +517,6 @@ const activeDescendantId = computed(() => {
 })
 
 const valueOf = (cell?: WorkspaceCell) => faanJyutCellInputValue(cell)
-const displayValue = (cell: WorkspaceCell | undefined) => {
-  if (cell?.state === 'cleared') return '∅'
-  if (cell?.state === 'absent') return '—'
-  const value = valueOf(cell)
-  return value === '_' ? '—' : value
-}
 
 const peerLock = (id: string, columnId: string) => {
   const lock = props.locks?.[`${id}:${columnId}`]
@@ -620,7 +615,6 @@ function cellStyle(item: LayoutColumn, row?: WorkspaceRow) {
     paddingInline: item.width < 65 ? '2px' : '4px',
     backgroundColor: palette.backgroundColor,
     color: palette.color,
-    ...(palette.backgroundImage ? { backgroundImage: palette.backgroundImage } : {}),
   }
 }
 
@@ -678,7 +672,6 @@ function cellClasses(
     'fj-grid-pinned': frozenCol,
     'fj-grid-last-pinned': isLastFrozen,
     'fj-grid-loading': !row,
-    'fj-cell-cleared': cell?.state === 'cleared',
     'fj-cell-search-hit': !!(row && props.isSearchHit?.(row, column)),
   }
 }
@@ -854,6 +847,11 @@ function onGridKey(event: KeyboardEvent) {
   const mod = event.ctrlKey || event.metaKey
   const key = event.key.toLowerCase()
 
+  if (event.altKey && !mod && !event.shiftKey && (key === 'arrowup' || key === 'arrowdown')) {
+    event.preventDefault()
+    emit('seekBlank', key === 'arrowup' ? -1 : 1)
+    return
+  }
   if (mod && key === 'z' && !event.shiftKey) {
     event.preventDefault()
     emit('undo')
@@ -907,12 +905,12 @@ function onGridKey(event: KeyboardEvent) {
   }
   if ((event.key === 'Delete' || event.key === 'Backspace') && props.selected && props.writeEnabled) {
     event.preventDefault()
-    emit('batchEdit', [{ ...props.selected, value: '' }])
+    emit('setCell', '', props.selected)
     return
   }
   if (mod && event.shiftKey && key === 'x' && props.selected && props.writeEnabled) {
     event.preventDefault()
-    emit('batchEdit', [{ ...props.selected, value: '_' }])
+    emit('setCell', '_', props.selected)
     return
   }
   if (event.key === 'Home') {
@@ -1353,9 +1351,9 @@ defineExpose({
   background: var(--jc-accent);
 }
 .fj-grid-current {
-  outline: 1px solid var(--fj-sel-outer);
-  outline-offset: -1px;
-  --cell-focus: inset 0 0 0 2px var(--fj-sel-inner);
+  outline: 2px solid #155eef;
+  outline-offset: -2px;
+  --cell-focus: inset 0 0 0 3px #fff;
 }
 .fj-grid-selected-row .fj-grid-number {
   color: var(--jc-accent);

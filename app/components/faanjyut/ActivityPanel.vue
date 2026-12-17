@@ -100,7 +100,7 @@ const error = ref('')
 let request = 0
 
 function display(raw: string, state?: string) {
-  return raw === '_' ? '無此詞' : raw || (state === 'null' ? '未填' : '已清空')
+  return raw || (state === 'absent' ? '_' : '未填')
 }
 function navigate(item: Activity) {
   selectedId.value = item.id
